@@ -173,9 +173,23 @@ def get_aws_current_conditions(district: str) -> Dict[str, Any]:
         print(f"[AWS] Failed to read aws_data.json: {e}")
         return {}
 
-IMD_CAPTURES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
-IMD_CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA")
+# Try parent directory first (local setup), then current directory (Render root directory setup)
+_parent_captures = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
+_current_captures = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DATA", "imd_captures")
 
+if os.path.exists(_current_captures):
+    IMD_CAPTURES_DIR = _current_captures
+else:
+    IMD_CAPTURES_DIR = _parent_captures
+
+# Try parent directory first (local setup), then current directory (Render root directory setup)
+_parent_data = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA")
+_current_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DATA")
+
+if os.path.exists(_current_data):
+    IMD_CREDENTIALS_DIR = _current_data
+else:
+    IMD_CREDENTIALS_DIR = _parent_data
 
 _imd_refresh_lock_timestamp = 0
 
