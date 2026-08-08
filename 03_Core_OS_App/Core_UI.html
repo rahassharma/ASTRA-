@@ -2222,7 +2222,7 @@
     }
 
     function collectOneDay() {
-      if (!state.connected || !state.espIp) {
+      if (!state.connected) {
         openModal('Device not connected', 'Connect the live device before initial soil mode can collect data.');
         return;
       }
