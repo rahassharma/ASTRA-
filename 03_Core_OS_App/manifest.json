@@ -1,0 +1,17 @@
+{
+  "short_name": "ASTRA",
+  "name": "ASTRA SoilSense",
+  "description": "Industrial-Grade Agricultural Decision Support System",
+  "icons": [
+    {
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgZmlsbD0iIzEyMTIxMiIvPjxjaXJjbGUgY3g9IjI1NiIgY3k9IjI1NiIgcj0iMTUwIiBmaWxsPSIjMThBNDRDIi8+PC9zdmc+",
+      "type": "image/svg+xml",
+      "sizes": "512x512"
+    }
+  ],
+  "start_url": "./Core_UI.html",
+  "background_color": "#121212",
+  "display": "standalone",
+  "scope": ".",
+  "theme_color": "#121212"
+}

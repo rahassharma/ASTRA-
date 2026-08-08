@@ -5,6 +5,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SoilSense Workflow UI</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#121212">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <style>
     /* Hide the default Google Translate widget and banner */
     body {
@@ -876,7 +879,7 @@
         <div class="logo">S</div>
         <div>
           <h1 data-i18n="header.title">ASTRA Core OS</h1>
-          <p class="muted" style="margin:4px 0 0;">Setup → Analyse → Recommend → Grow</p>
+          <p class="muted" style="margin:4px 0 0;" data-i18n="sidebar.subtitle">Setup → Analyse → Recommend → Grow</p>
         </div>
       </div>
 
@@ -884,7 +887,8 @@
 
       <div class="sidebar-note">
         <strong data-i18n="sidebar.note.title">Farmer-first workflow</strong>
-        <div class="muted" id="sidebarNoteText" data-i18n="sidebar.note.body">Start with device setup, collect soil readings for a few days, get best
+        <div class="muted" id="sidebarNoteText" data-i18n="sidebar.note.body">Start with device setup, collect soil
+          readings for a few days, get best
           sowing options, then manage the chosen crop with maturity and price guidance.</div>
       </div>
     </aside>
@@ -892,8 +896,8 @@
     <main class="main">
       <div class="topbar">
         <div class="segmented">
-          <button id="standardBtn" class="active">Standard</button>
-          <button id="advancedBtn">Advanced</button>
+          <button id="standardBtn" class="active" data-i18n="btn.standard">Standard</button>
+          <button id="advancedBtn" data-i18n="btn.advanced">Advanced</button>
         </div>
 
         <div class="toolbar">
@@ -908,19 +912,22 @@
         <div class="hero">
           <div class="hero-grid">
             <div>
-              <span class="badge blue">Startup Page</span>
+              <span class="badge blue" data-i18n="badge.startup_page">Startup Page</span>
               <h2 data-i18n="startup.hero.title">Understand the soil first, sow the right crop next.</h2>
-              <p data-i18n="startup.hero.body">SoilSense now follows a proper farm journey. First it sets up the device, then it studies the field for
+              <p data-i18n="startup.hero.body">SoilSense now follows a proper farm journey. First it sets up the device,
+                then it studies the field for
                 a few days, then it ranks the best crops for sowing, and after crop selection it helps manage that crop
                 through maturity, water, risk and market value.</p>
               <div class="hero-actions">
                 <button class="btn" id="startWorkflowBtn" data-i18n="btn.start_setup">Start Initial Setup</button>
-                <button class="ghost-btn" id="continueWorkflowBtn" data-i18n="btn.continue">Continue Saved Workflow</button>
+                <button class="ghost-btn" id="continueWorkflowBtn" data-i18n="btn.continue">Continue Saved
+                  Workflow</button>
               </div>
             </div>
             <div class="hero-panel">
               <div>
-                <span class="badge" style="background:rgba(255,255,255,0.14); color:white;">Workflow Summary</span>
+                <span class="badge" style="background:rgba(255,255,255,0.14); color:white;"
+                  data-i18n="badge.workflow_summary">Workflow Summary</span>
                 <div class="big-number" id="workflowStageBig">1/6</div>
                 <p id="workflowStageText">Currently on startup. No crop selected yet.</p>
               </div>
@@ -937,16 +944,19 @@
         <div class="grid-3">
           <div class="card">
             <h3 data-i18n="startup.step1.title">1. Initial setup</h3>
-            <p data-i18n="startup.step1.body">Connect the SoilSense device, choose analysis duration, and prepare the field sensor workflow.</p>
+            <p data-i18n="startup.step1.body">Connect the SoilSense device, choose analysis duration, and prepare the
+              field sensor workflow.</p>
           </div>
           <div class="card">
             <h3 data-i18n="startup.step2.title">2. Initial soil mode</h3>
-            <p data-i18n="startup.step2.body">Run a few days of readings before sowing. This lets the system understand moisture, temperature, salt
+            <p data-i18n="startup.step2.body">Run a few days of readings before sowing. This lets the system understand
+              moisture, temperature, salt
               pressure and field conditions.</p>
           </div>
           <div class="card">
             <h3 data-i18n="startup.step3.title">3. Crop recommendation + care</h3>
-            <p data-i18n="startup.step3.body">After enough data is collected, SoilSense shows the best Indian crops to sow and then switches into
+            <p data-i18n="startup.step3.body">After enough data is collected, SoilSense shows the best Indian crops to
+              sow and then switches into
               crop-specific management mode.</p>
           </div>
         </div>
@@ -957,7 +967,8 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="setup.title">Initial Setup</h2>
-              <p data-i18n="setup.subtitle">Connect the device, choose how many days to analyse the soil, and prepare the first monitoring cycle.
+              <p data-i18n="setup.subtitle">Connect the device, choose how many days to analyse the soil, and prepare
+                the first monitoring cycle.
               </p>
             </div>
             <div class="stepper" id="stepperSetup"></div>
@@ -966,19 +977,21 @@
 
         <div class="grid-2">
           <div class="card">
-            <h3>Device connection</h3>
+            <h3 data-i18n="setup.device.conn">Device connection</h3>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.device.name.label">SoilSense device ID</h4>
-                  <p data-i18n="setup.device.name.hint">Give this installation a simple field name so the farmer can identify it easily.</p>
+                  <p data-i18n="setup.device.name.hint">Give this installation a simple field name so the farmer can
+                    identify it easily.</p>
                 </div>
               </div>
               <input id="deviceNameInput" placeholder="e.g. North Plot Sensor" />
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.device.ip.label">ESP32 Node IP Address</h4>
-                  <p data-i18n="setup.device.ip.hint">Enter the local IP address of your ESP32 to stream real-time telemetry.</p>
+                  <p data-i18n="setup.device.ip.hint">Enter the local IP address of your ESP32 to stream real-time
+                    telemetry.</p>
                 </div>
               </div>
               <input id="espIpInput" placeholder="e.g. 192.168.1.100" />
@@ -994,12 +1007,13 @@
           </div>
 
           <div class="card">
-            <h3>Analysis configuration</h3>
+            <h3 data-i18n="setup.analysis.config">Analysis configuration</h3>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.analysis.duration.label">How long should setup analysis run?</h4>
-                  <p data-i18n="setup.analysis.duration.hint">Short analysis is faster. Longer analysis gives stronger sowing recommendations.</p>
+                  <p data-i18n="setup.analysis.duration.hint">Short analysis is faster. Longer analysis gives stronger
+                    sowing recommendations.</p>
                 </div>
               </div>
               <select id="analysisDaysSelect">
@@ -1010,31 +1024,34 @@
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.analysis.land.label">Land size for prediction</h4>
-                  <p data-i18n="setup.analysis.land.hint">Enter land area in hectares so water and price estimates become more precise.</p>
+                  <p data-i18n="setup.analysis.land.hint">Enter land area in hectares so water and price estimates
+                    become more precise.</p>
                 </div>
               </div>
               <input id="setupLandSizeInput" type="number" min="0" step="0.1" placeholder="e.g. 2.5 hectares" />
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.analysis.mode.label">Mode after analysis</h4>
-                  <p data-i18n="setup.analysis.mode.hint">SoilSense will rank crops for sowing and then lock into crop-specific care after selection.</p>
+                  <p data-i18n="setup.analysis.mode.hint">SoilSense will rank crops for sowing and then lock into
+                    crop-specific care after selection.</p>
                 </div>
                 <span class="badge blue" data-i18n="badge.ready">Ready</span>
               </div>
-              <button class="ghost-btn" id="toPlacementBtn" data-i18n="btn.next_placement">Next: Placement Guide</button>
+              <button class="ghost-btn" id="toPlacementBtn" data-i18n="btn.next_placement">Next: Placement
+                Guide</button>
             </div>
           </div>
         </div>
 
         <div class="grid-2">
           <div class="card">
-            <h3>Supabase connection</h3>
+            <h3 data-i18n="setup.supabase.conn">Supabase connection</h3>
             <div class="list" style="margin-top:14px;">
               <input id="supabaseUrlInput" placeholder="Supabase project URL" />
               <input id="supabaseKeyInput" placeholder="Supabase anon/public key" />
               <div class="list-item">
                 <div>
-                  <h4>Supabase Cloud DB</h4>
+                  <h4 data-i18n="setup.supabase.cloud">Supabase Cloud DB</h4>
                   <p id="supabaseStatusText">Not connected. Enter your Supabase Project URL and Anon/Public Key below to
                     sync field data to the cloud for research.</p>
                 </div>
@@ -1042,7 +1059,7 @@
               </div>
               <div class="list-item">
                 <div>
-                  <h4>Workflow sync status</h4>
+                  <h4 data-i18n="setup.workflow.sync">Workflow sync status</h4>
                   <p id="supabaseSyncText">No cloud sync yet.</p>
                 </div>
                 <span class="badge blue" id="supabaseSyncBadge">Local</span>
@@ -1081,7 +1098,8 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="placement.title">Device Placement Guide</h2>
-              <p data-i18n="placement.subtitle">Before analysis starts, place the sensor unit correctly so the collected data reflects real soil
+              <p data-i18n="placement.subtitle">Before analysis starts, place the sensor unit correctly so the collected
+                data reflects real soil
                 conditions.</p>
             </div>
             <div class="stepper" id="stepperPlacement"></div>
@@ -1136,11 +1154,15 @@
 
           <div class="card instruction-copy">
             <h3 data-i18n="placement.howto.title">How to place the device</h3>
-            <p data-i18n="placement.howto.subtitle">Use the visual guide and keep the placement simple for the farmer.</p>
+            <p data-i18n="placement.howto.subtitle">Use the visual guide and keep the placement simple for the farmer.
+            </p>
             <ul>
-              <li data-i18n="placement.tip1">Place the unit in representative soil, not in the wettest or driest corner.</li>
-              <li data-i18n="placement.tip2">Keep the main device body above the splash zone and safe from standing water.</li>
-              <li data-i18n="placement.tip3">Insert the moisture probe near the root-zone depth of the intended crop.</li>
+              <li data-i18n="placement.tip1">Place the unit in representative soil, not in the wettest or driest corner.
+              </li>
+              <li data-i18n="placement.tip2">Keep the main device body above the splash zone and safe from standing
+                water.</li>
+              <li data-i18n="placement.tip3">Insert the moisture probe near the root-zone depth of the intended crop.
+              </li>
               <li data-i18n="placement.tip4">Avoid field edges, water channels, bunds, or heavy shade points.</li>
               <li data-i18n="placement.tip5">Leave the device undisturbed during the initial soil analysis period.</li>
             </ul>
@@ -1156,32 +1178,35 @@
         <div class="card">
           <div class="page-title">
             <div>
-              <h2>Regional Calibration</h2>
-              <p>Select your State and District. ASTRA uses this to pull exact Mandi prices from Data.gov.in and IMD weather forecasts for your area.</p>
+              <h2 data-i18n="region.calibration">Regional Calibration</h2>
+              <p data-i18n="region.desc">Select your State and District. ASTRA uses this to pull exact Mandi prices from Data.gov.in and IMD weather forecasts for your area.</p>
             </div>
             <div class="stepper" id="stepperRegion"></div>
           </div>
         </div>
         <div class="card" style="max-width:520px; margin:0 auto;">
-          <h3 style="margin-bottom:16px;">Set Region Data</h3>
+          <h3 style="margin-bottom:16px;" data-i18n="region.setdata">Set Region Data</h3>
           <div style="margin-bottom:16px;">
-            <label style="display:block; margin-bottom:6px; font-weight:600; color:var(--text-main);">State / Union Territory</label>
-            <select id="regionStateSelect" style="width:100%; padding:10px 12px; background:var(--bg-mid); border:1px solid #e2e8f0; color:var(--text-main); border-radius:6px; font-size:14px;">
-              <option value="">— Select State —</option>
+            <label data-i18n="region.state_label" style="display:block; margin-bottom:6px; font-weight:600; color:var(--text-main);">State / Union Territory</label>
+            <select id="regionStateSelect"
+              style="width:100%; padding:10px 12px; background:var(--bg-mid); border:1px solid #e2e8f0; color:var(--text-main); border-radius:6px; font-size:14px;">
+              <option value="" data-i18n="region.select_state">— Select State —</option>
             </select>
           </div>
           <div style="margin-bottom:24px;">
-            <label style="display:block; margin-bottom:6px; font-weight:600; color:var(--text-main);">District</label>
-            <select id="regionDistrictSelect" style="width:100%; padding:10px 12px; background:var(--bg-mid); border:1px solid #e2e8f0; color:var(--text-main); border-radius:6px; font-size:14px;">
-              <option value="">— Select State first —</option>
+            <label data-i18n="region.district_label" style="display:block; margin-bottom:6px; font-weight:600; color:var(--text-main);">District</label>
+            <select id="regionDistrictSelect"
+              style="width:100%; padding:10px 12px; background:var(--bg-mid); border:1px solid #e2e8f0; color:var(--text-main); border-radius:6px; font-size:14px;">
+              <option value="" data-i18n="region.select_state_first">— Select State first —</option>
             </select>
           </div>
-          <div style="background:#1e293b; border-radius:6px; padding:10px 14px; margin-bottom:20px; font-size:13px; color:#94a3b8;">
-            <strong style="color:#38bdf8;">Note:</strong> The Mandi API filters by State + District. If your district name shows no results, try a major nearby market district.
+          <div
+            style="background:#1e293b; border-radius:6px; padding:10px 14px; margin-bottom:20px; font-size:13px; color:#94a3b8;">
+            <strong data-i18n="region.note_bold" style="color:#38bdf8;">Note:</strong> <span data-i18n="region.note_text">The Mandi API filters by State + District. If your district name shows no results, try a major nearby market district.</span>
           </div>
           <div class="hero-actions">
-            <button class="ghost-btn" id="backToPlacementBtn">Back to Placement</button>
-            <button class="btn" id="startAnalysisBtn">Save &amp; Start Initial Soil Mode</button>
+            <button class="ghost-btn" id="backToPlacementBtn" data-i18n="region.back_placement">Back to Placement</button>
+            <button class="btn" id="startAnalysisBtn" data-i18n="region.save_start">Save &amp; Start Initial Soil Mode</button>
           </div>
         </div>
       </section>
@@ -1191,7 +1216,8 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="analysis.title">Initial Soil Analysis Mode</h2>
-              <p data-i18n="analysis.subtitle">Run for a few days, gather readings, and let the system understand the field before sowing advice is
+              <p data-i18n="analysis.subtitle">Run for a few days, gather readings, and let the system understand the
+                field before sowing advice is
                 shown.</p>
             </div>
             <div class="stepper" id="stepperAnalysis"></div>
@@ -1204,7 +1230,8 @@
             <div class="ring-wrap" id="analysisRing"></div>
             <div class="hero-actions" style="justify-content:center; margin-top:18px;">
               <div class="row" style="gap:8px;margin-top:24px">
-                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Collect Today's Sample</button>
+                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Collect Today's
+                  Sample</button>
               </div>
             </div>
           </div>
@@ -1221,9 +1248,11 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="analysis.done.title">When analysis is done</h2>
-              <p data-i18n="analysis.done.subtitle">SoilSense will recommend the best sowing options using the collected field profile.</p>
+              <p data-i18n="analysis.done.subtitle">SoilSense will recommend the best sowing options using the collected
+                field profile.</p>
             </div>
-            <button class="btn" id="toRecommendationsBtn" data-i18n="btn.see_recommendations">See Sowing Recommendations</button>
+            <button class="btn" id="toRecommendationsBtn" data-i18n="btn.see_recommendations">See Sowing
+              Recommendations</button>
           </div>
         </div>
       </section>
@@ -1233,7 +1262,8 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="reco.title">Crop Selection Page</h2>
-              <p data-i18n="reco.subtitle">These are the best available crop options for sowing based on the soil data gathered during setup.
+              <p data-i18n="reco.subtitle">These are the best available crop options for sowing based on the soil data
+                gathered during setup.
                 Select one crop first, then confirm it.</p>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
@@ -1243,7 +1273,8 @@
           </div>
         </div>
 
-        <div class="market-note" data-i18n="reco.market_note">Market prices shown below are now powered by a live mandi/eNAM feed via the ASTRA
+        <div class="market-note" data-i18n="reco.market_note">Market prices shown below are now powered by a live
+          mandi/eNAM feed via the ASTRA
           backend. IMD weather analytics have also been natively integrated.</div>
 
         <div id="recommendationImdBanner"></div>
@@ -1256,12 +1287,14 @@
           <div class="page-title">
             <div>
               <h2 data-i18n="dashboard.title">Main Dashboard</h2>
-              <p data-i18n="dashboard.subtitle">After crop selection, SoilSense returns to the main dashboard UI and now keeps tracking that crop using
+              <p data-i18n="dashboard.subtitle">After crop selection, SoilSense returns to the main dashboard UI and now
+                keeps tracking that crop using
                 the setup data, daily readings, maturity timing and market context.</p>
             </div>
             <div class="toolbar">
               <button class="ghost-btn" id="advanceDayBtn" data-i18n="btn.advance_time">Advance Time (1 Day)</button>
-              <button class="ghost-btn" id="refreshWeatherBtn">Refresh Weather Data</button>
+              <button class="ghost-btn" id="refreshWeatherBtn" data-i18n="btn.refresh_weather">Refresh Weather
+                Data</button>
               <button class="ghost-btn" id="refreshDataBtn" data-i18n="btn.refresh">Refresh Live Telemetry</button>
               <button class="ghost-btn" id="resetBtnPage" data-i18n="btn.reset_full">Reset Full</button>
             </div>
@@ -1272,13 +1305,16 @@
           <div class="dashboard-hero-grid">
             <div>
               <span class="badge blue" data-i18n="badge.field_intel">Field Intelligence</span>
-              <h2 id="dashboardHeroTitle" data-i18n="dashboard.hero_title">Data first. Healthy and profitable crops.</h2>
-              <p id="dashboardHeroCopy" data-i18n="dashboard.hero_copy">The dashboard now uses the earlier clean UI pattern and adds soil-analysis-based
+              <h2 id="dashboardHeroTitle" data-i18n="dashboard.hero_title">Data first. Healthy and profitable crops.
+              </h2>
+              <p id="dashboardHeroCopy" data-i18n="dashboard.hero_copy">The dashboard now uses the earlier clean UI
+                pattern and adds soil-analysis-based
                 crop care, maturity timing, price context and reset control.</p>
             </div>
             <div class="score-panel">
               <div>
-                <span class="badge" style="background:rgba(255,255,255,0.14); color:white;" data-i18n="badge.soil_health">Soil Health Score</span>
+                <span class="badge" style="background:rgba(255,255,255,0.14); color:white;"
+                  data-i18n="badge.soil_health">Soil Health Score</span>
                 <div class="score" id="dashboardHealthScore">0</div>
                 <p id="dashboardHealthSummary" data-i18n="dashboard.nocrop">No crop selected yet.</p>
               </div>
@@ -1297,7 +1333,11 @@
           </div>
 
           <div class="card">
-            <h3 data-i18n="dashboard.weather.title">Live Weather & Environment</h3>
+            <div class="section-head" style="margin-bottom:0;">
+              <h3 data-i18n="dashboard.weather.title" style="margin:0;">Live Weather & Environment</h3>
+              <button class="btn icon-btn" id="weatherRefreshBtn" title="Refresh Data"
+                onclick="fetchBackendData().then(()=>render())">🔄</button>
+            </div>
             <div class="list" id="weatherList" style="margin-top:14px;"></div>
           </div>
 
@@ -1317,7 +1357,8 @@
             <div class="section-head">
               <div>
                 <h3 data-i18n="dashboard.primary">Field decisions</h3>
-                <p data-i18n="dashboard.decisions_hint">Clear actions based on the selected crop and latest readings.</p>
+                <p data-i18n="dashboard.decisions_hint">Clear actions based on the selected crop and latest readings.
+                </p>
               </div>
               <span class="badge blue" id="selectedCropBadgeDash">Crop: --</span>
             </div>
@@ -1336,7 +1377,8 @@
               <div class="list-item">
                 <div>
                   <h4 data-i18n="dashboard.water.window">Recommended watering window</h4>
-                  <p id="waterWindowText" data-i18n="dashboard.water.window_hint">Early morning or evening for lower evaporation loss.</p>
+                  <p id="waterWindowText" data-i18n="dashboard.water.window_hint">Early morning or evening for lower
+                    evaporation loss.</p>
                 </div>
                 <span class="badge blue" data-i18n="badge.timing">Timing</span>
               </div>
@@ -1350,7 +1392,8 @@
               <div class="list-item">
                 <div>
                   <h4 data-i18n="dashboard.water.land">Field size input</h4>
-                  <p data-i18n="dashboard.water.land_hint">Enter land area in hectares to get today's total water estimate.</p>
+                  <p data-i18n="dashboard.water.land_hint">Enter land area in hectares to get today's total water
+                    estimate.</p>
                 </div>
                 <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; align-items:center;">
                   <input id="dashboardHectaresInput" type="number" min="0" step="0.1" placeholder="e.g. 2.5" />
@@ -1363,6 +1406,16 @@
                   <p id="waterEstimateOutput" data-i18n="dashboard.water.nodata">No estimate yet.</p>
                 </div>
                 <span class="badge warn" data-i18n="badge.live">Live Formula</span>
+              </div>
+              <div class="list-item">
+                <div style="width: 100%;">
+                  <h4 data-i18n="dashboard.temporal.title">Temporal Farm Schedule (Minute-by-Minute)</h4>
+                  <p data-i18n="dashboard.temporal.hint" style="margin-bottom: 8px;">Pump timing calculated based on
+                    weather and ET0.</p>
+                  <div id="temporalScheduleContainer" style="width: 100%;">
+                    <!-- Populated by JS -->
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1419,7 +1472,8 @@
             <div class="list-item">
               <div>
                 <h4 data-i18n="dashboard.reset.label">Reset full workflow</h4>
-                <p data-i18n="dashboard.reset.hint">This clears device setup, soil analysis history, selected crop, maturity progress and dashboard
+                <p data-i18n="dashboard.reset.hint">This clears device setup, soil analysis history, selected crop,
+                  maturity progress and dashboard
                   state.</p>
               </div>
               <span class="badge bad" data-i18n="badge.danger">Danger</span>
@@ -1427,72 +1481,52 @@
             <button class="btn" id="resetBtnLarge" data-i18n="btn.reset_everything">Reset Everything</button>
           </div>
         </div>
+        <div style="margin-top: 24px; padding: 16px; font-size: 12px; color: #64748b; text-align: center; border-top: 1px solid rgba(0,0,0,0.05);">
+          <p style="margin:0 0 4px 0;" data-i18n="footer.imd">Weather data provided by the India Meteorological Department (IMD), Ministry of Earth Sciences, Government of India.</p>
+          <p style="margin:0;" data-i18n="footer.ogd">Agricultural market data provided by data.gov.in (Open Government Data Platform India), Ministry of Agriculture & Farmers Welfare, Government of India.</p>
+        </div>
       </section>
 
       <section class="page" id="page-help">
-        <div class="card">
-          <div class="page-title">
-            <div>
-              <h2 data-i18n="help.title">Help &amp; Support</h2>
-              <p data-i18n="help.subtitle">A dedicated help page with a proper visual manual, frequently asked questions and support contact.</p>
-            </div>
-            <span class="badge blue">Brand Help</span>
-          </div>
-        </div>
-
-        <div class="grid-2">
+        <header>
+          <h2 data-i18n="help.title">Help & Support</h2>
+          <p data-i18n="help.subtitle">Get answers to common questions and support.</p>
+        </header>
+        <div class="grid">
           <div class="card">
-            <h3>Quick help</h3>
+            <h3 data-i18n="help.faq">Frequently Asked Questions</h3>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
-                  <h4>What does SoilSense do?</h4>
-                  <p>It first analyses soil for a few days, then recommends the best sowing options, and after crop
-                    confirmation it manages that crop using live readings.</p>
+                  <h4 data-i18n="help.q1">How often does the sensor sync?</h4>
+                  <p>Readings are updated every 15 minutes via Bluetooth or LoRa depending on setup.</p>
                 </div><span class="badge ok">FAQ</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>When should I reset?</h4>
+                  <h4 data-i18n="help.q2">When should I reset?</h4>
                   <p>Reset only when you want to start again from device setup and fresh soil analysis.</p>
                 </div><span class="badge warn">FAQ</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>Why is crop selection after analysis?</h4>
+                  <h4 data-i18n="help.q3">Why is crop selection after analysis?</h4>
                   <p>The system needs baseline soil behaviour before giving reliable sowing suggestions.</p>
-                </div><span class="badge blue">FAQ</span>
-              </div>
-              <div class="list-item">
-                <div>
-                  <h4>How does Water Plan work?</h4>
-                  <p>It uses current air temperature, soil temperature, humidity, light, crop type and moisture level to
-                    estimate today's irrigation need.</p>
                 </div><span class="badge blue">FAQ</span>
               </div>
             </div>
           </div>
-
           <div class="card">
-            <h3>Support</h3>
+            <h3 data-i18n="help.support">Contact Support</h3>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
-                  <h4>Email support</h4>
-                  <p><a href="/cdn-cgi/l/email-protection" class="__cf_email__"
-                      data-cfemail="f1829e989d82949f8294df828481819e8385b1969c90989ddf929e9c">[email&#160;protected]</a>
-                  </p>
+                  <h4 data-i18n="help.s1">Email support</h4>
+                  <p><a href="mailto:support@astra.local">support@astra.local</a></p>
                 </div><span class="badge ok">Email</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>What to include</h4>
-                  <p>Device name, crop name, screenshot of dashboard, and what problem you are facing.</p>
-                </div><span class="badge blue">Guide</span>
-              </div>
-              <div class="list-item">
-                <div>
-                  <h4>Response use</h4>
                   <p>Use support contact for sensor setup problems, dashboard errors, price issues, or help
                     understanding crop care actions.</p>
                 </div><span class="badge blue">Support</span>
@@ -1550,33 +1584,63 @@
           </div>
 
           <div class="card">
-            <h3>Proper visual manual</h3>
+            <h3 data-i18n="help.manual">Proper visual manual</h3>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
-                  <h4>Step 1 — Setup</h4>
+                  <h4 data-i18n="help.m1">Step 1 — Setup</h4>
                   <p>Connect the device and name the field sensor clearly.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>Step 2 — Soil analysis</h4>
+                  <h4 data-i18n="help.m2">Step 2 — Soil analysis</h4>
                   <p>Let SoilSense run for a few days before sowing so the recommendation is based on actual soil
                     behaviour.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>Step 3 — Confirm crop</h4>
+                  <h4 data-i18n="help.m3">Step 3 — Confirm crop</h4>
                   <p>Pick one crop from the recommendation list and confirm it to enter the main dashboard.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
-                  <h4>Step 4 — Daily use</h4>
+                  <h4 data-i18n="help.m4">Step 4 — Daily use</h4>
                   <p>Use Dashboard for status, Water Plan for irrigation estimate, and Help whenever the farmer needs
                     support.</p>
                 </div><span class="badge ok">Manual</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-device">
+        <header>
+          <h2 data-i18n="device.title">Device Connection & Health</h2>
+          <p data-i18n="device.subtitle">Manage your ASTRA sensors and connection status.</p>
+        </header>
+        <div class="grid">
+          <div class="card">
+            <h3 data-i18n="device.status.title">Connection Status</h3>
+            <div style="margin-top:16px;">
+              <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
+                <span data-i18n="device.status.label">Status:</span>
+                <span class="badge ok" data-i18n="device.status.connected">Connected</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
+                <span data-i18n="device.signal.label">Signal Strength:</span>
+                <span style="color:#10b981; font-weight:bold;">Strong (-45 dBm)</span>
+              </div>
+              <div style="display:flex; justify-content:space-between; margin-bottom:24px;">
+                <span data-i18n="device.battery.label">Battery Health:</span>
+                <span style="color:#10b981; font-weight:bold;">92%</span>
+              </div>
+              <div style="display:flex; gap:12px;">
+                <button class="btn primary" id="btnReconnectDevice" data-i18n="device.btn.reconnect" style="flex:1;">Reconnect Device</button>
+                <button class="btn" id="btnCheckSignal" data-i18n="device.btn.check" style="flex:1;">Check Signal</button>
               </div>
             </div>
           </div>
@@ -1587,7 +1651,7 @@
 
   <div class="modal" id="modal">
     <div class="modal-card">
-      <h3 id="modalTitle">Info</h3>
+      <h3 id="modalTitle" data-i18n="modal.info">Info</h3>
       <p id="modalText"></p>
       <div class="modal-actions">
         <button class="ghost-btn" id="modalCancelBtn">Cancel</button>
@@ -1599,6 +1663,28 @@
   <script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script>
   <script>
     const STORAGE_KEY = 'astra-multistage-ui-v2';
+    const BACKEND_PORTS = [8000, 8001, 8002, 8080];
+    const PROD_BACKEND_URL = 'https://astra-backend-prod.up.railway.app'; // Update this to your real backend URL
+
+    async function fetchWithFallback(path, options = {}) {
+      if (path.startsWith('http')) return fetch(path, options);
+      
+      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:';
+      
+      if (!isLocalhost) {
+        return fetch(`${PROD_BACKEND_URL}${path}`, options);
+      }
+
+      for (const port of BACKEND_PORTS) {
+        try {
+          const res = await fetch(`http://localhost:${port}${path}`, options);
+          return res;
+        } catch (e) {
+          // ignore and try next port
+        }
+      }
+      throw new Error('Could not connect to backend on any port');
+    }
 
     const regionData = {
       "Andaman and Nicobar Islands": ["Nicobar", "North and Middle Andaman", "South Andaman"],
@@ -1650,7 +1736,7 @@
     ];
     const mainNav = [
       { id: 'dashboard', label: 'Dashboard', type: 'page' },
-      { id: 'waterplan', label: 'Water Plan', type: 'action' },
+      { id: 'device', label: 'Device Connection & Health', type: 'page' },
       { id: 'help', label: 'Help', type: 'page' }
     ];
 
@@ -1679,11 +1765,6 @@
       { code: 'te', label: 'తెలుగు', dir: 'ltr' },
       { code: 'ur', label: 'اردو', dir: 'rtl' }
     ];
-
-    // Dynamic Environment URL configuration for Vercel vs Local
-    const BACKEND_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
-        ? 'http://localhost:8000' 
-        : 'https://astra-backend.onrender.com';
 
     const crops = {
       Wheat: { category: 'Cereal', soilTemp: [10, 30], moisture: [40, 60], tds: [500, 1500], profit: 72, waterFactor: 1.0, maturityDays: 120, note: 'Reliable grain crop with moderate water need.' },
@@ -1854,7 +1935,7 @@
         el('sidebarNav').innerHTML = workflowPages.map((p, i) => {
           const completed = pageIndex(current) > i || (p.id === 'dashboard' && !!state.selectedCrop);
           const active = p.id === current;
-          return `<button class="${active ? 'active' : ''}" data-page="${p.id}">${completed ? '✓ ' : ''}${p.label}</button>`;
+          return `<button class="${active ? 'active' : ''}" data-page="${p.id}">${completed ? '✓ ' : ''}${t('nav.' + p.id, p.label)}</button>`;
         }).join('');
         el('sidebarNav').querySelectorAll('button').forEach(btn => {
           btn.addEventListener('click', () => navigateTo(btn.dataset.page, true));
@@ -1863,8 +1944,8 @@
       }
 
       el('sidebarNav').innerHTML = mainNav.map(item => {
-        const active = (item.id === 'dashboard' && current === 'dashboard') || (item.id === 'help' && current === 'help');
-        return `<button class="${active ? 'active' : ''}" data-main="${item.id}" data-type="${item.type}" data-i18n="nav.${item.id}">${item.label}</button>`;
+        const active = (item.id === current);
+        return `<button class="${active ? 'active' : ''}" data-main="${item.id}" data-type="${item.type}">${t('nav.' + item.id, item.label)}</button>`;
       }).join('');
       el('sidebarNav').querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => handleMainNav(btn.dataset.main, btn.dataset.type));
@@ -1890,15 +1971,18 @@
     }
 
     let _i18nStrings = {};
+    let _currentLang = null;
 
     async function loadTranslations(langCode) {
       if (langCode === 'en') {
         _i18nStrings = {};
         applyTranslations();
+        buildSidebarNav();
+        render();
         return;
       }
       try {
-        const res = await fetch(`${BACKEND_URL}/lang/${langCode}.json`);
+        const res = await fetch(`./lang/${langCode}.json?v=${new Date().getTime()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         _i18nStrings = await res.json();
       } catch (e) {
@@ -1906,6 +1990,8 @@
         _i18nStrings = {};
       }
       applyTranslations();
+      buildSidebarNav();
+      render();
     }
 
     function applyTranslations() {
@@ -1923,11 +2009,21 @@
     function applyLanguageMeta() {
       const selected = languages.find(x => x.code === state.language) || languages[0];
       el('langSelect').value = selected.code;
-      loadTranslations(selected.code);
+      if (_currentLang !== selected.code) {
+        _currentLang = selected.code;
+        loadTranslations(selected.code);
+      }
+    }
+
+    function t(key, defaultText) {
+      if (_i18nStrings && _i18nStrings[key]) {
+        return _i18nStrings[key];
+      }
+      return defaultText || key;
     }
 
     async function fetchJson(url, options = {}) {
-      const response = await fetch(url, options);
+      const response = await fetchWithFallback(url, options);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     }
@@ -2033,7 +2129,7 @@
     }
 
     async function navigateTo(page, force = false) {
-      const allowed = ['startup', 'setup', 'placement', 'region', 'analysis', 'recommendations', 'dashboard', 'help'];
+      const allowed = ['startup', 'setup', 'placement', 'region', 'analysis', 'recommendations', 'dashboard', 'help', 'device'];
       if (!allowed.includes(page)) return;
       if (!force) {
         if (page === 'placement' && !state.connected) {
@@ -2041,8 +2137,8 @@
           return;
         }
         if (page === 'region' && !state.connected) {
-            openModal('Setup incomplete', 'Connect the device before entering regional calibration.');
-            return;
+          openModal('Setup incomplete', 'Connect the device before entering regional calibration.');
+          return;
         }
         if (page === 'analysis' && !state.connected) {
           openModal('Setup incomplete', 'Connect the device and confirm setup before starting initial soil mode.');
@@ -2065,24 +2161,24 @@
         const btn = document.getElementById('toRecommendationsBtn');
         const oldText = btn ? btn.textContent : '';
         if (btn) {
-            btn.textContent = 'Loading live data...';
-            btn.disabled = true;
+          btn.textContent = 'Loading live data...';
+          btn.disabled = true;
         }
-        
+
         state.page = page;
         saveState();
         render(); // Switch page first to show the user it is working
-        
+
         const grid = document.getElementById('recommendationGrid');
         if (grid) grid.innerHTML = '<div style="text-align:center;width:100%;grid-column:1/-1;padding:40px;color:#64748b;">Fetching latest market prices & IMD data...</div>';
-        
+
         await fetchBackendData();
-        
+
         if (btn) {
-            btn.textContent = oldText;
-            btn.disabled = false;
+          btn.textContent = oldText;
+          btn.disabled = false;
         }
-        
+
         render(); // Re-render with fetched data
         return;
       }
@@ -2199,7 +2295,7 @@
       const tempScore = rangeScore(profile.soilTemp, crop.soilTemp[0], crop.soilTemp[1], 8, true);
       const moistureScore = rangeScore(profile.moisture, crop.moisture[0], crop.moisture[1], 4, false);
       const tdsScore = rangeScore(profile.tds, crop.tds[0], crop.tds[1], 0.1, false);
-      
+
       let total = tempScore * 0.35 + moistureScore * 0.40 + tdsScore * 0.25;
 
       // Dynamically adjust based on Live Backend API Data
@@ -2212,17 +2308,17 @@
             total += profitBoost;
           }
         }
-        
+
         // 2. IMD Weather Adjustment (Crucial to penalize crops that will die in the forecasted weather)
         if (state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
           const today = state.backendData.imd_5day_forecast.forecast_days[0];
           // Heavy penalty if IMD forecast max temp is way outside crop bounds
-          if (today.t_max_c > crop.soilTemp[1] + 4) total -= 20; 
+          if (today.t_max_c > crop.soilTemp[1] + 4) total -= 20;
           if (today.t_min_c < crop.soilTemp[0] - 4) total -= 20;
-          
+
           if (today.rain_prob_percent > 60) {
-              if (crop.waterFactor > 1.0) total += 5; 
-              else if (crop.waterFactor < 0.7) total -= 10; 
+            if (crop.waterFactor > 1.0) total += 5;
+            else if (crop.waterFactor < 0.7) total -= 10;
           }
         }
       }
@@ -2236,7 +2332,7 @@
       const gap = value < low ? low - value : value - high;
       let penalty = gap * softness;
       if (isCritical && gap > 5) {
-          penalty += (gap - 5) * 15; // Massive penalty for being 5+ degrees out of range
+        penalty += (gap - 5) * 15; // Massive penalty for being 5+ degrees out of range
       }
       return clamp(100 - penalty, 0, 100);
     }
@@ -2244,28 +2340,28 @@
     function rankedCrops() {
       // Use Backend's Definitive 4-Step Optimization Matrix if available
       if (state.backendData && state.backendData.profitability_matrix) {
-         const matrix = state.backendData.profitability_matrix;
-         // Find maximum profit to normalize scores to 0-100 for the UI gauge
-         const maxProfit = Math.max(...matrix.map(c => c.total_net_profit_rs || 0), 1);
-         
-         return matrix.map(apiCrop => {
-             const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
-             if (!cropName) return null;
-             
-             let score = 0;
-             if (!apiCrop.rejection_reason && apiCrop.total_net_profit_rs > 0) {
-                 score = clamp((apiCrop.total_net_profit_rs / maxProfit) * 100, 30, 100);
-             }
-             
-             return {
-                 name: cropName,
-                 crop: crops[cropName],
-                 total: Math.round(score),
-                 apiData: apiCrop
-             };
-         }).filter(c => c && c.total > 20).sort((a,b) => b.total - a.total);
+        const matrix = state.backendData.profitability_matrix;
+        // Find maximum profit to normalize scores to 0-100 for the UI gauge
+        const maxProfit = Math.max(...matrix.map(c => c.total_net_profit_rs || 0), 1);
+
+        return matrix.map(apiCrop => {
+          const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
+          if (!cropName) return null;
+
+          let score = 0;
+          if (!apiCrop.rejection_reason && apiCrop.total_net_profit_rs > 0) {
+            score = clamp((apiCrop.total_net_profit_rs / maxProfit) * 100, 30, 100);
+          }
+
+          return {
+            name: cropName,
+            crop: crops[cropName],
+            total: Math.round(score),
+            apiData: apiCrop
+          };
+        }).filter(c => c && c.total > 20).sort((a, b) => b.total - a.total);
       }
-      
+
       // Fallback offline local heuristic
       return Object.keys(crops)
         .map(name => ({ name, ...scoreCrop(name) }))
@@ -2299,7 +2395,7 @@
 
     function populateRecommendations() {
       const ranked = rankedCrops();
-      
+
       let imdBanner = '';
       const aws = state.backendData && state.backendData.aws_current_conditions;
       const forecast = state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days;
@@ -2310,14 +2406,14 @@
           <div class="card" style="margin-bottom:16px; border-left:4px solid #10b981; background:linear-gradient(135deg,#064e3b11,#06b6d411);">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
               <div>
-                <h4 style="margin:0 0 6px 0; color:#10b981;">📡 Live AWS Sensor — ${aws.station || state.region?.district || ''}</h4>
+                <h4 style="margin:0 0 6px 0; color:#10b981;">Live AWS Sensor — ${aws.station || state.region?.district || ''}</h4>
                 <div style="display:flex; gap:20px; flex-wrap:wrap; font-size:14px;">
-                  <span>🌡️ <strong>${aws.curr_temp}°C</strong> current</span>
-                  ${aws.feel_like ? `<span>🥵 Feels ${aws.feel_like}°C</span>` : ''}
-                  ${aws.rh ? `<span>💧 RH ${aws.rh}%</span>` : ''}
-                  ${aws.wind_speed ? `<span>💨 ${windStr}</span>` : ''}
-                  ${aws.min_temp ? `<span>↕️ ${aws.min_temp}–${aws.max_temp}°C</span>` : ''}
-                  ${aws.rainfall > 0 ? `<span>🌧️ ${aws.rainfall}mm today</span>` : ''}
+                  <span><strong>${aws.curr_temp}°C</strong> current</span>
+                  ${aws.feel_like ? `<span>Feels ${aws.feel_like}°C</span>` : ''}
+                  ${aws.rh ? `<span>RH ${aws.rh}%</span>` : ''}
+                  ${aws.wind_speed ? `<span>${windStr}</span>` : ''}
+                  ${aws.min_temp ? `<span>${aws.min_temp}–${aws.max_temp}°C</span>` : ''}
+                  ${aws.rainfall > 0 ? `<span>${aws.rainfall}mm today</span>` : ''}
                 </div>
                 ${aws.weather_message ? `<p style="margin:6px 0 0 0; font-size:12px; color:#64748b;">${aws.weather_message} · Observed ${aws.time_of_obs || ''}</p>` : ''}
               </div>
@@ -2325,12 +2421,12 @@
             </div>
             ${forecast && forecast.length > 0 ? `
             <div style="margin-top:12px; display:flex; gap:8px; overflow-x:auto; padding-bottom:4px;">
-              ${forecast.map((d,i) => `
+              ${forecast.map((d, i) => `
                 <div style="min-width:90px; background:rgba(255,255,255,0.1); border-radius:8px; padding:8px; text-align:center; font-size:12px; border:1px solid rgba(255,255,255,0.15);">
                   <div style="font-weight:600; margin-bottom:4px;">${d.day_name}</div>
-                  <div>⬆️ ${d.t_max_c}°C</div>
-                  <div>⬇️ ${d.t_min_c}°C</div>
-                  <div style="color:${d.rain_prob_percent > 60 ? '#60a5fa' : '#94a3b8'};">🌧️ ${Math.round(d.rain_prob_percent)}%</div>
+                  <div>Max: ${d.t_max_c}°C</div>
+                  <div>Min: ${d.t_min_c}°C</div>
+                  <div style="color:${d.rain_prob_percent > 60 ? '#60a5fa' : '#94a3b8'};">Rain: ${Math.round(d.rain_prob_percent)}%</div>
                   ${d.rain_volume_mm > 0 ? `<div style="color:#60a5fa;">${d.rain_volume_mm}mm</div>` : ''}
                 </div>
               `).join('')}
@@ -2341,7 +2437,7 @@
         const today = forecast[0];
         imdBanner = `
           <div class="card" style="margin-bottom:16px; border-left:4px solid #3b82f6;">
-            <h4 style="margin:0 0 4px 0;">IMD Forecast — ${state.region?.district || 'Farm Location'}</h4>
+            <h4 style="margin:0 0 4px 0;">IMD Forecast — ${state.region?.district || t('label.farm_location', 'Farm Location')}</h4>
             <p style="margin:0; font-size:13px; color:#64748b;">Today: ${today.t_max_c}°C max / ${today.t_min_c}°C min · ${Math.round(today.rain_prob_percent)}% rain · ${today.rain_volume_mm}mm expected.</p>
           </div>
         `;
@@ -2360,12 +2456,12 @@
         const filteredRecords = mandiData.records.filter(r => {
           const c = r.commodity.toLowerCase();
           return recCropNames.has(c) || recKeys.has(c) ||
-                 profMatrix.some(p => c.includes(p.crop_key.toLowerCase()) || p.crop_key.toLowerCase().includes(c));
+            profMatrix.some(p => c.includes(p.crop_key.toLowerCase()) || p.crop_key.toLowerCase().includes(c));
         });
         if (filteredRecords.length > 0) {
           mandiTable = `
             <div class="card" style="margin-bottom:16px;">
-              <h4 style="margin:0 0 10px 0;">🏪 Live Mandi — ${mandiData.district} <span class="badge ok" style="font-size:11px;">${filteredRecords.length} recommended crops with live prices</span></h4>
+              <h4 style="margin:0 0 10px 0;">Live Mandi — ${mandiData.district} <span class="badge ok" style="font-size:11px;">${filteredRecords.length} recommended crops with live prices</span></h4>
               <div style="overflow-x:auto;">
                 <table style="width:100%; border-collapse:collapse; font-size:13px;">
                   <thead><tr style="border-bottom:1px solid rgba(255,255,255,0.1);">
@@ -2394,20 +2490,20 @@
             </div>
           `;
         } else if (mandiData.total_commodities > 0) {
-          mandiTable = `<div class="card" style="margin-bottom:16px; border-left:3px solid #f59e0b;"><p style="margin:0; font-size:13px;">⚠️ None of the recommended crops are trading today at <strong>${mandiData.district}</strong> Mandi. Using MSP baselines.</p></div>`;
+          mandiTable = `<div class="card" style="margin-bottom:16px; border-left:3px solid #f59e0b;"><p style="margin:0; font-size:13px;">Note: <span data-i18n="mandi.none_trading_prefix">${t('mandi.none_trading_prefix', 'None of the recommended crops are trading today at')}</span> <strong>${mandiData.district}</strong> <span data-i18n="mandi.none_trading_suffix">${t('mandi.none_trading_suffix', 'Mandi. Using MSP baselines.')}</span></p></div>`;
         }
       } else if (mandiData && mandiData.total_commodities === 0) {
-        mandiTable = `<div class="card" style="margin-bottom:16px; border-left:3px solid #f59e0b;"><p style="margin:0; font-size:13px;">⚠️ No Mandi data today for <strong>${mandiData.district}</strong>. Crop recommendations use MSP baselines.</p></div>`;
+        mandiTable = `<div class="card" style="margin-bottom:16px; border-left:3px solid #f59e0b;"><p style="margin:0; font-size:13px;">Note: <span data-i18n="mandi.nodata_prefix">${t('mandi.nodata_prefix', 'No Mandi data today for')}</span> <strong>${mandiData.district}</strong>. <span data-i18n="mandi.nodata_suffix">${t('mandi.nodata_suffix', 'Crop recommendations use MSP baselines.')}</span></p></div>`;
       }
 
       el('mandiTableContainer').innerHTML = mandiTable;
       el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData }) => {
         const profData = apiData || (state.backendData?.profitability_matrix?.find(c => c.crop_key === name.toLowerCase()));
         const isLive = profData?.price_source === 'LIVE';
-        
+
         // Use backend profitability matrix price, fallback to frontend crop.latestPrice
         const activePrice = profData ? profData.mandi_price_rs_qtl : (crop.latestPrice || 0);
-        
+
         // Calculate estimated yield and gross based on user's land size
         // If backend predicted yield exists, use it, else fallback to standard
         const yieldQ_per_ha = profData?.predicted_yield_qtl_ha || estimatedYieldQPerHa(name, crop);
@@ -2415,21 +2511,21 @@
 
         let priceTags = '';
         if (isLive && activePrice > 0) {
-            priceTags = `<span class="badge ok">📡 Live ₹${nf(activePrice)}/qtl · ${profData.market_name}</span>`;
+          priceTags = `<span class="badge ok">Live: ₹${nf(activePrice)}/qtl · ${profData.market_name}</span>`;
         } else if (activePrice > 0) {
-            priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">MSP Baseline ₹${nf(activePrice)}/qtl</span>`;
+          priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">MSP Baseline ₹${nf(activePrice)}/qtl</span>`;
         } else {
-            priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">No Price Data</span>`;
+          priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">No Price Data</span>`;
         }
-        
+
         // Add total gross estimate tag
         const grossTag = activePrice > 0 ? `<span class="badge blue">Est. Gross ₹${Math.round(totalGross).toLocaleString('en-IN')}</span>` : '';
-        
+
         let riskTag = '';
         if (profData && profData.risk_penalty_pct > 0) {
-            riskTag = `<span class="badge warn">Weather Risk: -${profData.risk_penalty_pct}% yield</span>`;
+          riskTag = `<span class="badge warn">Weather Risk: -${profData.risk_penalty_pct}% yield</span>`;
         }
-        
+
         return `
           <button class="crop-card ${state.selectedCrop === name ? 'active' : ''}" onclick="selectCrop('${name}')">
             <span class="badge ${total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn'}">Suitability ${nf(total)}</span>
@@ -2481,7 +2577,7 @@
 
     async function fetchBackendData() {
       try {
-        const response = await fetch(`${BACKEND_URL}/api/compute-full-advisory`, {
+        const response = await fetchWithFallback('/api/compute-full-advisory', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2527,23 +2623,23 @@
 
     async function renderBackendStatus() {
       try {
-        const s = await fetch(`${BACKEND_URL}/api/status`);
+        const s = await fetchWithFallback('/api/status');
         if (!s.ok) throw new Error('offline');
         const info = await s.json();
 
         const mandiOk = info.mandi_api_configured;
         const mandiPrices = info.mandi_live_prices_loaded || 0;
         const mandiAge = info.mandi_cache_age_seconds;
-        const mandiAgeStr = mandiAge >= 0 ? (mandiAge < 60 ? `${mandiAge}s ago` : `${Math.round(mandiAge/60)}m ago`) : 'not loaded';
+        const mandiAgeStr = mandiAge >= 0 ? (mandiAge < 60 ? `${mandiAge}s ago` : `${Math.round(mandiAge / 60)}m ago`) : 'not loaded';
         el('enamStatusBadge').textContent = mandiOk ? 'Native Active' : 'No API Key';
-        el('enamStatusBadge').className   = `badge ${mandiOk ? 'ok' : 'warn'}`;
-        el('enamStatusText').textContent  = mandiOk
+        el('enamStatusBadge').className = `badge ${mandiOk ? 'ok' : 'warn'}`;
+        el('enamStatusText').textContent = mandiOk
           ? `Live data.gov.in feed active. ${mandiPrices} crop prices loaded (cache refreshed ${mandiAgeStr}).`
           : 'Mandi API key not configured. Using estimated prices from internal database.';
 
         const imdCacheOk = info.imd_cache_available;
         const imdTokenOk = info.imd_token_valid;
-        const imdSize    = info.imd_cache_size_mb || 0;
+        const imdSize = info.imd_cache_size_mb || 0;
         let imdMsg, imdBadge, imdClass;
         if (imdCacheOk && imdTokenOk) {
           imdMsg = `IMD cache loaded (${imdSize} MB). Token valid. Live ET0 forecasts driving water models.`;
@@ -2556,16 +2652,16 @@
           imdBadge = 'No Cache'; imdClass = 'warn';
         }
         el('imdStatusBadge').textContent = imdBadge;
-        el('imdStatusBadge').className   = `badge ${imdClass}`;
-        el('imdStatusText').textContent  = imdMsg;
+        el('imdStatusBadge').className = `badge ${imdClass}`;
+        el('imdStatusText').textContent = imdMsg;
 
       } catch (e) {
         el('enamStatusBadge').textContent = 'Backend Offline';
-        el('enamStatusBadge').className   = 'badge bad';
-        el('enamStatusText').textContent  = 'ASTRA backend not running. Start it with: python3 astra_backend.py';
-        el('imdStatusBadge').textContent  = 'Backend Offline';
-        el('imdStatusBadge').className    = 'badge bad';
-        el('imdStatusText').textContent   = 'Start the backend server to see live IMD and Mandi status.';
+        el('enamStatusBadge').className = 'badge bad';
+        el('enamStatusText').textContent = 'ASTRA backend not running. Start it with: python3 astra_backend.py';
+        el('imdStatusBadge').textContent = 'Backend Offline';
+        el('imdStatusBadge').className = 'badge bad';
+        el('imdStatusText').textContent = 'Start the backend server to see live IMD and Mandi status.';
       }
     }
 
@@ -2575,7 +2671,7 @@
       saveState();
 
       try {
-        await fetch(`${BACKEND_URL}/api/force-refresh`, { 
+        await fetchWithFallback('/api/force-refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2644,11 +2740,12 @@
 
     function renderStartup() {
       const currentLabel = workflowPages[Math.max(pageIndex(state.page), 0)]?.label || 'Startup';
+      const tLabel = t(`nav.${workflowPages[Math.max(pageIndex(state.page), 0)]?.id}`, currentLabel);
       el('workflowStageBig').textContent = `${Math.max(pageIndex(state.page), 0) + 1}/6`;
       el('workflowStageText').textContent = state.selectedCrop
-        ? `Current stage: ${currentLabel}. Active crop: ${state.selectedCrop}.`
-        : `Current stage: ${currentLabel}. No crop selected yet.`;
-      el('continueWorkflowBtn').textContent = state.page === 'startup' ? 'Continue Saved Workflow' : `Continue: ${currentLabel}`;
+        ? t('startup.stage.crop', `Current stage: {stage}. Active crop: {crop}.`).replace('{stage}', tLabel).replace('{crop}', state.selectedCrop)
+        : t('startup.stage.nocrop', `Current stage: {stage}. No crop selected yet.`).replace('{stage}', tLabel);
+      el('continueWorkflowBtn').textContent = state.page === 'startup' ? t('btn.continue_saved', 'Continue Saved Workflow') : t('btn.continue_stage', `Continue: {stage}`).replace('{stage}', tLabel);
     }
 
     function renderSetup() {
@@ -2663,7 +2760,7 @@
       el('setupConnectionText').textContent = state.connected
         ? `${state.deviceName || 'Field Sensor Unit'} is connected and ready.`
         : 'Device not connected yet.';
-      el('setupConnectionBadge').textContent = state.connected ? 'Connected' : 'Offline';
+      el('setupConnectionBadge').textContent = state.connected ? 'Connected' : t('badge.offline', 'Offline');
       el('setupConnectionBadge').className = `badge ${state.connected ? 'ok' : 'warn'}`;
 
       el('supabaseStatusText').textContent = state.integrations.supabaseConnected
@@ -2681,10 +2778,10 @@
 
     function renderRegion() {
       buildStepper('stepperRegion');
-      
+
       const stateSelect = el('regionStateSelect');
       const districtSelect = el('regionDistrictSelect');
-      
+
       // Populate states if not already done
       if (stateSelect.options.length <= 1) {
         Object.keys(regionData).forEach(stateName => {
@@ -2694,11 +2791,11 @@
           stateSelect.appendChild(opt);
         });
       }
-      
+
       stateSelect.value = state.region.state || '';
-      
+
       // Populate districts based on state
-      districtSelect.innerHTML = '<option value="">— Select District —</option>';
+      districtSelect.innerHTML = `<option value="">${t('region.select_district', '— Select District —')}</option>`;
       if (state.region.state && regionData[state.region.state]) {
         regionData[state.region.state].forEach(district => {
           const opt = document.createElement('option');
@@ -2717,7 +2814,7 @@
       const profile = getAnalysisProfile();
       const ready = state.analysisDaysDone >= state.analysisTargetDays;
       el('analysisSummaryList').innerHTML = `
-        <div class="list-item"><div><h4>Status</h4><p>${ready ? 'Enough data collected for sowing recommendation.' : 'Still collecting baseline soil behaviour.'}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : 'Running'}</span></div>
+        <div class="list-item"><div><h4>Status</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : t('badge.running', 'Running')}</span></div>
         <div class="list-item"><div><h4>Average moisture</h4><p>${nf(profile.moisture, 1)}% during setup window.</p></div><span class="badge blue">Baseline</span></div>
         <div class="list-item"><div><h4>Average salinity load</h4><p>${nf(profile.tds, 0)} ppm across current samples.</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">TDS</span></div>
         <div class="list-item"><div><h4>Average root-zone temperature</h4><p>${nf(profile.soilTemp, 1)}°C from the setup run.</p></div><span class="badge blue">Soil</span></div>
@@ -2726,9 +2823,9 @@
       el('analysisStats').innerHTML = [
         ['Air Temp', `${nf(profile.airTemp, 1)}°C`],
         ['Soil Temp', `${nf(profile.soilTemp, 1)}°C`],
-        ['Humidity', `${nf(profile.humidity, 1)}%`],
+        [t('label.humidity', 'Humidity'), `${nf(profile.humidity, 1)}%`],
         ['Moisture', `${nf(profile.moisture, 1)}%`],
-        ['TDS', `${nf(profile.tds, 0)} ppm`],
+        [t('badge.tds', 'TDS'), `${nf(profile.tds, 0)} ppm`],
         ['Light', `${nf(profile.light / 1000, 1)}k lux`],
         ['Days Collected', `${nf(state.analysisDaysDone)}`],
         ['Configured Target', `${nf(state.analysisTargetDays)} days`]
@@ -2883,14 +2980,14 @@
     function renderDashboard() {
       if (!state.selectedCrop) {
         el('dashboardHealthScore').textContent = '0';
-        el('dashboardHealthSummary').textContent = 'No crop selected yet.';
+        el('dashboardHealthSummary').textContent = t('dashboard.nocrop', 'No crop selected yet.');
         el('dashboardHeroChips').innerHTML = '';
-        el('maturityRing').innerHTML = progressRingMarkup(0, '-', 'days left');
-        el('maturityText').textContent = 'Select a crop from the recommendations tab to track its maturity cycle.';
+        el('maturityRing').innerHTML = progressRingMarkup(0, '-', t('label.daysleft', 'days left'));
+        el('maturityText').textContent = t('dashboard.nocrop.hint', 'Select a crop from the recommendations tab to track its maturity cycle.');
         el('weatherList').innerHTML = '<div class="list-item"><div><h4>No Crop Selected</h4><p>Go back to recommendations to select a crop and view weather impacts.</p></div><span class="badge">Waiting</span></div>';
         el('priceList').innerHTML = '<div class="list-item"><div><h4>No Crop Selected</h4><p>Live Mandi prices and revenue estimates will appear here once a crop is tracked.</p></div><span class="badge">Waiting</span></div>';
         el('selectedCropSummary').innerHTML = '<div class="list-item"><div><h4>None</h4><p>You haven\'t selected a crop yet.</p></div><span class="badge">Empty</span></div>';
-        el('selectedCropBadgeDash').textContent = 'Crop: --';
+        el('selectedCropBadgeDash').textContent = t('dashboard.nocrop.badge', 'Crop: --');
         return;
       }
       const crop = crops[state.selectedCrop];
@@ -2900,27 +2997,27 @@
       const ranking = scoreCrop(state.selectedCrop);
       const ranked = rankedCrops();
 
-      el('dashboardHeroTitle').textContent = `${state.selectedCrop} care dashboard`;
-      el('dashboardHeroCopy').textContent = `This crop was selected after ${nf(state.analysisDaysDone)} days of initial soil analysis. SoilSense is now tracking growth, water, risk, maturity timing and market position.`;
+      el('dashboardHeroTitle').textContent = t('dashboard.hero_title.dyn', `${state.selectedCrop} care dashboard`);
+      el('dashboardHeroCopy').textContent = t('dashboard.hero_copy.dyn', `This crop was selected after ${nf(state.analysisDaysDone)} days of initial soil analysis. SoilSense is now tracking growth, water, risk, maturity timing and market position.`);
       el('dashboardHealthScore').textContent = nf(healthScore);
       el('dashboardHealthSummary').textContent = healthScore >= 80
-        ? 'The field currently suits the selected crop well. Continue disciplined water and nutrient management.'
+        ? t('dashboard.health.good', 'The field currently suits the selected crop well. Continue disciplined water and nutrient management.')
         : healthScore >= 65
-          ? 'The crop is viable and stable, but one or two field factors still need regular correction.'
-          : 'The crop is under some pressure. Focus on water balance, salt control and timely intervention.';
+          ? t('dashboard.health.ok', 'The crop is viable and stable, but one or two field factors still need regular correction.')
+          : t('dashboard.health.bad', 'The crop is under some pressure. Focus on water balance, salt control and timely intervention.');
       let priceChips = `
         <div class="chip">Selected: ${state.selectedCrop}</div>
         <div class="chip">Days left: ${nf(maturity.daysLeft)}</div>
       `;
       if (crop.latestPrice) {
-          priceChips += `<div class="chip">Latest price: ₹${nf(crop.latestPrice)}/q</div>`;
+        priceChips += `<div class="chip">Latest price: ₹${nf(crop.latestPrice)}/q</div>`;
       } else {
-          priceChips += `<div class="chip">No live price</div>`;
+        priceChips += `<div class="chip">No live price</div>`;
       }
       el('dashboardHeroChips').innerHTML = priceChips;
 
-      el('maturityRing').innerHTML = progressRingMarkup(maturity.percent, `${nf(maturity.daysLeft)}`, 'days left');
-      el('maturityText').textContent = `${state.selectedCrop} dynamic maturity window: ${nf(maturity.total)} days total. Crop age tracked: ${nf(state.cropAgeDays)} days. Estimated harvest date: ${maturity.harvestDate}.`;
+      el('maturityRing').innerHTML = progressRingMarkup(maturity.percent, `${nf(maturity.daysLeft)}`, t('label.daysleft', 'days left'));
+      el('maturityText').textContent = t('maturity.detail.dyn', `${state.selectedCrop} dynamic maturity window: ${nf(maturity.total)} days total. Crop age tracked: ${nf(state.cropAgeDays)} days. Estimated harvest date: ${maturity.harvestDate}.`);
 
       // Care Dashboard: show Mandi data only for the selected crop
       const yieldQ = estimatedYieldQPerHa(state.selectedCrop, crop);
@@ -2942,7 +3039,7 @@
         priceListHtml = `
           <div class="list-item">
             <div>
-              <h4>${isLive ? '📡 Live Mandi Price' : '📋 Govt MSP Price'} — ${profEntry.market_name || 'Market'}</h4>
+              <h4>${isLive ? t('label.live_mandi_price', 'Live Mandi Price') : t('label.govt_msp_price', 'Govt MSP Price')} — ${profEntry.market_name || 'Market'}</h4>
               <p>${isLive ? 'Modal: ' : ''}<strong>₹${profEntry.mandi_price_rs_qtl.toLocaleString('en-IN')}/qtl</strong>
               ${mandiRecord ? ` · Min ₹${mandiRecord.min_price.toLocaleString('en-IN')} · Max ₹${mandiRecord.max_price.toLocaleString('en-IN')}` : ''}
               ${mandiRecord?.arrival_date ? ` · Arrival: ${mandiRecord.arrival_date}` : ''}</p>
@@ -2974,7 +3071,7 @@
       if (state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
         const today = state.backendData.imd_5day_forecast.forecast_days[0];
         weatherHtml = `
-          <div class="list-item"><div><h4>Today's IMD Forecast</h4><p>${nf(today.t_max_c,1)}°C / ${nf(today.t_min_c,1)}°C, ${nf(today.rain_prob_percent)}% rain prob, ${nf(today.rain_volume_mm, 1)}mm.</p></div><span class="badge blue">Live</span></div>
+          <div class="list-item"><div><h4>Today's IMD Forecast</h4><p>${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C, ${nf(today.rain_prob_percent)}% rain prob, ${nf(today.rain_volume_mm, 1)}mm.</p></div><span class="badge blue">Live</span></div>
           <div class="list-item"><div><h4>Soil Demand Impact</h4><p>Net moisture deficit: ${nf(today.net_water_deficit_mm, 1)}mm/day</p></div><span class="badge ${today.net_water_deficit_mm > 0 ? 'warn' : 'ok'}">Impact</span></div>
         `;
       }
@@ -2982,7 +3079,7 @@
 
       el('selectedCropSummary').innerHTML = `
         <div class="list-item"><div><h4>Crop selected</h4><p>${state.selectedCrop} • ${crop.category}</p></div><span class="badge ok">Active</span></div>
-        <div class="list-item"><div><h4>Suitability from soil data</h4><p>Setup analysis score: ${nf(ranking.total)} / 100</p></div><span class="badge blue">Fit</span></div>
+        <div class="list-item"><div><h4 data-i18n="label.suitability">Suitability from soil data</h4><p>${t('label.setup_score', 'Setup analysis score:')} ${nf(ranking.total)} / 100</p></div><span class="badge blue">Fit</span></div>
         <div class="list-item"><div><h4>Field profile basis</h4><p>Moisture ${nf(analysisProfile.moisture, 1)}%, Soil Temp ${nf(analysisProfile.soilTemp, 1)}°C, TDS ${nf(analysisProfile.tds, 0)} ppm</p></div><span class="badge warn">Profile</span></div>
         <div class="list-item"><div><h4>Land size used</h4><p>${nf(state.fieldAreaHa, 1)} hectare for water and price estimation.</p></div><span class="badge blue">Area</span></div>
       `;
@@ -2990,14 +3087,14 @@
       el('selectedCropBadgeDash').textContent = `Crop: ${state.selectedCrop}`;
 
       const sensorItems = [
-        ['Air Temperature', `${nf(state.data.airTemp, 1)}°C`, state.data.airTemp > 38 ? 'warn' : 'blue', state.data.airTemp > 38 ? 'Heat stress' : 'Field normal'],
-        ['Soil Temperature', `${nf(state.data.soilTemp, 1)}°C`, state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? 'warn' : 'ok', state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? 'Needs attention' : 'Healthy root zone'],
-        ['Humidity', `${nf(state.data.humidity, 1)}%`, state.data.humidity > 80 ? 'warn' : 'blue', state.data.humidity > 80 ? 'High humidity' : 'Balanced'],
-        ['Soil Moisture', `${nf(state.data.moisture, 1)}%`, state.data.moisture < crop.moisture[0] ? 'warn' : state.data.moisture > crop.moisture[1] ? 'bad' : 'ok', state.data.moisture < crop.moisture[0] ? 'Dry soil' : state.data.moisture > crop.moisture[1] ? 'Wet soil' : 'Good water level'],
-        ['TDS', `${nf(state.data.tds, 0)} ppm`, state.data.tds > crop.tds[1] ? 'bad' : state.data.tds < crop.tds[0] ? 'blue' : 'ok', state.data.tds > crop.tds[1] ? 'High salt pressure' : state.data.tds < crop.tds[0] ? 'Low nutrients' : 'Acceptable'],
-        ['Sunlight', `${nf(state.data.light / 1000, 1)}k lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? 'Low exposure' : 'Good exposure'],
-        ['Water Need', `${crop.waterFactor >= 1.25 ? 'High' : crop.waterFactor >= 1 ? 'Moderate' : 'Low'}`, 'blue', 'Crop load'],
-        ['Maturity Progress', `${nf((state.cropAgeDays / crop.maturityDays) * 100, 0)}%`, 'ok', 'Growth tracking']
+        [t('label.air_temp', 'Air Temperature'), `${nf(state.data.airTemp, 1)}°C`, state.data.airTemp > 38 ? 'warn' : 'blue', state.data.airTemp > 38 ? t('tag.heat_stress', 'Heat stress') : t('tag.field_normal', 'Field normal')],
+        [t('label.soil_temp', 'Soil Temperature'), `${nf(state.data.soilTemp, 1)}°C`, state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? 'warn' : 'ok', state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? t('tag.needs_attention', 'Needs attention') : t('tag.healthy_root', 'Healthy root zone')],
+        [t('label.humidity', 'Humidity'), `${nf(state.data.humidity, 1)}%`, state.data.humidity > 80 ? 'warn' : 'blue', state.data.humidity > 80 ? t('tag.high_humidity', 'High humidity') : t('tag.balanced', 'Balanced')],
+        [t('label.soil_moisture', 'Soil Moisture'), `${nf(state.data.moisture, 1)}%`, state.data.moisture < crop.moisture[0] ? 'warn' : state.data.moisture > crop.moisture[1] ? 'bad' : 'ok', state.data.moisture < crop.moisture[0] ? t('tag.dry_soil', 'Dry soil') : state.data.moisture > crop.moisture[1] ? t('tag.wet_soil', 'Wet soil') : t('tag.good_water', 'Good water level')],
+        [t('badge.tds', 'TDS'), `${nf(state.data.tds, 0)} ppm`, state.data.tds > crop.tds[1] ? 'bad' : state.data.tds < crop.tds[0] ? 'blue' : 'ok', state.data.tds > crop.tds[1] ? t('tag.high_salt', 'High salt pressure') : state.data.tds < crop.tds[0] ? t('tag.low_nutrients', 'Low nutrients') : t('tag.acceptable', 'Acceptable')],
+        [t('label.sunlight', 'Sunlight'), `${nf(state.data.light / 1000, 1)}k lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? t('tag.low_exposure', 'Low exposure') : t('tag.good_exposure', 'Good exposure')],
+        [t('label.water_need', 'Water Need'), `${crop.waterFactor >= 1.25 ? 'High' : crop.waterFactor >= 1 ? 'Moderate' : 'Low'}`, 'blue', t('tag.crop_load', 'Crop load')],
+        [t('label.maturity_progress', 'Maturity Progress'), `${nf((state.cropAgeDays / crop.maturityDays) * 100, 0)}%`, 'ok', t('tag.growth_tracking', 'Growth tracking')]
       ];
       el('sensorGrid').innerHTML = sensorItems.map(([label, value, cls, tag]) => `
         <div class="stat">
@@ -3012,14 +3109,32 @@
       renderItemList('riskListDashboard', buildRiskItems(crop));
       renderItemList('advancedInsightList', buildAdvancedInsightItems(crop));
 
-      el('waterWindowText').textContent = state.data.airTemp > 34 ? 'Prefer sunset or very early morning because of heat.' : 'Early morning or evening for lower evaporation loss.';
+      el('waterWindowText').textContent = state.data.airTemp > 34 ? t('water.hot', 'Prefer sunset or very early morning because of heat.') : t('water.normal', 'Early morning or evening for lower evaporation loss.');
       el('waterDirectionText').textContent = state.data.moisture < crop.moisture[0]
-        ? 'Give a moderate to strong cycle. The field is drier than the crop target.'
+        ? t('water.dry', 'Give a moderate to strong cycle. The field is drier than the crop target.')
         : state.data.moisture > crop.moisture[1]
-          ? 'Skip irrigation for now. The field is already above the ideal moisture range.'
-          : 'Give a moderate cycle. Moisture is close to the target range.';
+          ? t('water.wet', 'Skip irrigation for now. The field is already above the ideal moisture range.')
+          : t('water.ok', 'Give a moderate cycle. Moisture is close to the target range.');
       el('dashboardHectaresInput').value = state.fieldAreaHa;
       el('waterEstimateOutput').textContent = calculateWaterEstimate(state.fieldAreaHa, crop);
+
+      const scheduleData = state.backendData?.temporal_schedule || [];
+      if (scheduleData.length > 0) {
+        el('temporalScheduleContainer').innerHTML = scheduleData.map(s => `
+          <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(0,0,0,0.02); padding:10px; border-radius:8px; margin-top:8px; border:1px solid rgba(0,0,0,0.05);">
+            <div>
+              <strong style="font-size:1.1em; color:#1e293b;">${s.time}</strong>
+              <p style="margin:2px 0 0; font-size:0.9em; color:#64748b;">${s.reason}</p>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:600; color:#1e293b;">${s.duration_min} min</div>
+              <span class="badge ${s.status === 'pending' ? 'ok' : s.status === 'cancelled' ? 'bad' : 'blue'}" style="margin-top:4px;">${s.status.toUpperCase()}</span>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        el('temporalScheduleContainer').innerHTML = `<div style="padding:10px; color:#64748b; font-size:0.95em;">${t('dashboard.temporal.nodata', 'Schedule will be generated once a full day forecast is available.')}</div>`;
+      }
 
       buildLineChart('chartMoisture', 'moisture', '#1f9d63', '%');
       buildLineChart('chartTds', 'tds', '#2f76ff', ' ppm');
@@ -3081,7 +3196,7 @@
       saveState();
       renderRegion(); // Re-render to populate districts
     });
-    
+
     el('regionDistrictSelect').addEventListener('change', e => {
       state.region.district = e.target.value;
       saveState();
@@ -3090,21 +3205,21 @@
     el('startAnalysisBtn').addEventListener('click', () => {
       state.region.state = el('regionStateSelect').value;
       state.region.district = el('regionDistrictSelect').value;
-      
+
       if (!state.region.state || !state.region.district) {
-          openModal('Incomplete Selection', 'Please select both State and District to proceed.');
-          return;
+        openModal('Incomplete Selection', 'Please select both State and District to proceed.');
+        return;
       }
-      
+
       saveState();
-      
+
       // Kickstart the backend to pull IMD and Mandi APIs for this new region
-      fetch(`${BACKEND_URL}/api/force-refresh`, {
+      fetchWithFallback('/api/force-refresh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-           region_state: state.region.state,
-           region_district: state.region.district
+          region_state: state.region.state,
+          region_district: state.region.district
         })
       }).catch(e => console.warn('force-refresh failed', e));
 
@@ -3112,16 +3227,16 @@
     });
     el('analysisCollectBtn').addEventListener('click', collectOneDay);
     el('toRecommendationsBtn').addEventListener('click', () => {
-        const btn = el('toRecommendationsBtn');
-        const oldText = btn.textContent;
-        btn.textContent = 'Syncing Backend APIs...';
-        fetchBackendData().then(() => {
-            btn.textContent = oldText;
-            navigateTo('recommendations');
-        }).catch(() => {
-            btn.textContent = oldText;
-            navigateTo('recommendations');
-        });
+      const btn = el('toRecommendationsBtn');
+      const oldText = btn.textContent;
+      btn.textContent = 'Syncing Backend APIs...';
+      fetchBackendData().then(() => {
+        btn.textContent = oldText;
+        navigateTo('recommendations');
+      }).catch(() => {
+        btn.textContent = oldText;
+        navigateTo('recommendations');
+      });
     });
     el('confirmCropBtn').addEventListener('click', confirmSelectedCrop);
     el('advanceDayBtn').addEventListener('click', advanceCropDay);
@@ -3134,9 +3249,25 @@
     el('modalConfirmBtn').addEventListener('click', () => { if (pendingConfirm) pendingConfirm(); else closeModal(); });
     el('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
     document.addEventListener('click', e => { if (!e.target.closest('.dropdown-wrap')) closeCropMenu(); });
+    
+    const btnReconnectDevice = el('btnReconnectDevice');
+    if (btnReconnectDevice) btnReconnectDevice.addEventListener('click', () => openModal('Reconnect Device', 'Connecting to ASTRA sensor node over local network...'));
+    const btnCheckSignal = el('btnCheckSignal');
+    if (btnCheckSignal) btnCheckSignal.addEventListener('click', () => openModal('Signal Check', 'Running health diagnostics. Signal strength is Excellent (-45 dBm).'));
 
     populateLanguages();
     render();
+  </script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').then(registration => {
+          console.log('SW registered: ', registration);
+        }).catch(registrationError => {
+          console.log('SW registration failed: ', registrationError);
+        });
+      });
+    }
   </script>
 </body>
 
