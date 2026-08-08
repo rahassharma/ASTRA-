@@ -3304,7 +3304,7 @@
           updateConnUI('Disconnected', '#ef4444', false);
         }
       } else if (mode === 'wifi') {
-        updateConnUI('Polling 192.168.4.1...', '#3b82f6', true);
+        updateConnUI('Polling 192.168.4.1...', '#3b82f6', false); // Do not set connected=true yet
         
         const fetchWifiData = async () => {
           try {
@@ -3316,10 +3316,16 @@
             clearTimeout(id);
             
             const data = await response.json();
+            if (!state.connected) {
+                updateConnUI('Connected (Wi-Fi)', '#10b981', true);
+            }
             updateDashboardFromLocal(data);
             if (uiSignalStrength) uiSignalStrength.textContent = 'Strong (Wi-Fi)';
           } catch (err) {
             console.error("Wi-Fi Fetch Error:", err);
+            if (state.connected) {
+                updateConnUI('Disconnected', '#ef4444', false);
+            }
             if (uiSignalStrength) uiSignalStrength.textContent = 'Weak/Lost';
           }
         };
@@ -3341,11 +3347,24 @@
       if (uiSignalStrength) uiSignalStrength.textContent = 'Unknown';
     }
 
-    function updateDashboardFromLocal(data) {
-      if (data.air_temp !== undefined) state.temp = data.air_temp;
-      if (data.raw_moisture !== undefined) state.soilMois = data.raw_moisture;
-      if (data.humidity !== undefined) state.humidity = data.humidity;
-      updateGauges();
+    function updateDashboardFromLocal(payload) {
+      if (payload.raw_moisture !== undefined) {
+        state.data.moisture = parseFloat(payload.raw_moisture);
+        state.data.soilTemp = parseFloat(payload.soil_temp);
+        state.data.airTemp = parseFloat(payload.air_temp);
+        state.data.humidity = parseFloat(payload.humidity);
+        state.data.tds = parseFloat(payload.tds_ppm);
+        state.data.light = parseFloat(payload.lux);
+
+        pushLiveHistory(state.data);
+        saveState();
+        
+        // Only trigger a re-render if the user is on a page that needs live updates
+        // to avoid interrupting inputs on setup pages
+        if (['startup', 'analysis', 'dashboard'].includes(state.page)) {
+          render();
+        }
+      }
     }
 
     if (btnConnectDevice) btnConnectDevice.addEventListener('click', handleConnectDevice);
