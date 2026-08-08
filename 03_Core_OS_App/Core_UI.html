@@ -3232,7 +3232,7 @@
 
       navigateTo('analysis');
     });
-    el('analysisCollectBtn').addEventListener('click', collectOneDay);
+    el('analysisCollectBtn').addEventListener('click', manualCollectSample);
     el('toRecommendationsBtn').addEventListener('click', () => {
       const btn = el('toRecommendationsBtn');
       const oldText = btn.textContent;
