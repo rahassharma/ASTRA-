@@ -1664,7 +1664,7 @@
   <script>
     const STORAGE_KEY = 'astra-multistage-ui-v2';
     const BACKEND_PORTS = [8000, 8001, 8002, 8080];
-    const PROD_BACKEND_URL = 'https://astra-1-uf7q.onrender.com/'; // Update this to your real backend URL
+    const PROD_BACKEND_URL = 'https://astra-1-uf7q.onrender.com'; // Update this to your real backend URL
 
     async function fetchWithFallback(path, options = {}) {
       if (path.startsWith('http')) return fetch(path, options);
@@ -1672,7 +1672,8 @@
       const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.protocol === 'file:';
       
       if (!isLocalhost) {
-        return fetch(`${PROD_BACKEND_URL}${path}`, options);
+        const cleanBase = PROD_BACKEND_URL.endsWith('/') ? PROD_BACKEND_URL.slice(0, -1) : PROD_BACKEND_URL;
+        return fetch(`${cleanBase}${path}`, options);
       }
 
       for (const port of BACKEND_PORTS) {
