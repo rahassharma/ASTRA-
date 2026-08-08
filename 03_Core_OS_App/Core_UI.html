@@ -1018,9 +1018,9 @@
                 </div>
               </div>
               <select id="analysisDaysSelect">
-                <option value="3">3 samples</option>
-                <option value="5" selected>5 samples</option>
-                <option value="7">7 samples</option>
+                <option value="3">3 days</option>
+                <option value="5" selected>5 days</option>
+                <option value="7">7 days</option>
               </select>
               <div class="list-item">
                 <div>
@@ -1227,11 +1227,12 @@
 
         <div class="grid-2">
           <div class="card ring-block">
-            <h3 data-i18n="analysis.ring.title">Analysis samples ring</h3>
+            <h3 data-i18n="analysis.ring.title">Analysis day ring</h3>
             <div class="ring-wrap" id="analysisRing"></div>
             <div class="hero-actions" style="justify-content:center; margin-top:18px;">
               <div class="row" style="gap:8px;margin-top:24px">
-                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Manual Collect</button>
+                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Collect Today's
+                  Sample</button>
               </div>
             </div>
           </div>
@@ -1565,7 +1566,8 @@
               <circle cx="570" cy="255" r="16" fill="#2f76ff" />
               <text x="170" y="186" font-size="18" fill="#0f172a" font-family="Inter, sans-serif"
                 font-weight="600">Connect device</text>
-              <text x="390" y="186" font-size="18" font-family="Inter, sans-serif" font-weight="600" text-anchor="middle">Collected samples</text>
+              <text x="390" y="186" font-size="18" fill="#0f172a" font-family="Inter, sans-serif"
+                font-weight="600">Collect soil days</text>
               <text x="610" y="186" font-size="18" fill="#0f172a" font-family="Inter, sans-serif"
                 font-weight="600">Choose crop</text>
               <text x="170" y="261" font-size="18" fill="#0f172a" font-family="Inter, sans-serif"
@@ -1812,8 +1814,6 @@
       analysisDaysDone: 0,
       analysisHistory: [],
       liveHistory: [],
-      analysisBuffer: [],
-      lastAutoCollectTime: 0,
       selectedCrop: '',
       cropAgeDays: 0,
       deviceBattery: 100,
@@ -1860,12 +1860,9 @@
         if (!saved.region) saved.region = { state: '', district: '' };
         if (!saved.integrations) saved.integrations = { ...defaultState.integrations };
         if (!saved.data) saved.data = { airTemp: 0.0, soilTemp: 0.0, humidity: 0.0, moisture: 0.0, tds: 0, light: 0 };
-        if (!saved.analysisBuffer) saved.analysisBuffer = [];
-        if (!saved.lastAutoCollectTime) saved.lastAutoCollectTime = Date.now();
         return saved;
       } catch {
         const fresh = structuredClone(defaultState);
-        fresh.lastAutoCollectTime = Date.now();
         fresh.page = 'startup';
         return fresh;
       }
@@ -2224,42 +2221,23 @@
       }
     }
 
-    function aggregateAndPushAnalysis() {
-      if (state.analysisDaysDone >= state.analysisTargetDays) return;
-      
-      let reading = { ...state.data };
-      if (state.analysisBuffer && state.analysisBuffer.length > 0) {
-        const totals = state.analysisBuffer.reduce((acc, row) => {
-          Object.keys(row).forEach(k => acc[k] += row[k] || 0);
-          return acc;
-        }, { airTemp: 0, soilTemp: 0, humidity: 0, moisture: 0, tds: 0, light: 0 });
-        const len = state.analysisBuffer.length;
-        reading = Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v / len]));
-      }
-      
-      state.analysisHistory.push(reading);
-      state.analysisBuffer = [];
-      state.lastAutoCollectTime = Date.now();
-      state.analysisDaysDone += 1;
-      
-      saveState();
-      render();
-      
-      if (state.analysisDaysDone >= state.analysisTargetDays) {
-        openModal('Analysis complete', 'Enough data has been collected. SoilSense can now rank the best available crops for sowing.');
-      }
-    }
-
-    function manualCollectSample() {
+    function collectOneDay() {
       if (!state.connected) {
         openModal('Device not connected', 'Connect the live device before initial soil mode can collect data.');
         return;
       }
       if (state.analysisDaysDone >= state.analysisTargetDays) {
-        openModal('Analysis complete', 'The initial soil analysis already has enough samples. Open the crop selection page next.');
+        openModal('Analysis complete', 'The initial soil analysis already has enough days. Open the crop selection page next.');
         return;
       }
-      aggregateAndPushAnalysis();
+      const reading = { ...state.data };
+      state.analysisHistory.push(reading);
+      state.analysisDaysDone += 1;
+      saveState();
+      render();
+      if (state.analysisDaysDone >= state.analysisTargetDays) {
+        openModal('Analysis complete', 'Enough data has been collected. SoilSense can now rank the best available crops for sowing.');
+      }
     }
 
     function getAnalysisProfile() {
@@ -2291,13 +2269,8 @@
 
       let total = tempScore * 0.35 + moistureScore * 0.40 + tdsScore * 0.25;
 
-      // Absolute Rejection: If fundamentally incompatible, the crop fails completely.
-      if (tempScore < 30 || moistureScore < 30 || tdsScore < 20) {
-        total = 0;
-      }
-
       // Dynamically adjust based on Live Backend API Data
-      if (state.backendData && total > 0) {
+      if (state.backendData) {
         // 1. Market Profitability Adjustment
         if (state.backendData.profitability_matrix) {
           const apiCrop = state.backendData.profitability_matrix.find(c => c.crop_key === cropName.toLowerCase());
@@ -2313,10 +2286,8 @@
           // Heavy penalty if IMD forecast max temp is way outside crop bounds
           if (today.t_max_c > crop.soilTemp[1] + 4) total -= 20;
           if (today.t_min_c < crop.soilTemp[0] - 4) total -= 20;
-          
-          if (total < 30) total = 0; // Reject if weather destroys score
 
-          if (today.rain_prob_percent > 60 && total > 0) {
+          if (today.rain_prob_percent > 60) {
             if (crop.waterFactor > 1.0) total += 5;
             else if (crop.waterFactor < 0.7) total -= 10;
           }
@@ -2359,13 +2330,13 @@
             total: Math.round(score),
             apiData: apiCrop
           };
-        }).filter(c => c && c.total > 60).sort((a, b) => b.total - a.total);
+        }).filter(c => c && c.total > 20).sort((a, b) => b.total - a.total);
       }
 
       // Fallback offline local heuristic
       return Object.keys(crops)
         .map(name => ({ name, ...scoreCrop(name) }))
-        .filter(c => c.total > 60)
+        .filter(c => c.total > 20)
         .sort((a, b) => b.total - a.total);
     }
 
@@ -2807,9 +2778,8 @@
     }
 
     function renderAnalysis() {
-      el('stepperAnalysis').innerHTML = renderStepper(2, 3);
-      const percent = state.analysisTargetDays > 0 ? (state.analysisDaysDone / state.analysisTargetDays) * 100 : 0;
-      el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'samples analysed');
+      const percent = state.analysisTargetDays ? state.analysisDaysDone / state.analysisTargetDays * 100 : 0;
+      el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'days analysed');
 
       const profile = getAnalysisProfile();
       const ready = state.analysisDaysDone >= state.analysisTargetDays;
@@ -3225,7 +3195,7 @@
 
       navigateTo('analysis');
     });
-    el('analysisCollectBtn').addEventListener('click', manualCollectSample);
+    el('analysisCollectBtn').addEventListener('click', collectOneDay);
     el('toRecommendationsBtn').addEventListener('click', () => {
       const btn = el('toRecommendationsBtn');
       const oldText = btn.textContent;
@@ -3306,7 +3276,7 @@
         try {
           updateConnUI('Requesting...', '#f59e0b', false);
           bleDevice = await navigator.bluetooth.requestDevice({
-            acceptAllDevices: true,
+            filters: [{ name: 'ASTRA_Node' }],
             optionalServices: ['19b10000-e8f2-537e-4f6c-d104768a1214']
           });
           
@@ -3387,14 +3357,6 @@
         state.data.light = parseFloat(payload.lux);
 
         pushLiveHistory(state.data);
-        
-        if (state.page === 'analysis' && state.analysisDaysDone < state.analysisTargetDays) {
-          state.analysisBuffer.push({ ...state.data });
-          if (Date.now() - state.lastAutoCollectTime >= 600000) { // 10 minutes
-            aggregateAndPushAnalysis();
-          }
-        }
-        
         saveState();
         
         // Only trigger a re-render if the user is on a page that needs live updates
