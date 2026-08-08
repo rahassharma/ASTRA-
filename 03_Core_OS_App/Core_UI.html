@@ -988,13 +988,14 @@
               </div>
               <input id="deviceNameInput" placeholder="e.g. North Plot Sensor" />
               <div class="list-item">
-                <div>
-                  <h4 data-i18n="setup.device.ip.label">ESP32 Node IP Address</h4>
-                  <p data-i18n="setup.device.ip.hint">Enter the local IP address of your ESP32 to stream real-time
-                    telemetry.</p>
+                <div style="width: 100%;">
+                  <h4 data-i18n="setup.device.mode.label">Connection Mode</h4>
+                  <select id="setupConnModeSelect" style="width: 100%; margin-top: 8px; padding: 10px; border-radius: 6px; background: #374151; color: white; border: 1px solid #4b5563;">
+                    <option value="ble">Bluetooth (BLE)</option>
+                    <option value="wifi">Wi-Fi (192.168.4.1)</option>
+                  </select>
                 </div>
               </div>
-              <input id="espIpInput" placeholder="e.g. 192.168.1.100" />
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.device.status.label">Connection status</h4>
@@ -2200,63 +2201,19 @@
       render();
     }
 
-    let esp32Socket = null;
-
-    function connectDevice() {
+    async function connectDevice() {
       state.deviceName = el('deviceNameInput').value.trim() || 'Field Sensor Unit';
-      const ip = el('espIpInput').value.trim();
-
-      if (ip) {
-        state.espIp = ip;
-        if (esp32Socket) esp32Socket.close();
-
-        esp32Socket = new WebSocket(`ws://${ip}:81`);
-
-        esp32Socket.onopen = () => {
-          state.connected = true;
-          saveState();
-          render();
-          openModal('Device connected', `${state.deviceName} is now streaming live data from ${ip}.\n\nNext: follow the placement guide and start initial soil analysis mode.`);
-        };
-
-        esp32Socket.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            if (payload.raw_moisture) {
-              state.data.moisture = parseFloat(payload.raw_moisture);
-              state.data.soilTemp = parseFloat(payload.soil_temp);
-              state.data.airTemp = parseFloat(payload.air_temp);
-              state.data.humidity = parseFloat(payload.humidity);
-              state.data.tds = parseFloat(payload.tds);
-              state.data.light = parseFloat(payload.light_lux);
-
-              pushLiveHistory(state.data);
-              saveState();
-
-              if (state.onboardingComplete) {
-                fetchBackendData().then(() => render());
-              } else {
-                render();
-              }
-            }
-          } catch (e) {
-            console.error("Failed to parse ESP32 payload:", e);
-          }
-        };
-
-        esp32Socket.onerror = () => {
-          openModal('Connection Failed', `Could not connect to ESP32 at ${ip}. Ensure it is powered on and on the same WiFi network.`);
-          state.connected = false;
-          saveState();
-          render();
-        };
-
-        esp32Socket.onclose = () => {
-          state.connected = false;
-          render();
-        };
-      } else {
-        openModal('IP Required', 'Please enter a valid ESP32 IP address to connect to the live sensor unit.');
+      
+      if (el('setupConnModeSelect') && el('connModeSelect')) {
+          el('connModeSelect').value = el('setupConnModeSelect').value;
+      }
+      
+      await handleConnectDevice();
+      
+      if (state.connected) {
+        saveState();
+        render();
+        openModal('Device connected', `${state.deviceName} is now streaming live data.\n\nNext: follow the placement guide and start initial soil analysis mode.`);
       }
     }
 
@@ -3271,13 +3228,31 @@
     let wifiPollingInterval = null;
 
     function updateConnUI(status, color, isConnected) {
+      state.connected = isConnected;
+      saveState();
+      
       if (uiConnStatus) {
         uiConnStatus.textContent = status;
         uiConnStatus.className = 'badge';
         uiConnStatus.style.backgroundColor = color;
       }
+      
+      const setupBadge = el('setupConnectionBadge');
+      if (setupBadge) {
+        setupBadge.textContent = status;
+        setupBadge.style.backgroundColor = color;
+      }
+      
+      const setupText = el('setupConnectionText');
+      if (setupText) {
+        setupText.textContent = isConnected ? 'Live data streaming active.' : 'Device not connected yet.';
+      }
+
       if (btnConnectDevice) btnConnectDevice.style.display = isConnected ? 'none' : 'block';
       if (btnDisconnectDevice) btnDisconnectDevice.style.display = isConnected ? 'block' : 'none';
+      
+      const btnSetup = el('connectSetupBtn');
+      if (btnSetup) btnSetup.style.display = isConnected ? 'none' : 'block';
     }
 
     if (connModeSelect) {
