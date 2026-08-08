@@ -2718,7 +2718,6 @@
     function renderSetup() {
       renderBackendStatus();
       el('deviceNameInput').value = state.deviceName;
-      el('espIpInput').value = state.espIp || '';
       el('analysisDaysSelect').value = String(state.analysisTargetDays);
       el('setupLandSizeInput').value = state.fieldAreaHa;
       el('supabaseUrlInput').value = state.integrations.supabaseUrl;
