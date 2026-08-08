@@ -1228,18 +1228,10 @@
         <div class="grid-2">
           <div class="card ring-block">
             <h3 data-i18n="analysis.ring.title">Analysis samples ring</h3>
-            <div class="ring-container">
-              <svg viewBox="0 0 36 36" class="circular-chart">
-                <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <path class="circle" id="analysisRing" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                <text x="18" y="16.5" class="ring-percentage" id="analysisRingText">0/5</text>
-                <text x="18" y="24" class="ring-sub" id="analysisRingSub">samples collected</text>
-              </svg>
-            </div>
+            <div class="ring-wrap" id="analysisRing"></div>
             <div class="hero-actions" style="justify-content:center; margin-top:18px;">
               <div class="row" style="gap:8px;margin-top:24px">
-                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Collect Today's
-                  Sample</button>
+                <button class="primary-btn" id="analysisCollectBtn" data-i18n="btn.collect_sample">Manual Collect</button>
               </div>
             </div>
           </div>
@@ -2815,8 +2807,9 @@
     }
 
     function renderAnalysis() {
-      const percent = state.analysisTargetDays ? state.analysisDaysDone / state.analysisTargetDays * 100 : 0;
-      el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'days analysed');
+      el('stepperAnalysis').innerHTML = renderStepper(2, 3);
+      const percent = state.analysisTargetDays > 0 ? (state.analysisDaysDone / state.analysisTargetDays) * 100 : 0;
+      el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'samples analysed');
 
       const profile = getAnalysisProfile();
       const ready = state.analysisDaysDone >= state.analysisTargetDays;
