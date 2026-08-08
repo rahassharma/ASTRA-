@@ -1626,21 +1626,30 @@
           <div class="card">
             <h3 data-i18n="device.status.title">Connection Status</h3>
             <div style="margin-top:16px;">
+              
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding: 12px; background: rgba(0,0,0,0.2); border-radius: 8px;">
+                <label style="font-weight: 500;" data-i18n="device.mode.label">Connection Mode:</label>
+                <select id="connModeSelect" style="padding: 6px; border-radius: 6px; background: #374151; color: white; border: 1px solid #4b5563;">
+                  <option value="ble">Bluetooth (BLE)</option>
+                  <option value="wifi">Wi-Fi (192.168.4.1)</option>
+                </select>
+              </div>
+
               <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
                 <span data-i18n="device.status.label">Status:</span>
-                <span class="badge ok" data-i18n="device.status.connected">Connected</span>
+                <span class="badge warning" id="uiConnStatus" data-i18n="device.status.disconnected">Disconnected</span>
               </div>
               <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
                 <span data-i18n="device.signal.label">Signal Strength:</span>
-                <span style="color:#10b981; font-weight:bold;">Strong (-45 dBm)</span>
+                <span id="uiSignalStrength" style="color:#9ca3af; font-weight:bold;">Unknown</span>
               </div>
               <div style="display:flex; justify-content:space-between; margin-bottom:24px;">
                 <span data-i18n="device.battery.label">Battery Health:</span>
                 <span style="color:#10b981; font-weight:bold;">92%</span>
               </div>
               <div style="display:flex; gap:12px;">
-                <button class="btn primary" id="btnReconnectDevice" data-i18n="device.btn.reconnect" style="flex:1;">Reconnect Device</button>
-                <button class="btn" id="btnCheckSignal" data-i18n="device.btn.check" style="flex:1;">Check Signal</button>
+                <button class="btn primary" id="btnConnectDevice" style="flex:1;">Pair Bluetooth</button>
+                <button class="btn" id="btnDisconnectDevice" style="flex:1; display:none; background:#ef4444;">Disconnect</button>
               </div>
             </div>
           </div>
@@ -3251,10 +3260,117 @@
     el('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
     document.addEventListener('click', e => { if (!e.target.closest('.dropdown-wrap')) closeCropMenu(); });
     
-    const btnReconnectDevice = el('btnReconnectDevice');
-    if (btnReconnectDevice) btnReconnectDevice.addEventListener('click', () => openModal('Reconnect Device', 'Connecting to ASTRA sensor node over local network...'));
-    const btnCheckSignal = el('btnCheckSignal');
-    if (btnCheckSignal) btnCheckSignal.addEventListener('click', () => openModal('Signal Check', 'Running health diagnostics. Signal strength is Excellent (-45 dBm).'));
+    const btnConnectDevice = el('btnConnectDevice');
+    const btnDisconnectDevice = el('btnDisconnectDevice');
+    const connModeSelect = el('connModeSelect');
+    const uiConnStatus = el('uiConnStatus');
+    const uiSignalStrength = el('uiSignalStrength');
+
+    let bleDevice = null;
+    let bleCharacteristic = null;
+    let wifiPollingInterval = null;
+
+    function updateConnUI(status, color, isConnected) {
+      if (uiConnStatus) {
+        uiConnStatus.textContent = status;
+        uiConnStatus.className = 'badge';
+        uiConnStatus.style.backgroundColor = color;
+      }
+      if (btnConnectDevice) btnConnectDevice.style.display = isConnected ? 'none' : 'block';
+      if (btnDisconnectDevice) btnDisconnectDevice.style.display = isConnected ? 'block' : 'none';
+    }
+
+    if (connModeSelect) {
+      connModeSelect.addEventListener('change', (e) => {
+        disconnectDevice();
+        if (e.target.value === 'ble') {
+          btnConnectDevice.textContent = 'Pair Bluetooth';
+        } else {
+          btnConnectDevice.textContent = 'Connect via IP';
+        }
+      });
+    }
+
+    async function handleConnectDevice() {
+      const mode = connModeSelect ? connModeSelect.value : 'ble';
+      
+      if (mode === 'ble') {
+        try {
+          updateConnUI('Requesting...', '#f59e0b', false);
+          bleDevice = await navigator.bluetooth.requestDevice({
+            filters: [{ name: 'ASTRA_Node' }],
+            optionalServices: ['19b10000-e8f2-537e-4f6c-d104768a1214']
+          });
+          
+          bleDevice.addEventListener('gattserverdisconnected', disconnectDevice);
+          
+          updateConnUI('Connecting...', '#f59e0b', false);
+          const server = await bleDevice.gatt.connect();
+          const service = await server.getPrimaryService('19b10000-e8f2-537e-4f6c-d104768a1214');
+          bleCharacteristic = await service.getCharacteristic('19b10001-e8f2-537e-4f6c-d104768a1214');
+          
+          await bleCharacteristic.startNotifications();
+          bleCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
+            const value = new TextDecoder().decode(event.target.value);
+            try {
+              const data = JSON.parse(value);
+              updateDashboardFromLocal(data);
+              if (uiSignalStrength) uiSignalStrength.textContent = 'Strong (BLE)';
+            } catch (err) { console.error("BLE Parse Error:", err); }
+          });
+          
+          updateConnUI('Connected (BLE)', '#10b981', true);
+        } catch (error) {
+          console.error(error);
+          updateConnUI('Disconnected', '#ef4444', false);
+        }
+      } else if (mode === 'wifi') {
+        updateConnUI('Polling 192.168.4.1...', '#3b82f6', true);
+        
+        const fetchWifiData = async () => {
+          try {
+            // Using AbortController for older browsers
+            const controller = new AbortController();
+            const id = setTimeout(() => controller.abort(), 3000);
+            
+            const response = await fetch('http://192.168.4.1/', { signal: controller.signal });
+            clearTimeout(id);
+            
+            const data = await response.json();
+            updateDashboardFromLocal(data);
+            if (uiSignalStrength) uiSignalStrength.textContent = 'Strong (Wi-Fi)';
+          } catch (err) {
+            console.error("Wi-Fi Fetch Error:", err);
+            if (uiSignalStrength) uiSignalStrength.textContent = 'Weak/Lost';
+          }
+        };
+        
+        fetchWifiData();
+        wifiPollingInterval = setInterval(fetchWifiData, 5000);
+      }
+    }
+
+    function disconnectDevice() {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+      if (wifiPollingInterval) {
+        clearInterval(wifiPollingInterval);
+        wifiPollingInterval = null;
+      }
+      updateConnUI('Disconnected', '#ef4444', false);
+      if (uiSignalStrength) uiSignalStrength.textContent = 'Unknown';
+    }
+
+    function updateDashboardFromLocal(data) {
+      if (data.air_temp !== undefined) state.temp = data.air_temp;
+      if (data.raw_moisture !== undefined) state.soilMois = data.raw_moisture;
+      if (data.humidity !== undefined) state.humidity = data.humidity;
+      updateGauges();
+    }
+
+    if (btnConnectDevice) btnConnectDevice.addEventListener('click', handleConnectDevice);
+    if (btnDisconnectDevice) btnDisconnectDevice.addEventListener('click', disconnectDevice);
 
     populateLanguages();
     render();
