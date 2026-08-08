@@ -1854,8 +1854,12 @@
           fresh.page = 'startup';
           return fresh;
         }
-        const saved = { ...structuredClone(defaultState), ...JSON.parse(raw) };
+        const parsed = JSON.parse(raw);
+        const saved = { ...structuredClone(defaultState), ...parsed };
         if (!saved.page) saved.page = 'startup';
+        if (!saved.region) saved.region = { state: '', district: '' };
+        if (!saved.integrations) saved.integrations = { ...defaultState.integrations };
+        if (!saved.data) saved.data = { airTemp: 0.0, soilTemp: 0.0, humidity: 0.0, moisture: 0.0, tds: 0, light: 0 };
         return saved;
       } catch {
         const fresh = structuredClone(defaultState);
@@ -3285,7 +3289,8 @@
           
           await bleCharacteristic.startNotifications();
           bleCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
-            const value = new TextDecoder().decode(event.target.value);
+            let value = new TextDecoder().decode(event.target.value);
+            value = value.replace(/\0/g, ''); // Sanitize Arduino null terminators
             try {
               const data = JSON.parse(value);
               updateDashboardFromLocal(data);
