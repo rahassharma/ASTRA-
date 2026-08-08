@@ -3306,7 +3306,7 @@
         try {
           updateConnUI('Requesting...', '#f59e0b', false);
           bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [{ name: 'ASTRA_Node' }],
+            acceptAllDevices: true,
             optionalServices: ['19b10000-e8f2-537e-4f6c-d104768a1214']
           });
           
