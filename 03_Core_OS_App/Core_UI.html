@@ -3276,7 +3276,8 @@
         try {
           updateConnUI('Requesting...', '#f59e0b', false);
           bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [{ services: ['19b10000-e8f2-537e-4f6c-d104768a1214'] }]
+            acceptAllDevices: true,
+            optionalServices: ['19b10000-e8f2-537e-4f6c-d104768a1214']
           });
           
           bleDevice.addEventListener('gattserverdisconnected', disconnectDevice);
