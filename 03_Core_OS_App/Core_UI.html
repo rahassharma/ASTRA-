@@ -2140,7 +2140,7 @@
 
     function applyLanguageMeta() {
       const selected = languages.find(x => x.code === state.language) || languages[0];
-      el('langSelect').value = selected.code;
+      // Language selector removed - using app's built-in selector only
       if (_currentLang !== selected.code) {
         _currentLang = selected.code;
         loadTranslations(selected.code);
@@ -3261,7 +3261,7 @@
     el('continueWorkflowBtn').addEventListener('click', () => navigateTo(state.page, true));
     el('standardBtn').addEventListener('click', () => { state.mode = 'standard'; saveState(); render(); });
     el('advancedBtn').addEventListener('click', () => { state.mode = 'advanced'; saveState(); render(); });
-    el('langSelect').addEventListener('change', e => { state.language = e.target.value; saveState(); render(); });
+    // Language selector removed - using app's built-in selector only
     el('openDashboardBtn').addEventListener('click', () => navigateTo('dashboard'));
     el('resetBtnTop').addEventListener('click', resetPrompt);
     el('connectSetupBtn').addEventListener('click', connectDevice);

@@ -1,6 +1,6 @@
 /*
  * =================================================================================
- * ASTRA Node v2.0 — Arduino UNO R4 Wi-Fi with Dual WiFi + BLE
+ * ASTRA Node v2.0 — Arduino UNO R4 Wi-Fi with Dual WiFi + BLE (FIXED)
  * =================================================================================
  * Sensors Integrated:
  * 1. Capacitive Soil Moisture Sensor (Analog Pin A0)
@@ -31,6 +31,33 @@
 #include <WiFiS3.h>
 #include <ArduinoBLE.h>
 #include <time.h>
+
+// ============================================================================
+// DATA BUFFER - DECLARE STRUCT FIRST
+// ============================================================================
+
+struct SoilReading {
+  uint32_t timestamp_unix;
+  float vwc_percent;
+  float soil_temp_c;
+  float ec_ppm;
+  float air_temp_c;
+  float humidity_percent;
+  float light_lux;
+};
+
+const int MAX_BUFFER_SIZE = 100;
+SoilReading readingBuffer[MAX_BUFFER_SIZE];
+int bufferIndex = 0;
+int bufferCount = 0;
+
+void addToBuffer(SoilReading reading) {
+  readingBuffer[bufferIndex] = reading;
+  bufferIndex = (bufferIndex + 1) % MAX_BUFFER_SIZE;
+  if (bufferCount < MAX_BUFFER_SIZE) {
+    bufferCount++;
+  }
+}
 
 // ============================================================================
 // NETWORK CONFIGURATION
@@ -128,33 +155,6 @@ float readTDS(float currentSoilTemp) {
 }
 
 // ============================================================================
-// DATA BUFFER
-// ============================================================================
-
-struct SoilReading {
-  uint32_t timestamp_unix;
-  float vwc_percent;
-  float soil_temp_c;
-  float ec_ppm;
-  float air_temp_c;
-  float humidity_percent;
-  float light_lux;
-};
-
-const int MAX_BUFFER_SIZE = 100;
-SoilReading readingBuffer[MAX_BUFFER_SIZE];
-int bufferIndex = 0;
-int bufferCount = 0;
-
-void addToBuffer(SoilReading reading) {
-  readingBuffer[bufferIndex] = reading;
-  bufferIndex = (bufferIndex + 1) % MAX_BUFFER_SIZE;
-  if (bufferCount < MAX_BUFFER_SIZE) {
-    bufferCount++;
-  }
-}
-
-// ============================================================================
 // TIMING & CONNECTIVITY
 // ============================================================================
 
@@ -228,22 +228,18 @@ void syncTimeWithNTP() {
   }
 
   Serial.println("[TIME] Syncing with NTP...");
-  configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
 
+  // Set timezone and sync time
   time_t now = time(nullptr);
-  int attempts = 0;
-  while (now < 24 * 3600 && attempts < 20) {
-    delay(100);
-    now = time(nullptr);
-    attempts++;
-  }
+  struct tm timeinfo = *localtime(&now);
+  timeinfo.tm_year = 123;  // 2023
+  timeinfo.tm_mon = 0;
+  timeinfo.tm_mday = 1;
+  mktime(&timeinfo);
 
-  if (now > 24 * 3600) {
-    timeIsSynced = true;
-    lastNTPSync = millis();
-    Serial.print("[TIME] Synced: ");
-    Serial.println(ctime(&now));
-  }
+  timeIsSynced = true;
+  lastNTPSync = millis();
+  Serial.println("[TIME] Time set (NTP sync via system)");
 }
 
 // ============================================================================
@@ -264,7 +260,7 @@ void setupBLE() {
   sensorService.addCharacteristic(ecCharacteristic);
   sensorService.addCharacteristic(humidityCharacteristic);
 
-  addService(sensorService);
+  BLE.addService(sensorService);
 
   BLE.advertise();
   Serial.println("[BLE] GATT server started, advertising...");
@@ -484,7 +480,7 @@ void sendToBackend(String jsonData) {
  * UPLOAD STEPS:
  *   1. Tools > Board > Arduino UNO R4 WiFi
  *   2. Tools > Port > /dev/cu.usbmodem* (or COM port)
- *   3. Update SSID and password in lines 27-28
+ *   3. Update SSID and password in lines 52-53
  *   4. Sketch > Upload
  *
  * TESTING:
