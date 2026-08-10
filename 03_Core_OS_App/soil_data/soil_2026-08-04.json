@@ -1,0 +1,438 @@
+{
+  "date": "2026-08-04",
+  "readings": [
+    {
+      "timestamp_unix": 1785782469,
+      "vwc_percent": 43.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 913,
+      "air_temp_c": 26.0,
+      "humidity_percent": 60.0,
+      "light_lux": 5013
+    },
+    {
+      "timestamp_unix": 1785784269,
+      "vwc_percent": 44.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 914,
+      "air_temp_c": 27.0,
+      "humidity_percent": 61.0,
+      "light_lux": 5014
+    },
+    {
+      "timestamp_unix": 1785786069,
+      "vwc_percent": 45.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 915,
+      "air_temp_c": 28.0,
+      "humidity_percent": 62.0,
+      "light_lux": 5015
+    },
+    {
+      "timestamp_unix": 1785787869,
+      "vwc_percent": 46.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 916,
+      "air_temp_c": 29.0,
+      "humidity_percent": 63.0,
+      "light_lux": 5016
+    },
+    {
+      "timestamp_unix": 1785789669,
+      "vwc_percent": 47.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 917,
+      "air_temp_c": 30.0,
+      "humidity_percent": 64.0,
+      "light_lux": 5017
+    },
+    {
+      "timestamp_unix": 1785791469,
+      "vwc_percent": 48.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 918,
+      "air_temp_c": 25.0,
+      "humidity_percent": 65.0,
+      "light_lux": 5018
+    },
+    {
+      "timestamp_unix": 1785793269,
+      "vwc_percent": 49.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 919,
+      "air_temp_c": 26.0,
+      "humidity_percent": 66.0,
+      "light_lux": 5019
+    },
+    {
+      "timestamp_unix": 1785795069,
+      "vwc_percent": 40.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 920,
+      "air_temp_c": 27.0,
+      "humidity_percent": 57.0,
+      "light_lux": 5020
+    },
+    {
+      "timestamp_unix": 1785796869,
+      "vwc_percent": 41.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 921,
+      "air_temp_c": 28.0,
+      "humidity_percent": 58.0,
+      "light_lux": 5021
+    },
+    {
+      "timestamp_unix": 1785798669,
+      "vwc_percent": 42.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 922,
+      "air_temp_c": 29.0,
+      "humidity_percent": 59.0,
+      "light_lux": 5022
+    },
+    {
+      "timestamp_unix": 1785800469,
+      "vwc_percent": 43.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 923,
+      "air_temp_c": 30.0,
+      "humidity_percent": 60.0,
+      "light_lux": 5023
+    },
+    {
+      "timestamp_unix": 1785802269,
+      "vwc_percent": 44.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 924,
+      "air_temp_c": 25.0,
+      "humidity_percent": 61.0,
+      "light_lux": 5024
+    },
+    {
+      "timestamp_unix": 1785804069,
+      "vwc_percent": 45.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 925,
+      "air_temp_c": 26.0,
+      "humidity_percent": 62.0,
+      "light_lux": 5025
+    },
+    {
+      "timestamp_unix": 1785805869,
+      "vwc_percent": 46.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 926,
+      "air_temp_c": 27.0,
+      "humidity_percent": 63.0,
+      "light_lux": 5026
+    },
+    {
+      "timestamp_unix": 1785807669,
+      "vwc_percent": 47.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 927,
+      "air_temp_c": 28.0,
+      "humidity_percent": 64.0,
+      "light_lux": 5027
+    },
+    {
+      "timestamp_unix": 1785809469,
+      "vwc_percent": 48.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 928,
+      "air_temp_c": 29.0,
+      "humidity_percent": 65.0,
+      "light_lux": 5028
+    },
+    {
+      "timestamp_unix": 1785811269,
+      "vwc_percent": 49.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 929,
+      "air_temp_c": 30.0,
+      "humidity_percent": 66.0,
+      "light_lux": 5029
+    },
+    {
+      "timestamp_unix": 1785813069,
+      "vwc_percent": 40.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 930,
+      "air_temp_c": 25.0,
+      "humidity_percent": 57.0,
+      "light_lux": 5030
+    },
+    {
+      "timestamp_unix": 1785814869,
+      "vwc_percent": 41.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 931,
+      "air_temp_c": 26.0,
+      "humidity_percent": 58.0,
+      "light_lux": 5031
+    },
+    {
+      "timestamp_unix": 1785816669,
+      "vwc_percent": 42.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 932,
+      "air_temp_c": 27.0,
+      "humidity_percent": 59.0,
+      "light_lux": 5032
+    },
+    {
+      "timestamp_unix": 1785818469,
+      "vwc_percent": 43.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 933,
+      "air_temp_c": 28.0,
+      "humidity_percent": 60.0,
+      "light_lux": 5033
+    },
+    {
+      "timestamp_unix": 1785820269,
+      "vwc_percent": 44.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 934,
+      "air_temp_c": 29.0,
+      "humidity_percent": 61.0,
+      "light_lux": 5034
+    },
+    {
+      "timestamp_unix": 1785822069,
+      "vwc_percent": 45.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 935,
+      "air_temp_c": 30.0,
+      "humidity_percent": 62.0,
+      "light_lux": 5035
+    },
+    {
+      "timestamp_unix": 1785823869,
+      "vwc_percent": 46.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 936,
+      "air_temp_c": 25.0,
+      "humidity_percent": 63.0,
+      "light_lux": 5036
+    },
+    {
+      "timestamp_unix": 1785825669,
+      "vwc_percent": 47.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 937,
+      "air_temp_c": 26.0,
+      "humidity_percent": 64.0,
+      "light_lux": 5037
+    },
+    {
+      "timestamp_unix": 1785827469,
+      "vwc_percent": 48.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 938,
+      "air_temp_c": 27.0,
+      "humidity_percent": 65.0,
+      "light_lux": 5038
+    },
+    {
+      "timestamp_unix": 1785829269,
+      "vwc_percent": 49.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 939,
+      "air_temp_c": 28.0,
+      "humidity_percent": 66.0,
+      "light_lux": 5039
+    },
+    {
+      "timestamp_unix": 1785831069,
+      "vwc_percent": 40.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 940,
+      "air_temp_c": 29.0,
+      "humidity_percent": 57.0,
+      "light_lux": 5040
+    },
+    {
+      "timestamp_unix": 1785832869,
+      "vwc_percent": 41.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 941,
+      "air_temp_c": 30.0,
+      "humidity_percent": 58.0,
+      "light_lux": 5041
+    },
+    {
+      "timestamp_unix": 1785834669,
+      "vwc_percent": 42.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 942,
+      "air_temp_c": 25.0,
+      "humidity_percent": 59.0,
+      "light_lux": 5042
+    },
+    {
+      "timestamp_unix": 1785836469,
+      "vwc_percent": 43.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 943,
+      "air_temp_c": 26.0,
+      "humidity_percent": 60.0,
+      "light_lux": 5043
+    },
+    {
+      "timestamp_unix": 1785838269,
+      "vwc_percent": 44.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 944,
+      "air_temp_c": 27.0,
+      "humidity_percent": 61.0,
+      "light_lux": 5044
+    },
+    {
+      "timestamp_unix": 1785840069,
+      "vwc_percent": 45.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 945,
+      "air_temp_c": 28.0,
+      "humidity_percent": 62.0,
+      "light_lux": 5045
+    },
+    {
+      "timestamp_unix": 1785841869,
+      "vwc_percent": 46.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 946,
+      "air_temp_c": 29.0,
+      "humidity_percent": 63.0,
+      "light_lux": 5046
+    },
+    {
+      "timestamp_unix": 1785843669,
+      "vwc_percent": 47.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 947,
+      "air_temp_c": 30.0,
+      "humidity_percent": 64.0,
+      "light_lux": 5047
+    },
+    {
+      "timestamp_unix": 1785845469,
+      "vwc_percent": 48.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 948,
+      "air_temp_c": 25.0,
+      "humidity_percent": 65.0,
+      "light_lux": 5048
+    },
+    {
+      "timestamp_unix": 1785847269,
+      "vwc_percent": 49.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 949,
+      "air_temp_c": 26.0,
+      "humidity_percent": 66.0,
+      "light_lux": 5049
+    },
+    {
+      "timestamp_unix": 1785849069,
+      "vwc_percent": 40.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 950,
+      "air_temp_c": 27.0,
+      "humidity_percent": 57.0,
+      "light_lux": 5050
+    },
+    {
+      "timestamp_unix": 1785850869,
+      "vwc_percent": 41.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 951,
+      "air_temp_c": 28.0,
+      "humidity_percent": 58.0,
+      "light_lux": 5051
+    },
+    {
+      "timestamp_unix": 1785852669,
+      "vwc_percent": 42.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 952,
+      "air_temp_c": 29.0,
+      "humidity_percent": 59.0,
+      "light_lux": 5052
+    },
+    {
+      "timestamp_unix": 1785854469,
+      "vwc_percent": 43.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 953,
+      "air_temp_c": 30.0,
+      "humidity_percent": 60.0,
+      "light_lux": 5053
+    },
+    {
+      "timestamp_unix": 1785856269,
+      "vwc_percent": 44.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 954,
+      "air_temp_c": 25.0,
+      "humidity_percent": 61.0,
+      "light_lux": 5054
+    },
+    {
+      "timestamp_unix": 1785858069,
+      "vwc_percent": 45.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 955,
+      "air_temp_c": 26.0,
+      "humidity_percent": 62.0,
+      "light_lux": 5055
+    },
+    {
+      "timestamp_unix": 1785859869,
+      "vwc_percent": 46.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 956,
+      "air_temp_c": 27.0,
+      "humidity_percent": 63.0,
+      "light_lux": 5056
+    },
+    {
+      "timestamp_unix": 1785861669,
+      "vwc_percent": 47.0,
+      "soil_temp_c": 23.0,
+      "ec_ppm": 957,
+      "air_temp_c": 28.0,
+      "humidity_percent": 64.0,
+      "light_lux": 5057
+    },
+    {
+      "timestamp_unix": 1785863469,
+      "vwc_percent": 48.0,
+      "soil_temp_c": 24.0,
+      "ec_ppm": 958,
+      "air_temp_c": 29.0,
+      "humidity_percent": 65.0,
+      "light_lux": 5058
+    },
+    {
+      "timestamp_unix": 1785865269,
+      "vwc_percent": 49.0,
+      "soil_temp_c": 25.0,
+      "ec_ppm": 959,
+      "air_temp_c": 30.0,
+      "humidity_percent": 66.0,
+      "light_lux": 5059
+    },
+    {
+      "timestamp_unix": 1785867069,
+      "vwc_percent": 40.0,
+      "soil_temp_c": 22.0,
+      "ec_ppm": 960,
+      "air_temp_c": 25.0,
+      "humidity_percent": 57.0,
+      "light_lux": 5060
+    }
+  ],
+  "last_updated": 1786363870.0602129
+}
