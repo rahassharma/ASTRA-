@@ -312,12 +312,6 @@
       font: inherit;
     }
 
-    #langSelect {
-      min-width: 190px;
-      font-weight: 700;
-      color: var(--text);
-      display: inline-block;
-    }
 
     .btn {
       background: linear-gradient(180deg, var(--green), #168553);
@@ -1026,8 +1020,6 @@
         </div>
 
         <div class="toolbar">
-          <label for="langSelect" data-i18n="label.language">Language</label><select id="langSelect"
-            aria-label="Language"></select>
           <button class="ghost-btn" id="resetBtnTop" data-i18n="btn.reset">Reset Full</button>
           <button class="ghost-btn" id="openDashboardBtn" data-i18n="btn.open_dashboard">Open Data Page</button>
         </div>
@@ -2109,10 +2101,6 @@
       }
     }
 
-    function populateLanguages() {
-      el('langSelect').innerHTML = languages.map(lang => `<option value="${lang.code}">${lang.label}</option>`).join('');
-      el('langSelect').value = state.language;
-    }
 
     let _i18nStrings = {};
     let _currentLang = null;
