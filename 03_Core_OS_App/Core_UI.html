@@ -7,6 +7,89 @@
   <title>SoilSense Workflow UI</title>
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#121212">
+  <script>
+    // ============ ASTRA v2.0 i18n SYSTEM ============
+    let currentLang = localStorage.getItem('astra_lang') || 'en';
+    let translations = {};
+    let availableLanguages = {};
+
+    // Load translations on page load
+    async function initI18n() {
+      try {
+        // 1. Load all available languages
+        const langsResponse = await fetch(`/api/v2/languages?lang=${currentLang}`);
+        const langsData = await langsResponse.json();
+        if (langsData.status === 'SUCCESS') {
+          availableLanguages = langsData.languages;
+        }
+
+        // 2. Load translations for current language
+        const transResponse = await fetch(`/api/v2/translations/${currentLang}`);
+        const transData = await transResponse.json();
+        if (transData.status === 'SUCCESS') {
+          translations = transData.translations;
+          
+          // Set page language and direction
+          document.documentElement.lang = currentLang;
+          const direction = transData.direction === 'rtl' ? 'rtl' : 'ltr';
+          document.documentElement.dir = direction;
+          
+          // Apply CSS class for RTL styling if needed
+          if (direction === 'rtl') {
+            document.body.classList.add('rtl');
+          } else {
+            document.body.classList.remove('rtl');
+          }
+        }
+
+        // 3. Replace all data-i18n attributes with actual translations
+        document.querySelectorAll('[data-i18n]').forEach(element => {
+          const key = element.getAttribute('data-i18n');
+          if (translations[key]) {
+            // Replace text content
+            if (element.tagName === 'INPUT' || element.tagName === 'BUTTON') {
+              element.value = translations[key];
+            } else {
+              element.textContent = translations[key];
+            }
+          }
+        });
+
+        // 4. Update language selector
+        updateLanguageSelector();
+      } catch (error) {
+        console.error('i18n initialization failed:', error);
+        console.log('Falling back to English with hardcoded strings');
+      }
+    }
+
+    // Helper function: Get translated string
+    function t(key, defaultText = key) {
+      if (translations[key]) {
+        return translations[key];
+      }
+      return defaultText;
+    }
+
+    // Switch to a different language
+    async function switchLanguage(lang) {
+      currentLang = lang;
+      localStorage.setItem('astra_lang', lang);
+      await initI18n();
+      console.log(`Language switched to: ${lang}`);
+    }
+
+    // Update language selector dropdown
+    function updateLanguageSelector() {
+      const select = document.getElementById('lang-select');
+      if (select) {
+        select.value = currentLang;
+      }
+    }
+
+    // Initialize i18n when page loads
+    document.addEventListener('DOMContentLoaded', initI18n);
+  </script>
   <link rel="apple-touch-icon" href="icon-192.png">
   <style>
     /* Hide the default Google Translate widget and banner */
@@ -867,13 +950,55 @@
         grid-template-columns: 1fr;
       }
     }
+  /* RTL Support for Arabic-script languages */
+  body.rtl {
+    direction: rtl;
+    text-align: right;
+  }
+  
+  body.rtl .sidebar {
+    left: auto;
+    right: 0;
+  }
+  
+  body.rtl input,
+  body.rtl textarea,
+  body.rtl select {
+    text-align: right;
+  }
   </style>
 </head>
 
 <body>
 
-
-  <div class="app">
+<!-- Language Selector -->
+<div style="position: absolute; top: 10px; right: 10px; z-index: 9999;">
+  <select id="lang-select" onchange="switchLanguage(this.value)" 
+          style="padding: 8px 12px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px; background: white; color: black;">
+    <option value="en">English</option>
+    <option value="hi">हिंदी (Hindi)</option>
+    <option value="pa">ਪੰਜਾਬੀ (Punjabi)</option>
+    <option value="ta">தமிழ் (Tamil)</option>
+    <option value="te">తెలుగు (Telugu)</option>
+    <option value="bn">বাংলা (Bengali)</option>
+    <option value="mr">मराठी (Marathi)</option>
+    <option value="gu">ગુજરાતી (Gujarati)</option>
+    <option value="kn">ಕನ್ನಡ (Kannada)</option>
+    <option value="ml">മലയാളം (Malayalam)</option>
+    <option value="or">ଓଡ଼ିଆ (Odia)</option>
+    <option value="ur">اردو (Urdu)</option>
+    <option value="as">অসমীয়া (Assamese)</option>
+    <option value="mai">मैथिली (Maithili)</option>
+    <option value="ks">کٲشُر (Kashmiri)</option>
+    <option value="ne">नेपाली (Nepali)</option>
+    <option value="sa">संस्कृतम् (Sanskrit)</option>
+    <option value="sat">ᱥᱟᱱᱛᅡᱲᱤ (Santali)</option>
+    <option value="brx">बड़ो (Bodo)</option>
+    <option value="mni">মৈতৈলোন্ (Manipuri)</option>
+    <option value="gom">कोंकणी (Konkani)</option>
+    <option value="sd">سنڌي (Sindhi)</option>
+  </select>
+</div>  <div class="app">
     <aside class="sidebar glass">
       <div class="brand">
         <div class="logo">S</div>

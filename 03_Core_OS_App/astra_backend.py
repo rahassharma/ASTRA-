@@ -21,6 +21,23 @@ import urllib.request
 import threading
 import sys
 import os
+
+# Load environment variables
+try:
+    from pathlib import Path
+    from dotenv import load_dotenv
+    env_path = Path(__file__).parent / ".env"
+    if env_path.exists():
+        load_dotenv(env_path)
+except ImportError:
+    pass
+
+# Import v2.0 modules
+try:
+    from astra_backend_v2_api import ASTRABackendV2
+except ImportError:
+    print("[WARNING] astra_backend_v2_api.py not found. v2.0 features disabled.")
+    ASTRABackendV2 = None
 import ml_engine
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
@@ -1292,6 +1309,36 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self._set_cors_headers()
         self.end_headers()
 
+        # ============ INITIALIZE V2 API HANDLER ============
+        if not hasattr(self, 'astra_v2'):
+            if ASTRABackendV2:
+                self.astra_v2 = ASTRABackendV2(CROP_AGMARKNET_DATABASE)
+            else:
+                self.astra_v2 = None
+
+        # ============ V2.0 API ROUTES (GET) ============
+        if self.astra_v2:
+            if path == '/api/v2/languages':
+                query_params = urllib.parse.parse_qs(parsed.query)
+                lang = query_params.get('lang', ['en'])[0]
+                res = self.astra_v2.handle_get_languages(lang)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(res).encode('utf-8'))
+                return
+            
+            elif path.startswith('/api/v2/translations/'):
+                lang = path.split('/')[-1]
+                res = self.astra_v2.handle_get_translations(lang)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(res).encode('utf-8'))
+                return
+
         if path in ['/api/status', '/api/v1/system/status']:
             imd_info = _get_imd_status()
             live_prices_count = 0
@@ -1336,6 +1383,36 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         parsed_path = urllib.parse.urlparse(self.path).path
 
         # ── Route: /api/force-refresh ─────────────────────────────────────────
+        # ============ INITIALIZE V2 API HANDLER (ONE TIME) ============
+        if not hasattr(self, 'astra_v2'):
+            if ASTRABackendV2:
+                self.astra_v2 = ASTRABackendV2(CROP_AGMARKNET_DATABASE)
+            else:
+                self.astra_v2 = None
+
+        # ============ V2.0 API ROUTES ============
+        if self.astra_v2:
+            if parsed_path == '/api/v2/soil/collect':
+                res = self.astra_v2.handle_post_soil_collect(payload)
+            elif parsed_path == '/api/v2/soil/time-series':
+                res = self.astra_v2.handle_post_soil_timeseries(payload)
+            elif parsed_path == '/api/v2/crops/recommend':
+                res = self.astra_v2.handle_post_crops_recommend(payload)
+            # If none of the above, fall through to v1 routes
+            elif parsed_path == '/api/force-refresh':
+                pass  # Continue to existing code below
+            else:
+                res = None
+            
+            # If we handled it, send response
+            if res is not None:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(res).encode('utf-8'))
+                return
+
         if parsed_path == '/api/force-refresh':
             region_state    = payload.get('region_state', '')
             region_district = payload.get('region_district', '')
