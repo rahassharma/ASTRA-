@@ -3394,15 +3394,15 @@
           updateConnUI('Requesting...', '#f59e0b', false);
           bleDevice = await navigator.bluetooth.requestDevice({
             acceptAllDevices: true,
-            optionalServices: ['19b10000-e8f2-537e-4f6c-d104768a1214']
+            optionalServices: ['12345678-1234-5678-1234-567812345678']
           });
-          
+
           bleDevice.addEventListener('gattserverdisconnected', disconnectDevice);
-          
+
           updateConnUI('Connecting...', '#f59e0b', false);
           const server = await bleDevice.gatt.connect();
-          const service = await server.getPrimaryService('19b10000-e8f2-537e-4f6c-d104768a1214');
-          bleCharacteristic = await service.getCharacteristic('19b10001-e8f2-537e-4f6c-d104768a1214');
+          const service = await server.getPrimaryService('12345678-1234-5678-1234-567812345678');
+          bleCharacteristic = await service.getCharacteristic('12345678-1234-5678-1234-567812345679');
           
           await bleCharacteristic.startNotifications();
           bleCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
