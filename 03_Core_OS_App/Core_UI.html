@@ -1933,6 +1933,8 @@
       deviceName: '',
       analysisTargetDays: 5,
       analysisDaysDone: 0,
+      readingsCollected: 0,
+      readingsTarget: 25,
       analysisHistory: [],
       liveHistory: [],
       selectedCrop: '',
@@ -2277,7 +2279,7 @@
           return;
         }
         if (page === 'recommendations' && state.analysisDaysDone < state.analysisTargetDays) {
-          openModal('Analysis still running', 'Collect the required number of setup days before opening sowing recommendations.');
+          openModal('Analysis still running', `Collect all 25 sensor readings before recommendations. Currently: ${state.readingsCollected}/25.`);
           return;
         }
         if (page === 'dashboard' && !state.selectedCrop) {
@@ -2343,7 +2345,7 @@
         openModal('Device not connected', 'Connect the live device before initial soil mode can collect data.');
         return;
       }
-      if (state.analysisDaysDone >= state.analysisTargetDays) {
+      if (state.readingsCollected >= state.readingsTarget) {
         openModal('Analysis complete', 'The initial soil analysis already has enough days. Open the crop selection page next.');
         return;
       }
@@ -2352,7 +2354,7 @@
       state.analysisDaysDone += 1;
       saveState();
       render();
-      if (state.analysisDaysDone >= state.analysisTargetDays) {
+      if (state.readingsCollected >= state.readingsTarget) {
         openModal('Analysis complete', 'Enough data has been collected. SoilSense can now rank the best available crops for sowing.');
       }
     }
@@ -2895,13 +2897,14 @@
     }
 
     function renderAnalysis() {
-      const percent = state.analysisTargetDays ? state.analysisDaysDone / state.analysisTargetDays * 100 : 0;
-      el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'days analysed');
+      // Show readings progress: X/25 readings collected
+      const readingsPercent = state.readingsTarget ? state.readingsCollected / state.readingsTarget * 100 : 0;
+      el('analysisRing').innerHTML = progressRingMarkup(readingsPercent, `${state.readingsCollected}/${state.readingsTarget}`, 'readings collected');
 
       const profile = getAnalysisProfile();
-      const ready = state.analysisDaysDone >= state.analysisTargetDays;
+      const ready = state.readingsCollected >= state.readingsTarget;
       el('analysisSummaryList').innerHTML = `
-        <div class="list-item"><div><h4>Status</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : t('badge.running', 'Running')}</span></div>
+        <div class="list-item"><div><h4>Status</h4><p>${ready ? t('analysis.status.ready', 'All 25 readings collected. Ready for crop recommendation.') : t('analysis.status.running', 'Collecting sensor readings (every 30 minutes)...')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : t('badge.running', 'Running')}</span></div>
         <div class="list-item"><div><h4>Average moisture</h4><p>${nf(profile.moisture, 1)}% during setup window.</p></div><span class="badge blue">Baseline</span></div>
         <div class="list-item"><div><h4>Average salinity load</h4><p>${nf(profile.tds, 0)} ppm across current samples.</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">TDS</span></div>
         <div class="list-item"><div><h4>Average root-zone temperature</h4><p>${nf(profile.soilTemp, 1)}°C from the setup run.</p></div><span class="badge blue">Soil</span></div>
@@ -3404,16 +3407,60 @@
           const service = await server.getPrimaryService('12345678-1234-5678-1234-567812345678');
           bleCharacteristic = await service.getCharacteristic('12345678-1234-5678-1234-567812345679');
           
-          await bleCharacteristic.startNotifications();
-          bleCharacteristic.addEventListener('characteristicvaluechanged', (event) => {
-            let value = new TextDecoder().decode(event.target.value);
-            value = value.replace(/\0/g, ''); // Sanitize Arduino null terminators
+          // Subscribe to all 4 characteristics for notifications
+          const vwcChar = await service.getCharacteristic('12345678-1234-5678-1234-567812345679');
+          const tempChar = await service.getCharacteristic('12345678-1234-5678-1234-56781234567a');
+          const ecChar = await service.getCharacteristic('12345678-1234-5678-1234-56781234567b');
+          const humidityChar = await service.getCharacteristic('12345678-1234-5678-1234-56781234567c');
+
+          // Store references globally for updates
+          window.bleCharacteristics = {
+            vwc: vwcChar,
+            temp: tempChar,
+            ec: ecChar,
+            humidity: humidityChar
+          };
+
+          // Read initial values
+          const readBLEData = async () => {
             try {
-              const data = JSON.parse(value);
-              updateDashboardFromLocal(data);
+              const vwcValue = await vwcChar.readValue();
+              const tempValue = await tempChar.readValue();
+              const ecValue = await ecChar.readValue();
+              const humidityValue = await humidityChar.readValue();
+
+              // BLE float characteristics are 4 bytes, little-endian
+              const vwc = vwcValue.getFloat32(0, true);
+              const temp = tempValue.getFloat32(0, true);
+              const ec = ecValue.getFloat32(0, true);
+              const humidity = humidityValue.getFloat32(0, true);
+
+              const sensorData = {
+                ekf_moisture: vwc,
+                soil_temp: temp,
+                tds: ec,
+                humidity: humidity,
+                air_temp: temp,
+                light_lux: 0
+              };
+
+              console.log('✅ BLE Data received:', sensorData);
+              updateDashboardFromLocal(sensorData);
               if (uiSignalStrength) uiSignalStrength.textContent = 'Strong (BLE)';
-            } catch (err) { console.error("BLE Parse Error:", err); }
-          });
+            } catch (err) {
+              console.error('❌ BLE Read Error:', err);
+            }
+          };
+
+          // Subscribe to notifications
+          await vwcChar.startNotifications();
+          await tempChar.startNotifications();
+          await ecChar.startNotifications();
+          await humidityChar.startNotifications();
+
+          // Read data every 2 seconds
+          window.bleReadInterval = setInterval(readBLEData, 2000);
+          readBLEData(); // Read immediately
           
           updateConnUI('Connected (BLE)', '#10b981', true);
         } catch (error) {
@@ -3460,27 +3507,81 @@
         clearInterval(wifiPollingInterval);
         wifiPollingInterval = null;
       }
+      if (window.bleReadInterval) {
+        clearInterval(window.bleReadInterval);
+        window.bleReadInterval = null;
+      }
       updateConnUI('Disconnected', '#ef4444', false);
       if (uiSignalStrength) uiSignalStrength.textContent = 'Unknown';
     }
 
     function updateDashboardFromLocal(payload) {
-      if (payload.raw_moisture !== undefined) {
-        state.data.moisture = parseFloat(payload.raw_moisture);
-        state.data.soilTemp = parseFloat(payload.soil_temp);
-        state.data.airTemp = parseFloat(payload.air_temp);
-        state.data.humidity = parseFloat(payload.humidity);
-        state.data.tds = parseFloat(payload.tds_ppm);
-        state.data.light = parseFloat(payload.lux);
+      // Accept both BLE format and backend format
+      if (payload.ekf_moisture !== undefined || payload.raw_moisture !== undefined) {
+        state.data.moisture = parseFloat(payload.ekf_moisture || payload.raw_moisture || 0);
+        state.data.soilTemp = parseFloat(payload.soil_temp || 0);
+        state.data.airTemp = parseFloat(payload.air_temp || 0);
+        state.data.humidity = parseFloat(payload.humidity || 0);
+        state.data.tds = parseFloat(payload.tds || payload.tds_ppm || 0);
+        state.data.light = parseFloat(payload.light_lux || payload.lux || 0);
 
         pushLiveHistory(state.data);
+
+        // COUNTER: Increment reading count (max 25)
+        if (state.page === 'analysis' && state.readingsCollected < state.readingsTarget) {
+          state.readingsCollected++;
+          console.log(`📊 Reading ${state.readingsCollected}/${state.readingsTarget}`);
+
+          // When all 25 readings collected
+          if (state.readingsCollected >= state.readingsTarget) {
+            console.log('✅ Analysis complete! 25 readings collected.');
+            updateConnUI('Analysis Complete - Ready for Recommendations', '#10b981', true);
+          }
+        }
+
         saveState();
-        
+
+        // SEND DATA TO BACKEND FOR PROCESSING
+        sendToBackend(payload);
+
         // Only trigger a re-render if the user is on a page that needs live updates
         // to avoid interrupting inputs on setup pages
         if (['startup', 'analysis', 'dashboard'].includes(state.page)) {
           render();
         }
+      }
+    }
+
+    // Send sensor data to backend for storage and processing
+    function sendToBackend(payload) {
+      try {
+        const backendData = {
+          timestamp_unix: Math.floor(Date.now() / 1000),
+          vwc_percent: parseFloat(payload.ekf_moisture || payload.raw_moisture || 0),
+          soil_temp_c: parseFloat(payload.soil_temp || 0),
+          ec_ppm: parseFloat(payload.tds || 0),
+          air_temp_c: parseFloat(payload.air_temp || 0),
+          humidity_percent: parseFloat(payload.humidity || 0),
+          light_lux: parseFloat(payload.light_lux || payload.lux || 0)
+        };
+
+        // POST to backend /api/v2/soil/collect
+        fetch('/api/v2/soil/collect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(backendData)
+        })
+        .then(res => res.json())
+        .then(data => {
+          if (data.status === 'OK') {
+            console.log('✅ Data sent to backend:', backendData);
+          } else {
+            console.warn('⚠️ Backend response:', data);
+          }
+        })
+        .catch(err => console.error('❌ Backend POST error:', err));
+      } catch (err) {
+        console.error('Error preparing backend data:', err);
       }
     }
 
