@@ -675,34 +675,57 @@ class BLEConnectionManager:
 
     async def find_astra_device(self):
         """Scan for ASTRA-UNO-R4 BLE device."""
+        print("[BLE] 🔍 find_astra_device() called")
         if not BLE_AVAILABLE:
+            print("[BLE] ❌ BLE_AVAILABLE is False")
             return False
         try:
             from bleak import BleakScanner
-            devices = await BleakScanner.discover()
-            for device in devices:
+            print("[BLE] 📡 Starting BleakScanner.discover(timeout=10)...")
+            devices = await BleakScanner.discover(timeout=10.0)
+            print(f"[BLE] ✓ Found {len(devices)} total BLE devices")
+
+            for i, device in enumerate(devices):
+                print(f"[BLE]   [{i}] {device.name or '(unnamed)'} @ {device.address}")
                 if device.name and "ASTRA-UNO-R4" in device.name:
                     self.device_address = device.address
-                    print(f"[BLE] Found ASTRA device: {device.name} at {device.address}")
+                    print(f"[BLE] ✅ MATCHED: {device.name} at {device.address}")
                     return True
-            print("[BLE] ASTRA-UNO-R4 not found. Scanning...")
+
+            print("[BLE] ❌ ASTRA-UNO-R4 not found in any device names")
             return False
         except Exception as e:
-            print(f"[BLE] Scan error: {e}")
+            print(f"[BLE] ❌ Scan exception: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
             return False
 
     async def connect(self):
         """Connect to Arduino and start reading."""
-        if not BLE_AVAILABLE or not self.device_address:
+        print("[BLE] 🔗 connect() called")
+        if not BLE_AVAILABLE:
+            print("[BLE] ❌ BLE not available")
             return False
+        if not self.device_address:
+            print("[BLE] ❌ No device_address set")
+            return False
+
         try:
+            print(f"[BLE] 🔌 Creating BleakClient({self.device_address})...")
             self.client = BleakClient(self.device_address)
-            await self.client.connect()
+            print(f"[BLE] ⏳ Connecting to BLE device...")
+            await self.client.connect(timeout=10.0)
             self.connected = True
-            print(f"[BLE] Connected to {self.device_address}")
+            print(f"[BLE] ✅ Successfully connected to {self.device_address}")
             return True
+        except asyncio.TimeoutError:
+            print(f"[BLE] ❌ Connection timeout after 10s")
+            self.connected = False
+            return False
         except Exception as e:
-            print(f"[BLE] Connection failed: {e}")
+            print(f"[BLE] ❌ Connection exception: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
             self.connected = False
             return False
 
@@ -731,15 +754,26 @@ class BLEConnectionManager:
 
     async def collect_loop(self):
         """Continuous collection: read live + store snapshots every 30 min."""
+        print("[BLE] 🔎 Scanning for ASTRA-UNO-R4...")
         if not await self.find_astra_device():
-            return
-        if not await self.connect():
+            print("[BLE] ❌ Device not found after scan")
             return
 
+        print("[BLE] 🔗 Attempting connection...")
+        if not await self.connect():
+            print("[BLE] ❌ Connection failed")
+            return
+
+        print("[BLE] ✅ Connected! Starting live read loop...")
+        iteration = 0
         while True:
             try:
+                iteration += 1
                 values = await self.read_characteristics()
                 if values:
+                    if iteration % 10 == 0:  # Log every 10 reads (every 20 seconds)
+                        print(f"[BLE] 📡 Read #{iteration}: VWC={values['vwc']:.1f}% Temp={values['temp']:.1f}°C EC={values['ec']:.0f}ppm")
+
                     current_time = time.time()
                     # Every 30 minutes: store snapshot
                     if current_time - self.last_snapshot_time >= 30 * 60:
@@ -748,38 +782,48 @@ class BLEConnectionManager:
                             vwc_percent=values['vwc'],
                             soil_temp_c=values['temp'],
                             ec_ppm=values['ec'],
-                            air_temp_c=25.0,  # Use live data if available
+                            air_temp_c=25.0,
                             humidity_percent=values['humidity'],
                             light_lux=45000.0
                         )
                         if soil_db.add_reading(reading):
                             readings_tracker['count'] += 1
                             readings_tracker['last_30min'] = current_time
-                            print(f"[DATA] Snapshot {readings_tracker['count']}/25 stored")
+                            print(f"[DATA] ✅ Snapshot {readings_tracker['count']}/25 stored at {datetime.fromtimestamp(current_time)}")
                             self.last_snapshot_time = current_time
+                else:
+                    print("[BLE] ⚠️  Read returned None")
 
                 await asyncio.sleep(2)  # Read every 2 seconds
             except Exception as e:
-                print(f"[BLE] Collection loop error: {e}")
+                print(f"[BLE] ❌ Collection loop error: {type(e).__name__}: {e}")
                 await asyncio.sleep(5)
 
 # Start BLE collection in background
 def start_ble_collection():
     """Start BLE collection in background thread."""
+    print("[BLE] ⭐ START: Initializing BLE collection...")
+
     if not BLE_AVAILABLE:
-        print("[WARNING] BLE unavailable. Install: pip install bleak")
+        print("[BLE] ❌ FAILED: Bleak not installed. Run: pip install bleak")
         return
 
+    print("[BLE] ✓ Bleak library available, creating manager...")
     manager = BLEConnectionManager()
 
     def run_ble():
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(manager.collect_loop())
+        try:
+            print("[BLE] 🔧 Thread: Calling asyncio.run(collect_loop)...")
+            asyncio.run(manager.collect_loop())
+        except Exception as e:
+            print(f"[BLE] ❌ Thread error: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
 
-    thread = threading.Thread(target=run_ble, daemon=True)
+    print("[BLE] 📌 Creating daemon thread...")
+    thread = threading.Thread(target=run_ble, daemon=True, name="ASTRA-BLE-Collector")
     thread.start()
-    print("[BLE] Collection thread started")
+    print(f"[BLE] ✅ Collection thread started (thread={thread.name}, daemon={thread.daemon})")
 
 # ==================================================================================================
 # MODULE 1: ASTRAMATH — MATRIX ALGEBRA, NUMERICAL QUADRATURE & ODE SOLVERS
