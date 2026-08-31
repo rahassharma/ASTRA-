@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASTRA - Agricultural Decision Support System</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            color: #1d1d1f;
+            background: #ffffff;
+            line-height: 1.6;
+        }
+
+        /* Navigation */
+        nav {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem 2rem;
+            position: sticky;
+            top: 0;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(20px);
+            border-bottom: 1px solid #f5f5f7;
+            z-index: 1000;
+        }
+
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 600;
+            letter-spacing: -0.5px;
+            color: #1f9d63;
+        }
+
+        nav ul {
+            display: flex;
+            gap: 2rem;
+            list-style: none;
+        }
+
+        nav a {
+            text-decoration: none;
+            color: #1d1d1f;
+            font-size: 0.95rem;
+            transition: color 0.3s ease;
+        }
+
+        nav a:hover {
+            color: #1f9d63;
+        }
+
+        /* Hero Section */
+        .hero {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 6rem 2rem;
+            text-align: center;
+        }
+
+        .hero h1 {
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            font-weight: 700;
+            letter-spacing: -1px;
+            margin-bottom: 1.5rem;
+            line-height: 1.2;
+        }
+
+        .hero .highlight {
+            background: linear-gradient(135deg, #1f9d63 0%, #38c172 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .hero p {
+            font-size: 1.125rem;
+            color: #666;
+            max-width: 600px;
+            margin: 0 auto 2rem;
+            line-height: 1.6;
+        }
+
+        .cta-buttons {
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+            margin-bottom: 4rem;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 0.875rem 1.75rem;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: 500;
+            text-decoration: none;
+            transition: all 0.3s ease;
+            border: none;
+            cursor: pointer;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #1f9d63 0%, #38c172 100%);
+            color: white;
+            box-shadow: 0 4px 15px rgba(31, 157, 99, 0.3);
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(31, 157, 99, 0.4);
+        }
+
+        .btn-secondary {
+            background: #f5f5f7;
+            color: #1d1d1f;
+            border: 1px solid #e5e5e7;
+        }
+
+        .btn-secondary:hover {
+            background: #ececf1;
+        }
+
+        .hero-image {
+            max-width: 100%;
+            height: auto;
+            margin-bottom: 2rem;
+        }
+
+        /* Features Section */
+        .features {
+            background: #f5f5f7;
+            padding: 6rem 2rem;
+        }
+
+        .features-container {
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .section-title {
+            font-size: 2.5rem;
+            font-weight: 700;
+            text-align: center;
+            margin-bottom: 4rem;
+            letter-spacing: -0.5px;
+        }
+
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+        }
+
+        .feature-card {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+            transition: all 0.3s ease;
+        }
+
+        .feature-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .feature-icon {
+            font-size: 2.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .feature-card h3 {
+            font-size: 1.25rem;
+            margin-bottom: 0.75rem;
+            color: #1d1d1f;
+        }
+
+        .feature-card p {
+            color: #666;
+            line-height: 1.6;
+        }
+
+        /* Stats Section */
+        .stats {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 6rem 2rem;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 3rem;
+            text-align: center;
+        }
+
+        .stat-item h2 {
+            font-size: 2.5rem;
+            color: #1f9d63;
+            margin-bottom: 0.5rem;
+        }
+
+        .stat-item p {
+            color: #666;
+            font-size: 0.95rem;
+        }
+
+        /* Tech Stack */
+        .tech-stack {
+            background: white;
+            padding: 6rem 2rem;
+            border-top: 1px solid #f5f5f7;
+        }
+
+        .tech-container {
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .tech-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 1.5rem;
+            margin-top: 3rem;
+        }
+
+        .tech-item {
+            background: #f5f5f7;
+            padding: 1.5rem;
+            border-radius: 8px;
+            text-align: center;
+            font-weight: 500;
+            color: #1d1d1f;
+        }
+
+        /* Footer */
+        footer {
+            background: #1d1d1f;
+            color: #f5f5f7;
+            padding: 3rem 2rem;
+            text-align: center;
+            border-top: 1px solid #424245;
+        }
+
+        .footer-content {
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .footer-links {
+            display: flex;
+            justify-content: center;
+            gap: 2rem;
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+        }
+
+        .footer-links a {
+            color: #f5f5f7;
+            text-decoration: none;
+            transition: color 0.3s ease;
+        }
+
+        .footer-links a:hover {
+            color: #1f9d63;
+        }
+
+        .footer-bottom {
+            font-size: 0.85rem;
+            color: #86868b;
+            border-top: 1px solid #424245;
+            padding-top: 2rem;
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            nav ul {
+                gap: 1rem;
+                font-size: 0.9rem;
+            }
+
+            .hero {
+                padding: 3rem 1rem;
+            }
+
+            .cta-buttons {
+                flex-direction: column;
+            }
+
+            .section-title {
+                font-size: 1.75rem;
+            }
+
+            .stats-grid {
+                gap: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- Navigation -->
+    <nav>
+        <div class="logo">ASTRA</div>
+        <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#tech">Technology</a></li>
+            <li><a href="#about">About</a></li>
+            <li><a href="https://github.com" target="_blank">GitHub</a></li>
+        </ul>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero">
+        <h1>Smart Agriculture Starts Here</h1>
+        <p>ASTRA is an intelligent agricultural decision support system that helps farmers make data-driven decisions about crop selection using real-time soil monitoring and market analysis.</p>
+
+        <div class="cta-buttons">
+            <button class="btn btn-primary">Get Started</button>
+            <button class="btn btn-secondary">Learn More</button>
+        </div>
+
+        <div style="font-size: 4rem; margin: 2rem 0;">🌾</div>
+    </section>
+
+    <!-- Features Section -->
+    <section class="features" id="features">
+        <div class="features-container">
+            <h2 class="section-title">Core Features</h2>
+
+            <div class="features-grid">
+                <div class="feature-card">
+                    <div class="feature-icon">📊</div>
+                    <h3>Real-Time Soil Monitoring</h3>
+                    <p>Collect soil data every 30 minutes with IoT sensors. Monitor moisture, temperature, salinity, and more with precision agriculture grade accuracy.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">🌱</div>
+                    <h3>Smart Crop Selection</h3>
+                    <p>AI-powered recommendations analyze soil conditions, market prices, weather forecasts, and water availability to suggest optimal crops.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">📱</div>
+                    <h3>Mobile First</h3>
+                    <p>Connect via Bluetooth or WiFi. Access real-time data and recommendations from any smartphone, tablet, or computer.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">💰</div>
+                    <h3>Profit Optimization</h3>
+                    <p>Calculate expected yields and profits for each recommended crop. Make decisions that maximize returns for your farm.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">🗣️</div>
+                    <h3>22-Language Support</h3>
+                    <p>Complete UI in all scheduled Indian languages. Includes Hindi, Tamil, Telugu, Kannada, and more with proper RTL support.</p>
+                </div>
+
+                <div class="feature-card">
+                    <div class="feature-icon">⚡</div>
+                    <h3>Offline Capable</h3>
+                    <p>Works without internet. BLE connection enables local data collection and viewing, perfect for rural areas with poor connectivity.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Stats Section -->
+    <section class="stats" id="tech">
+        <div class="stats-grid">
+            <div class="stat-item">
+                <h2>25</h2>
+                <p>Sensor Readings</p>
+            </div>
+            <div class="stat-item">
+                <h2>22</h2>
+                <p>Languages</p>
+            </div>
+            <div class="stat-item">
+                <h2>5</h2>
+                <p>Fitness Factors</p>
+            </div>
+            <div class="stat-item">
+                <h2>30m</h2>
+                <p>Collection Interval</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- Tech Stack Section -->
+    <section class="tech-stack">
+        <div class="tech-container">
+            <h2 class="section-title">Technology Stack</h2>
+
+            <div class="tech-grid">
+                <div class="tech-item">Arduino UNO R4</div>
+                <div class="tech-item">BLE + WiFi</div>
+                <div class="tech-item">Real-time Sensors</div>
+                <div class="tech-item">Python Backend</div>
+                <div class="tech-item">Extended Kalman Filter</div>
+                <div class="tech-item">Machine Learning</div>
+                <div class="tech-item">REST API</div>
+                <div class="tech-item">Responsive HTML/CSS</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- About Section -->
+    <section class="hero" id="about">
+        <h2>About ASTRA</h2>
+        <p style="margin: 2rem auto; max-width: 700px;">
+            ASTRA (Agricultural Decision Support System) is built for modern Indian agriculture. Developed for the National Children's Science Congress 2026-27, it combines IoT hardware, advanced algorithms, and farmer-friendly design to help agricultural communities make better decisions.
+        </p>
+
+        <p style="color: #666; font-size: 0.95rem;">
+            <strong>Built by:</strong> Rahas Sharma | IIT Jammu<br>
+            <strong>Partner Institutions:</strong> IITK | IITD | IITJMU<br>
+            <strong>Project:</strong> NCSC 2026-27 Senior Group
+        </p>
+    </section>
+
+    <!-- Footer -->
+    <footer>
+        <div class="footer-content">
+            <div class="footer-links">
+                <a href="#">Documentation</a>
+                <a href="#">GitHub Repository</a>
+                <a href="#">Issues & Support</a>
+                <a href="#">Contact</a>
+            </div>
+
+            <div class="footer-bottom">
+                <p>&copy; 2026 ASTRA. Built for farmers, by innovators.</p>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // Smooth scrolling
+        document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+            anchor.addEventListener('click', function (e) {
+                e.preventDefault();
+                const target = document.querySelector(this.getAttribute('href'));
+                if (target) {
+                    target.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start'
+                    });
+                }
+            });
+        });
+    </script>
+</body>
+</html>
