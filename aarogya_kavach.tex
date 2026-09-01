@@ -1,0 +1,74 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{textcomp}
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{url}
+\newcommand{\rupee}{Rs.\,}
+
+\begin{document}
+
+\title{Aarogya Kavach: A Standalone, Phone-Free Wristband for Combined Cardiac and Thermal Emergency Detection in Underserved Indian Populations}
+
+\author{
+\IEEEauthorblockN{[Author Name]}
+\IEEEauthorblockA{National Children's Science Congress (NCSC) 2026--27\\
+Under academic supervision\\
+Email: [author email]}
+}
+
+\maketitle
+
+\begin{abstract}
+Sudden cardiac arrest and extreme heat are among the fastest-acting causes of preventable death in India, yet the populations most exposed to them---outdoor informal workers, the rural elderly, and post-cardiac patients outside metropolitan areas---remain unmonitored. Commercial medical-grade wearables are unsuitable for this group on three counts: they cost upward of \textrm{\rupee}15{,}000, require a paired smartphone for setup and alerting, and surface warnings in English. This paper presents \textit{Aarogya Kavach} (``Health Shield''), a standalone wristband that addresses an architectural rather than a sensor-level gap. A shared sensing stack feeds on-device machine-learning classifiers that detect both precursor arrhythmia and thermal stress; inferred events trigger a two-tier escalation in which a regional-language voice alert precedes, and gates, an autonomous cellular emergency call with GPS coordinates. The design removes the smartphone relay, the English-literacy precondition, and roughly an order of magnitude of cost from the alerting chain. We describe the architecture, the engineering rationale for each design choice, and a staged validation methodology beginning with algorithmic evaluation against the PhysioNet MIT-BIH Arrhythmia Database.
+\end{abstract}
+
+\begin{IEEEkeywords}
+wearable health monitoring, cardiac arrest, heat stress, edge machine learning, low-resource healthcare, emergency escalation
+\end{IEEEkeywords}
+
+\section{Introduction and Problem Statement}
+Sudden cardiac arrest is estimated to cause on the order of seven lakh (0.7~million) deaths in India annually \cite{icmr2023}, and individual extreme-heat event-days are associated with roughly 3{,}400 excess deaths \cite{mazdiyasni2017}. Both conditions kill within minutes, and both are preceded by measurable physiological warnings: precursor arrhythmia and a collapse in heart-rate variability in the cardiac case; rising skin temperature, a drop-off in sweating, and heart-rate drift in the thermal case.
+
+Despite these early signatures, the individuals most exposed are precisely those left unmonitored. Medical-grade wearables retail above \textrm{\rupee}15{,}000, depend on a paired smartphone for both configuration and alerting, and present warnings in English---excluding an estimated 25~crore (250~million) adults without smartphone access \cite{trai2023}, many of them in a workforce that remains largely informal. The deficiency is therefore not one of sensing capability. No published wearable simultaneously (i)~monitors cardiac and thermal events, (ii)~operates without a paired phone, (iii)~alerts in a regional Indian language, and (iv)~holds a bill of materials compatible with informal-worker economics. \textit{Aarogya Kavach} is architected specifically for this gap.
+
+\section{Proposed Solution}
+\textit{Aarogya Kavach} is a standalone wristband requiring no external device in its sensing, inference, or escalation chain. It continuously acquires the wearer's physiological signals, classifies them on-device, and---upon an inferred emergency---issues a spoken warning in the wearer's own language. If the wearer does not acknowledge the alert within a configurable window, the band autonomously contacts emergency services, family, and registered helpers, transmitting GPS coordinates. No smartphone, companion application, or English literacy is required at any point.
+
+\section{System Architecture and Operation}
+\subsection{Sensing Stack}
+A shared sensor set serves both clinical targets, keeping the bill of materials to a single stack. It comprises a biopotential analog front end for single-lead ECG (MAX30003), an infrared thermopile for non-contact skin temperature (MLX90614), a six-axis inertial measurement unit for motion, exertion, and fall detection (BMI270), and an analog skin-conductance channel.
+
+\subsection{On-Device Inference}
+Sensor streams feed machine-learning classifiers deployed as TensorFlow Lite Micro models on a Nordic nRF52840. Arrhythmia classification is benchmarked against the PhysioNet MIT-BIH Arrhythmia Database; thermal-stress classification combines published physiological thresholds with IMU-derived exertion features. Performing inference on the device removes any dependence on network connectivity or a paired phone for the decision itself.
+
+\subsection{Two-Tier Escalation}
+On an inferred event, a regional-language voice alert is issued first, synthesised with the open-source eSpeak NG engine (currently exercised for Hindi, Dogri, and Punjabi, and extensible across the 22 scheduled Indian languages). If the wearer acknowledges the alert, escalation halts. If no acknowledgement is received within a configurable window, an onboard cellular module with GPS autonomously dials emergency services, family, and registered NGOs with location coordinates.
+
+The two tiers are deliberately asymmetric in cost. A false voice prompt is inexpensive and dismissible, whereas a cellular auto-dial reaches an emergency dispatcher and cannot be recalled. Accordingly, only a sustained inference combined with wearer non-acknowledgement promotes an event to the second tier, biasing the system against costly false escalations while preserving sensitivity to genuine emergencies.
+
+\section{Novelty and Contributions}
+The contributions are architectural and contextual rather than sensor-level:
+\begin{enumerate}
+\item \textbf{Dual-condition monitoring on a shared low-cost stack}---one bill of materials serving two clinical targets.
+\item \textbf{Phone-free escalation via cellular-on-wrist}, replacing the smartphone relay that commercial wearables assume.
+\item \textbf{Voice-first interaction in the wearer's language}, so that English literacy is no longer a precondition for receiving care.
+\item \textbf{A bill of materials targeted at roughly an order of magnitude below} smartphone-tethered medical wearables.
+\end{enumerate}
+
+\section{Usefulness and Social Benefit}
+The design is oriented toward populations conventionally excluded from health technology: outdoor and informal workers, the rural elderly, and cardiac patients distant from tertiary care. Because the device is low-cost, phone-independent, and language-inclusive, it is usable by those who can neither afford nor operate current wearables. Given that survival in both target conditions is decided within the first minutes, early warning coupled with autonomous escalation directly addresses the interval in which intervention is most consequential.
+
+\section{Validation Methodology}
+Validation proceeds in stages of increasing fidelity. The first stage is algorithmic evaluation against PhysioNet corpora, reporting sensitivity and specificity against established baselines. The second is bench characterisation of the assembled prototype, targeted for September 2026. The third is a supervised field trial conducted through NCSC~2026--27 under guardian consent, in which the device makes no unsupervised medical decisions. Two design questions remain open and are the subject of ongoing work: calibration of escalation-tier timing, and culturally appropriate phrasing of voice alerts across Indian languages.
+
+\section{Conclusion}
+\textit{Aarogya Kavach} reframes protection against two rapid, high-mortality conditions as an architectural problem rather than a sensing one. By consolidating cardiac and thermal monitoring onto a single low-cost stack, removing the smartphone from the escalation path, and making the wearer's own language the interface, it extends serious physiological monitoring to populations that existing wearables structurally exclude.
+
+\begin{thebibliography}{1}
+\bibitem{icmr2023} Indian Council of Medical Research, ``Report on sudden cardiac deaths in India,'' 2023.
+\bibitem{mazdiyasni2017} O. Mazdiyasni \textit{et al.}, ``Increasing probability of mortality during Indian heat waves,'' \textit{Science Advances}, vol.~3, no.~6, 2017.
+\bibitem{trai2023} Telecom Regulatory Authority of India, ``Indian Telecom Services Performance Indicators,'' 2023.
+\end{thebibliography}
+
+\end{document}

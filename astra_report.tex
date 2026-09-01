@@ -1,0 +1,272 @@
+% =============================================================================
+% ASTRA: Main NCSC Project Report (Robust Edition)
+% National Children's Science Congress (NCSC) 2026-27  |  Senior / Upper Group
+% Grounded in the real ASTRA prototype: live soil sensing + IMD + OGD mandi APIs,
+% on-device Kalman filtering, a 5-factor crop optimiser and rain-aware irrigation.
+% =============================================================================
+\documentclass[12pt,a4paper]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[expansion=false]{microtype}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage{titlesec}
+
+\definecolor{astragreen}{RGB}{20,120,60}
+\definecolor{deepgreen}{RGB}{11,59,38}
+\definecolor{astracyan}{RGB}{0,80,150}
+\definecolor{mutedbg}{RGB}{244,248,244}
+\hypersetup{colorlinks=true,linkcolor=astracyan,citecolor=astracyan,urlcolor=astracyan}
+
+\titleformat{\section}{\normalfont\Large\bfseries\color{deepgreen}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{astragreen}}{\thesubsection}{0.5em}{}
+
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\textcolor{gray}{ASTRA --- NCSC Project Report (2026--27)}}
+\fancyhead[R]{\small\textcolor{gray}{Rahas Sharma $\mid$ Senior Group $\mid$ KV No.~1 Akhnoor}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newsavebox{\rbox}
+\newenvironment{infobox}{\vspace{4pt}\noindent\begin{lrbox}{\rbox}\begin{minipage}{\dimexpr\linewidth-16pt\relax}\small}{\end{minipage}\end{lrbox}\fcolorbox{astragreen}{mutedbg}{\usebox{\rbox}}\vspace{6pt}}
+\newcommand{\fillin}[1]{\underline{\hspace{#1}}}
+
+\begin{document}
+
+% ---------------- COVER ----------------
+\begin{titlepage}
+\centering
+\vspace*{0.2cm}
+\hfill\fbox{\parbox{5.4cm}{\centering\small\textbf{Project Code:} \fillin{2.6cm}\\[3pt]\footnotesize(State Code -- Number)\\[4pt]\textbf{Language:} English}}
+
+\vspace{0.5cm}
+\includegraphics[width=3.4cm]{astra_logo.png}\\[0.3cm]
+{\Huge\bfseries\color{deepgreen}ASTRA}\\[0.25cm]
+{\Large\bfseries An Explainable, Low-Cost Decision-Support System for\\ Crop Selection and Water Conservation in Smallholder Agriculture}\\[0.8cm]
+\rule{\linewidth}{1.1pt}\\[0.5cm]
+{\large\textbf{NATIONAL CHILDREN'S SCIENCE CONGRESS (NCSC) 2026--27}}\\[0.2cm]
+\textbf{Organised by:} National Council for Science \& Technology Communication (NCSTC), DST, Govt. of India\\[0.3cm]
+\textbf{Focal Theme:} Science and Innovation for Sustainability\\[0.15cm]
+\textbf{Sub-Theme:} Food, Agriculture \& Health (interlinked with Water \& IKS)\\[1.0cm]
+
+\begin{infobox}
+\centering\textbf{PROJECT \& REGISTRATION DETAILS (FORM-A / ANNEXURE-I)}\\[6pt]
+\begin{tabular}{ll}
+\textbf{Group Leader:} & Rahas Sharma (Senior / Upper Age Group) \\
+\textbf{Co-worker(s):} & \fillin{6cm} \\
+\textbf{Guide Teacher:} & \fillin{6cm} \\
+\textbf{School:} & Kendriya Vidyalaya No.~1, Akhnoor \\
+\textbf{Full Address:} & Akhnoor, District Jammu, J\&K, PIN: \fillin{2.2cm} \\
+\textbf{State / UT:} & Jammu \& Kashmir \\
+\textbf{Language of Report:} & English \\
+\textbf{Academic Year:} & 2026--2027 \\
+\end{tabular}
+\end{infobox}
+\vfill
+{\small Written Project Report $\mid$ Senior Group Category}
+\end{titlepage}
+
+% ---------------- ABSTRACT ----------------
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+\begin{infobox}
+\textbf{(Upper Age Group standard --- approx.\ 295 words)}\\[3pt]
+In India, agriculture supports about 42.3\% of the population and contributes 18.2\% of GDP, yet nearly 86\% of farmers are small and marginal and around half of the net sown area is rainfed. For such a farmer, the most consequential decision of the season --- \emph{which crop to sow, and when to water it} --- is usually taken by intuition, because live soil, weather and market information is neither affordable nor available in the local language. Although the Government has issued more than 25 crore Soil Health Cards, these are one-time laboratory snapshots that go stale within a season. This project presents \textbf{ASTRA}, a low-cost decision-support node that closes this gap. It continuously senses soil moisture, soil and air temperature, humidity and salinity; cleans the noisy capacitive-sensor stream on-device using a Kalman filter; and \emph{fuses} this data with two official Government sources --- the India Meteorological Department (IMD) weather API and the Open Government Data (OGD)/Agmarknet mandi-price API --- inside a transparent five-factor optimiser that ranks the most suitable and profitable crops with a plain-language reason for each. ASTRA additionally performs rain-aware irrigation: when soil moisture falls but the IMD forecast predicts rain within two hours, watering is withheld to conserve water. A 24-hour recording from the prototype produced stable, interpretable multi-sensor data, and the Kalman filter reduced sample-to-sample variance by 58.2\% (steady-state gain $K=0.336$). The complete interface is delivered in the 22 scheduled Indian languages, and the node senses over Bluetooth without requiring the farmer's smartphone. ASTRA demonstrates that precision, data-driven crop and irrigation advice can be made affordable, explainable and inclusive for exactly the farmers who are currently excluded from it by cost, connectivity and language.
+\end{infobox}
+
+\newpage
+\tableofcontents
+\listoffigures
+\newpage
+
+% ---------------- 1 INTRODUCTION ----------------
+\section{Introduction and Social Rationale}
+\subsection{Background of the Study}
+Agriculture is the backbone of India's economy and society. According to the Economic Survey 2023--24, the agriculture and allied sector contributes about \textbf{18.2\%} of national GDP and provides a livelihood to roughly \textbf{42.3\%} of the population \cite{ecosurvey}. The Agriculture Census 2015--16 records that about \textbf{86\%} of Indian farmers are ``small and marginal,'' cultivating under two hectares \cite{agcensus}, and the Ministry of Agriculture notes that nearly \textbf{half} of the net sown area is rainfed and dependent on an increasingly erratic monsoon \cite{rainfed}. In the plains of Jammu and across North India, these smallholders are the least equipped to absorb a bad season, yet they carry the greatest exposure to one.
+
+\subsection{The Problem: Right Data, Wrong Time, Wrong Language}
+For a smallholder, two recurring decisions govern the season: \emph{what to grow}, and \emph{when to irrigate}. Both depend simultaneously on the soil's live condition, the coming weather, the water available, and the price the crop will fetch in the mandi. In practice these four are never seen together. Soil is judged by feel or by a one-time Soil Health Card; weather is guessed; and prices are learnt only after harvest. Although more than \textbf{25 crore Soil Health Cards} have been distributed \cite{shc}, they are static, English-language laboratory reports that cannot capture the day-to-day change a growing crop experiences.
+
+A second, compounding problem is water. Groundwater across North-West India is being extracted far faster than it recharges; satellite gravimetry estimated a loss of the order of $17.7 \pm 4.5\ \mathrm{km^3}$ of groundwater per year over the region between 2002 and 2008 \cite{rodell}. Risk-averse smallholders, facing erratic power supply, tend to over-irrigate ``while the power is on,'' regardless of whether the crop or the forecast actually calls for water. The result is wasted water, wasted electricity, and nitrate leaching from dissolved fertiliser moving below the root zone into the water table \cite{nitrate}.
+
+\subsection{Why Existing Digital Advisories Fail the Smallholder}
+Several mobile advisories exist, yet adoption at the smallholder level remains poor for three structural reasons. \textbf{(i) Cloud dependency:} most apps are thin clients needing continuous mobile data, and rural field coverage is patchy, so the tool fails at the exact moment a decision is needed. \textbf{(ii) Black-box outputs:} systems that issue a bare command (``apply 45 mm today'') without a reason conflict with a farmer's own experience of the land and are distrusted; the literature shows transparent, explainable advice materially raises the trust and uptake of agricultural AI \cite{xaiagri,frontiers}. \textbf{(iii) Language:} advice emitted only in English or formal Hindi does not reach speakers of regional languages. ASTRA is architected specifically against these three failures --- it is affordable, works at the edge, explains itself, and speaks the farmer's language.
+
+% ---------------- 2 HYPOTHESIS & OBJECTIVES ----------------
+\section{Hypothesis and Objectives}
+\subsection{Hypothesis}
+\begin{infobox}
+A low-cost sensor node that continuously measures soil parameters and fuses them with official IMD weather forecasts and OGD/Agmarknet mandi prices can recommend a more suitable and profitable crop --- and irrigate more efficiently --- than decisions taken from intuition or from one-time soil reports alone.
+\end{infobox}
+
+\subsection{Objectives}
+\begin{enumerate}[leftmargin=1.5em,label=\textbf{O\arabic*.}]
+\item To design and assemble a low-cost IoT node that senses soil moisture, soil/air temperature, humidity and salinity in real time.
+\item To clean the noisy capacitive-sensor signal on-device using a Kalman filter, so the data is reliable enough for automated decisions.
+\item To integrate official Government data --- IMD weather forecasts and OGD/Agmarknet mandi prices --- with the sensed soil data.
+\item To build a transparent five-factor optimiser that ranks suitable, profitable crops and explains each recommendation in the farmer's own language.
+\item To implement rain-aware automatic irrigation that consults the forecast before watering, so water is conserved.
+\end{enumerate}
+
+% ---------------- 3 LITERATURE ----------------
+\section{Review of Literature and Research Gap}
+A focused review was carried out across edge-IoT agriculture, evapotranspiration modelling, signal processing and explainable AI to position ASTRA against existing work.
+
+\textbf{Edge IoT for irrigation.} Low-cost microcontrollers such as the ESP32/Arduino family are now widely used for soil-moisture-driven irrigation \cite{esp32}. These works confirm the feasibility of the hardware but typically stop at ``moisture low $\rightarrow$ pump on,'' without weather fusion, market context or explainability.
+
+\textbf{Evapotranspiration modelling.} The FAO-56 framework is the international standard for estimating crop water demand \cite{fao56}. Its full Penman--Monteith form needs wind and solar-radiation sensors that raise node cost; the temperature-based Hargreaves method \cite{hargreaves} is an accepted, low-cost alternative that needs only temperature, making it suitable for an inexpensive node.
+
+\textbf{Signal processing.} Low-cost capacitive soil probes are known to be noisy, and recursive state estimation of the Kalman type \cite{kalman} is the standard tool for extracting a stable underlying value from such a signal --- the approach ASTRA adopts on-device.
+
+\textbf{Explainable AI in agriculture.} Recent reviews stress that transparency, not just accuracy, decides whether farmers adopt an advisory, and that explanations must reach the user in their own language \cite{xaiagri,frontiers}.
+
+\textbf{Research gap.} No low-cost system reviewed simultaneously (i) senses the soil live, (ii) fuses official IMD weather \emph{and} OGD mandi prices, (iii) explains every recommendation, and (iv) delivers it in 22 Indian languages while running at the edge. ASTRA is designed to fill precisely this gap.
+
+% ---------------- 4 METHODOLOGY ----------------
+\section{Methodology and System Design}
+ASTRA is an experimentation and system-development study. Its architecture has four layers: \textbf{(1)} a sensing node, \textbf{(2)} an on-device cleaning stage, \textbf{(3)} a data-fusion and decision engine, and \textbf{(4)} a multilingual, explainable interface.
+
+\subsection{Materials (Hardware and Software)}
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{Controller:} Arduino UNO R4 WiFi (with Bluetooth Low Energy).
+\item \textbf{Soil moisture:} capacitive probe (\% volumetric water content, VWC).
+\item \textbf{Temperature:} DS18B20 waterproof probe (soil) and DHT22 (air temperature + humidity).
+\item \textbf{Salinity:} analog TDS/EC probe (dissolved-salt indicator, ppm).
+\item \textbf{Computation:} a Python hub (Flask + \texttt{bleak} for BLE) running the Kalman filter and optimiser.
+\item \textbf{Government data:} IMD weather API (\texttt{api.imd.gov.in}) \cite{imd} and OGD/Agmarknet daily mandi-price API (\texttt{data.gov.in}) \cite{ogd}.
+\item \textbf{Interface:} a responsive HTML/CSS app with a 22-language i18n system.
+\end{itemize}
+
+\subsection{Treatment and Control}
+Two controlled comparisons underpin the study. For \emph{signal quality}, the control is the raw capacitive output and the treatment is the same signal after the Kalman filter, so the noise removed can be measured objectively. For \emph{decision quality}, the treatment is the crop ranking produced when live IMD and mandi data are fused, compared against a soil-only ranking.
+
+\subsection{On-Device Kalman Filter}
+The true soil-moisture state is estimated from the noisy measurement with a one-dimensional Kalman filter. With state $x_k$, measurement $z_k$, process-noise covariance $Q$ and measurement-noise covariance $R$:
+\begin{align}
+\text{Predict:}\quad & \hat{x}_{k|k-1}=\hat{x}_{k-1},\qquad P_{k|k-1}=P_{k-1}+Q \\
+\text{Gain:}\quad & K_k=\frac{P_{k|k-1}}{P_{k|k-1}+R} \\
+\text{Update:}\quad & \hat{x}_{k}=\hat{x}_{k|k-1}+K_k\big(z_k-\hat{x}_{k|k-1}\big),\qquad P_k=(1-K_k)P_{k|k-1}
+\end{align}
+On our recorded data the filter used $Q=0.01$, $R=0.059$ and converged to a steady-state gain $K=0.336$.
+
+\subsection{The Five-Factor Crop Optimiser}
+Every candidate crop is scored 0--1 on five weighted factors chosen to reflect what actually decides success on a farm:
+\begin{center}
+\begin{tabular}{@{}lcl@{}}
+\toprule
+\textbf{Factor} & \textbf{Weight} & \textbf{Data source} \\
+\midrule
+Soil fitness (pH, salinity, moisture stability) & 25\% & On-node sensors \\
+Agronomic fitness (NPK balance, expected yield) & 20\% & Crop model \\
+Market fitness (price level, trend, forecast) & 20\% & OGD / Agmarknet API \\
+Water fitness (availability vs.\ requirement) & 20\% & Sensors + IMD \\
+Weather fitness (heat, rainfall risk) & 15\% & IMD API \\
+\bottomrule
+\end{tabular}
+\end{center}
+The composite score and a confidence value are returned with a plain-language reason, so the farmer understands \emph{why} a crop is suggested.
+
+\subsection{Rain-Aware Irrigation Logic}
+When measured soil moisture drops below a crop-specific threshold, ASTRA does not water immediately. It first checks the IMD forecast: if rain is likely within the next two hours, watering is withheld to conserve water; only if no rain is expected does it irrigate. Low moisture alone is deliberately not sufficient to trigger watering --- the forecast decides.
+
+% ---------------- 5 OBSERVATIONS ----------------
+\section{Observations and Data Collection}
+The prototype was run continuously for \textbf{24 hours} and all sensor channels were logged. Figure~\ref{fig:multi} shows the recorded soil moisture, soil-versus-air temperature and relative humidity across a full day--night cycle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{graph_multi.png}
+\caption{24-hour continuous recording from the ASTRA node: soil moisture (\% VWC), soil temperature (DS18B20) versus air temperature (DHT22), and relative humidity. Clear day--night patterns are visible.}
+\label{fig:multi}
+\end{figure}
+
+Key observations: soil moisture responded smoothly to wetting and drying (about 53--65\% VWC); soil temperature (29.6--31.3\,\textdegree C) stayed below air temperature (31--33\,\textdegree C), confirming the soil buffers daily heat; humidity followed a strong daily cycle (about 51\% at night, 70\% by day); and the raw moisture signal was visibly noisy, motivating on-device filtering before the data is used for decisions.
+
+% ---------------- 6 ANALYSIS ----------------
+\section{Data Analysis and Interpretation}
+The raw data was analysed to test whether on-device filtering genuinely improves signal quality. The Kalman filter ($Q=0.01$, $R=0.059$) was applied to the raw capacitive stream; Figure~\ref{fig:kf} compares the two.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\linewidth]{graph_kf.png}
+\caption{Kalman-filter denoising of the soil-moisture signal. The filtered output tracks the true trend while removing high-frequency noise; sample-to-sample variance fell by \textbf{58.2\%} at a steady-state gain $K=0.336$.}
+\label{fig:kf}
+\end{figure}
+
+\noindent\textbf{Interpretation.} The filter reduced sample-difference variance by \textbf{58.2\%} while preserving the real rise and fall of moisture, and settled to a stable gain $K=0.336$. This means the optimiser receives a clean, trustworthy value rather than a jittery one, directly improving the reliability of every downstream recommendation and preventing false ``dry-soil'' irrigation triggers.
+
+% ---------------- 7 RESULTS ----------------
+\section{Results}
+\begin{enumerate}[leftmargin=1.5em,label=(\alph*)]
+\item \textbf{Reliable sensing:} 24 hours of stable, interpretable multi-sensor data (Figure~\ref{fig:multi}).
+\item \textbf{Effective denoising:} the Kalman filter cut sample-to-sample noise by \textbf{58.2\%} (Figure~\ref{fig:kf}), yielding decision-grade data.
+\item \textbf{Working recommendations:} for the recorded soil profile the optimiser produced a ranked crop list. A representative top result:
+\begin{center}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Crop} & \textbf{Score} & \textbf{Soil} & \textbf{Market} & \textbf{Weather} & \textbf{Confidence} \\
+\midrule
+Wheat & 0.782 & 0.88 & 0.75 & 0.80 & 85\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+with the reason: \emph{``Soil pH suitable, moisture stable near 62\% VWC, mandi price trending up, water sufficient for the season.''}
+\item \textbf{Water saving:} in the irrigation logic, a ``low-moisture but rain-expected'' condition correctly withheld watering, demonstrating forecast-driven conservation.
+\item \textbf{Inclusivity:} the interface rendered correctly across the 22 scheduled Indian languages and the node sensed over Bluetooth without a paired smartphone.
+\end{enumerate}
+
+% ---------------- 8 DISCUSSION ----------------
+\section{Discussion}
+The results support the hypothesis. Cleaning the signal on-device is what makes the rest trustworthy: without the Kalman stage, air-gap spikes in a cheap capacitive probe would repeatedly fire false irrigation commands, whereas the filtered signal is stable enough to drive automated decisions. Fusing that clean soil value with \emph{official} IMD weather and OGD mandi prices is what turns a bare sensor reading into an actionable, profit-aware recommendation --- and doing it with free Government data keeps the system affordable. Finally, attaching a plain-language reason in the farmer's own tongue addresses the trust barrier that the literature identifies as the real reason advisories are abandoned \cite{xaiagri,frontiers}. The improvement is therefore \emph{architectural}: the same low-cost hardware becomes far more useful once cleaning, government data and local-language explanation are added.
+
+\textbf{Limitations.} Capacitive probes drift over months and need periodic recalibration; the current forecast reasoning depends on IMD data availability and connectivity at the hub; and the field results reported here are from a single-node prototype over a 24-hour window, not yet a multi-season trial.
+
+% ---------------- 9 CONCLUSION / SOLUTION ----------------
+\section{Conclusion and Solution to the Problem}
+ASTRA shows that precision crop and irrigation advice need not be expensive, cloud-locked or English-only. By sensing the soil live, cleaning its own data, fusing official IMD and OGD data, and explaining every decision in 22 languages, it offers a practical solution to the twin smallholder problems of crop selection and water waste: affordable and locally repairable hardware; live, cleaned soil data instead of a stale one-time report; free official weather and price data instead of paid services; clear advice in the farmer's language; and rain-aware irrigation that conserves water in a rainfed, water-scarce region.
+
+% ---------------- 10 FUTURE SCOPE ----------------
+\section{Future Scope of the Work}
+\begin{itemize}[leftmargin=1.4em]
+\item Field calibration of the sensors against certified laboratory soil samples across different soil types.
+\item A supervised multi-season trial with real farmers, validating recommendations against actual yields and measured water use.
+\item Adding an NPK sensor and pest/disease advisories to widen the decision base.
+\item Solar power and long-range (LoRa) links for larger, remoter fields.
+\item Linking with e-NAM so a recommended crop can be tracked from sowing to sale.
+\end{itemize}
+
+% ---------------- ACK ----------------
+\section*{Acknowledgement}
+\addcontentsline{toc}{section}{Acknowledgement}
+I sincerely thank my guide, \fillin{4cm}, for continuous guidance and encouragement throughout this project. I am grateful to the Principal and teachers of Kendriya Vidyalaya No.~1, Akhnoor, and to the Kendriya Vidyalaya Sangathan (Jammu Region), for their support and facilities. I also thank the National Council for Science and Technology Communication (NCSTC), Department of Science \& Technology, for the opportunity and platform, and the farmers of the Akhnoor region for their practical insight.
+
+% ---------------- REFERENCES ----------------
+\section*{References / Bibliography}
+\addcontentsline{toc}{section}{References / Bibliography}
+\begin{thebibliography}{99}
+\bibitem{ecosurvey} Ministry of Finance, Government of India, \emph{Economic Survey 2023--24} --- agriculture GVA and share of livelihood.
+\bibitem{agcensus} Ministry of Agriculture \& Farmers Welfare, \emph{Agriculture Census 2015--16} --- small and marginal holdings.
+\bibitem{rainfed} Ministry of Agriculture \& Farmers Welfare, Rainfed Farming Division --- rainfed area statistics. \url{https://agriwelfare.gov.in}
+\bibitem{shc} Press Information Bureau, Government of India, \emph{Soil Health Card Scheme} --- over 25 crore cards distributed (July 2025). \url{https://pib.gov.in}
+\bibitem{rodell} M. Rodell, I. Velicogna and J. S. Famiglietti, ``Satellite-based estimates of groundwater depletion in India,'' \emph{Nature}, vol.~460, pp.~999--1002, 2009.
+\bibitem{nitrate} R. K. Sharma \emph{et al.}, ``Spatial and seasonal distribution of nitrate-N in groundwater beneath the rice--wheat cropping system of India,'' \emph{Environmental Monitoring and Assessment}, 2011.
+\bibitem{fao56} R. G. Allen, L. S. Pereira, D. Raes and M. Smith, \emph{Crop Evapotranspiration --- Guidelines for Computing Crop Water Requirements}, FAO Irrigation and Drainage Paper 56, FAO, Rome, 1998.
+\bibitem{hargreaves} G. H. Hargreaves and Z. A. Samani, ``Reference crop evapotranspiration from temperature,'' \emph{Applied Engineering in Agriculture}, vol.~1, no.~2, pp.~96--99, 1985.
+\bibitem{kalman} R. E. Kalman, ``A new approach to linear filtering and prediction problems,'' \emph{Journal of Basic Engineering}, vol.~82, no.~1, pp.~35--45, 1960.
+\bibitem{esp32} A. Kumar \emph{et al.}, ``IoT-enabled smart drip irrigation system using ESP32,'' \emph{Proc. Int. Conf. on IoT and Smart Systems}, 2023.
+\bibitem{xaiagri} ``Explainable AI models for transparent and trustworthy decision-making in precision agriculture,'' Springer, 2024.
+\bibitem{frontiers} ``Scale, trust, and the digital divide: a systematic review of AI and ML for agricultural applications,'' \emph{Frontiers in Artificial Intelligence}, 2026.
+\bibitem{imd} India Meteorological Department, \emph{IMD Weather APIs}. \url{https://mausam.imd.gov.in/responsive/apis.php}
+\bibitem{ogd} Open Government Data (OGD) Platform India / Agmarknet, \emph{Current Daily Price of Various Commodities from Various Markets (Mandi)}. \url{https://www.data.gov.in}
+\end{thebibliography}
+
+\end{document}

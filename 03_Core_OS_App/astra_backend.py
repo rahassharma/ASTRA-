@@ -732,8 +732,16 @@ class BLEConnectionManager:
     async def read_characteristics(self):
         """Read all 4 sensor characteristics."""
         if not self.connected or not self.client:
+            print(f"[BLE] ❌ read_characteristics: not connected (connected={self.connected}, client={self.client is not None})")
             return None
+
         try:
+            # Check if client is actually connected before attempting read
+            if hasattr(self.client, 'is_connected'):
+                if not self.client.is_connected:
+                    print(f"[BLE] ❌ read_characteristics: client.is_connected={self.client.is_connected}")
+                    return None
+
             vwc = await self.client.read_gatt_char(self.VWC_CHAR_UUID)
             temp = await self.client.read_gatt_char(self.TEMP_CHAR_UUID)
             ec = await self.client.read_gatt_char(self.EC_CHAR_UUID)
@@ -749,7 +757,7 @@ class BLEConnectionManager:
             self.last_values = {'vwc': vwc_val, 'temp': temp_val, 'ec': ec_val, 'humidity': humidity_val}
             return self.last_values
         except Exception as e:
-            print(f"[BLE] Read error: {e}")
+            print(f"[BLE] ❌ read_characteristics error: {type(e).__name__}: {e}")
             return None
 
     async def collect_loop(self):
@@ -764,19 +772,35 @@ class BLEConnectionManager:
             print("[BLE] ❌ Connection failed")
             return
 
+        # Verify connection is actually established
+        if not self.connected or not self.client or not self.client.is_connected:
+            print("[BLE] ❌ Connection verification failed - client not connected")
+            return
+
         print("[BLE] ✅ Connected! Starting live read loop...")
         iteration = 0
         while True:
             try:
+                # Check connection is still active before reading
+                if not self.client or not self.client.is_connected:
+                    print("[BLE] ⚠️  Connection lost! Attempting reconnect...")
+                    if not await self.connect():
+                        print("[BLE] ❌ Reconnection failed")
+                        return
+
                 iteration += 1
                 values = await self.read_characteristics()
                 if values:
-                    if iteration % 10 == 0:  # Log every 10 reads (every 20 seconds)
-                        print(f"[BLE] 📡 Read #{iteration}: VWC={values['vwc']:.1f}% Temp={values['temp']:.1f}°C EC={values['ec']:.0f}ppm")
+                    # Only log reads where values look reasonable (VWC < 100%)
+                    if values['vwc'] < 100.0:
+                        if iteration % 10 == 0:  # Log every 10 reads (every 20 seconds)
+                            print(f"[BLE] 📡 Read #{iteration}: VWC={values['vwc']:.1f}% Temp={values['temp']:.1f}°C EC={values['ec']:.0f}ppm")
+                    else:
+                        print(f"[BLE] ⚠️  Read #{iteration}: Suspicious value VWC={values['vwc']:.1f}% (should be <100%) - possible uninitialized data")
 
                     current_time = time.time()
-                    # Every 30 minutes: store snapshot
-                    if current_time - self.last_snapshot_time >= 30 * 60:
+                    # Only store snapshots with reasonable values
+                    if 5.0 <= values['vwc'] <= 100.0 and current_time - self.last_snapshot_time >= 30 * 60:
                         reading = SoilReading(
                             timestamp_unix=int(current_time),
                             vwc_percent=values['vwc'],
