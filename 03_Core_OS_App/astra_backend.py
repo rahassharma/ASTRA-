@@ -21,48 +21,427 @@ import urllib.request
 import threading
 import sys
 import os
-
-# Load environment variables
-try:
-    from pathlib import Path
-    from dotenv import load_dotenv
-    env_path = Path(__file__).parent / ".env"
-    if env_path.exists():
-        load_dotenv(env_path)
-except ImportError:
-    pass
-
-# Import v2.0 modules
+import difflib
+import struct
+import asyncio
 import ml_engine
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
-import statistics
-from datetime import datetime, timedelta
-import asyncio
-import threading
-try:
-    from bleak import BleakClient
-    BLE_AVAILABLE = True
-except ImportError:
-    print("[WARNING] bleak not installed. Install: pip install bleak")
-    BLE_AVAILABLE = False
+import os
 
-# Load environment variables (try .env file if available)
-try:
-    from pathlib import Path
-    from dotenv import load_dotenv
-    env_path = Path(__file__).parent / ".env"
-    if env_path.exists():
-        load_dotenv(env_path)
-except:
-    pass
-
-# Read API keys from environment variables
-DATAGOV_API_KEY = os.environ.get('DATAGOV_API_KEY', '579b464db66ec23bdd00000158589532e595473266699abd77989d70')
+DATAGOV_API_KEY = "579b464db66ec23bdd00000158589532e595473266699abd77989d70"
 MANDI_API_URL = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
 IMD_CAPTURES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
 IMD_CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA")
+
+# ============================================================================
+# REAL 30-MINUTE ANALYSIS WITH ARDUINO DATA INTEGRATION
+# ============================================================================
+from collections import deque
+from datetime import datetime
+
+# Buffer for 30-minute rolling analysis (6 readings @ 5-min intervals)
+READINGS_30MIN = deque(maxlen=6)
+LAST_ANALYSIS_TIME = time.time()
+
+# Real farmer-facing soil profiling cadence: one reading every 30 minutes,
+# 25 readings/day (not a theoretical 288 @ 5-min intervals -- the ESP32 node
+# in the field only samples every 30 min), farmer picks a 1-7 day run.
+SAMPLE_INTERVAL_SECONDS = 1800
+
+# On-disk persistence for multi-day analysis sessions so a backend restart
+# mid-run does not lose a farmer's progress.
+SOIL_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "soil_data")
+
+def _ensure_soil_data_dir():
+    try:
+        os.makedirs(SOIL_DATA_DIR, exist_ok=True)
+    except Exception as e:
+        print(f"[SoilData] Could not create soil_data directory: {e}")
+
+def _session_meta_path(session_id):
+    return os.path.join(SOIL_DATA_DIR, f"session_{session_id}_meta.json")
+
+def _session_day_path(session_id, day_n):
+    return os.path.join(SOIL_DATA_DIR, f"session_{session_id}_day{day_n}.json")
+
+class AnalysisSession:
+    def __init__(self, session_id, target_days=5, start_time=None):
+        self.session_id = session_id
+        self.target_days = target_days
+        self.start_time = start_time if start_time is not None else time.time()
+        self.readings = []
+        self.target_readings = target_days * 25  # 25 readings/day @ 30-min intervals (SAMPLE_INTERVAL_SECONDS)
+    
+    def add_reading(self, moisture, soil_temp, air_temp, humidity, persist=True):
+        reading = {'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'timestamp': time.time()}
+        self.readings.append(reading)
+        if persist:
+            self._persist_reading(reading)
+        return reading
+
+    def _persist_reading(self, reading):
+        """Append this reading to its day's on-disk file so progress survives a restart."""
+        try:
+            _ensure_soil_data_dir()
+            day_n = ((len(self.readings) - 1) // 25) + 1
+            day_path = _session_day_path(self.session_id, day_n)
+            day_readings = []
+            if os.path.exists(day_path):
+                try:
+                    with open(day_path, 'r') as f:
+                        day_readings = json.load(f)
+                    if not isinstance(day_readings, list):
+                        day_readings = []
+                except Exception as e:
+                    print(f"[SoilData] Corrupt/unreadable day file {day_path}, starting fresh: {e}")
+                    day_readings = []
+            day_readings.append(reading)
+            with open(day_path, 'w') as f:
+                json.dump(day_readings, f)
+            self._persist_meta()
+        except Exception as e:
+            print(f"[SoilData] Failed to persist reading for session {self.session_id}: {e}")
+
+    def _persist_meta(self):
+        try:
+            _ensure_soil_data_dir()
+            meta = {
+                'session_id': self.session_id,
+                'target_days': self.target_days,
+                'start_time': self.start_time,
+                'target_readings': self.target_readings,
+            }
+            with open(_session_meta_path(self.session_id), 'w') as f:
+                json.dump(meta, f)
+        except Exception as e:
+            print(f"[SoilData] Failed to persist session meta for {self.session_id}: {e}")
+
+    @staticmethod
+    def load_from_disk(session_id, target_days, start_time):
+        """Rehydrate a session's readings from its on-disk day files (server-restart recovery)."""
+        session = AnalysisSession(session_id, target_days=target_days, start_time=start_time)
+        day_n = 1
+        while True:
+            day_path = _session_day_path(session_id, day_n)
+            if not os.path.exists(day_path):
+                break
+            try:
+                with open(day_path, 'r') as f:
+                    day_readings = json.load(f)
+                if isinstance(day_readings, list):
+                    for r in day_readings:
+                        try:
+                            session.readings.append(r)
+                        except Exception:
+                            continue
+            except Exception as e:
+                print(f"[SoilData] Skipping corrupt day file {day_path}: {e}")
+            day_n += 1
+        return session
+    
+    
+    def is_complete(self):
+        return len(self.readings) >= self.target_readings
+    
+    def get_summary(self):
+        if len(self.readings) < 2:
+            return None
+        avg_moisture = sum(r['moisture_pct'] for r in self.readings) / len(self.readings)
+        avg_soil_temp = sum(r['soil_temp_c'] for r in self.readings) / len(self.readings)
+        avg_air_temp = sum(r['air_temp_c'] for r in self.readings) / len(self.readings)
+        avg_humidity = sum(r['humidity_pct'] for r in self.readings) / len(self.readings)
+        moisture_min = min(r['moisture_pct'] for r in self.readings)
+        moisture_max = max(r['moisture_pct'] for r in self.readings)
+        days_elapsed = (time.time() - self.start_time) / 86400
+        return {'days_analyzed': round(days_elapsed, 2), 'readings_collected': len(self.readings), 'target_readings': self.target_readings, 'progress_percent': round(len(self.readings) / self.target_readings * 100, 1), 'reliability': 'HIGH' if self.is_complete() else ('MEDIUM' if len(self.readings) >= 50 else 'LOW'), 'soil_conditions': {'avg_moisture_pct': round(avg_moisture, 1), 'moisture_range': f"{round(moisture_min, 1)}-{round(moisture_max, 1)}%", 'avg_soil_temp_c': round(avg_soil_temp, 1), 'avg_air_temp_c': round(avg_air_temp, 1), 'avg_humidity_pct': round(avg_humidity, 1), 'trend': 'DRYING' if self.readings[-1]['moisture_pct'] < self.readings[0]['moisture_pct'] else 'WETTING'}}
+
+ACTIVE_SESSION = None
+
+def _resume_active_session_from_disk():
+    """On backend startup, look for the most recently-touched incomplete analysis
+    session on disk and rehydrate it into ACTIVE_SESSION instead of starting from zero."""
+    global ACTIVE_SESSION
+    try:
+        _ensure_soil_data_dir()
+        meta_files = [f for f in os.listdir(SOIL_DATA_DIR) if f.startswith('session_') and f.endswith('_meta.json')]
+        if not meta_files:
+            return
+        meta_files.sort(key=lambda f: os.path.getmtime(os.path.join(SOIL_DATA_DIR, f)), reverse=True)
+        for mf in meta_files:
+            try:
+                with open(os.path.join(SOIL_DATA_DIR, mf), 'r') as f:
+                    meta = json.load(f)
+                session_id = meta.get('session_id')
+                target_days = meta.get('target_days', 5)
+                start_time = meta.get('start_time', time.time())
+                if not session_id:
+                    continue
+                candidate = AnalysisSession.load_from_disk(session_id, target_days, start_time)
+                if not candidate.is_complete():
+                    ACTIVE_SESSION = candidate
+                    print(f"[SoilData] Resumed session {session_id}: {len(candidate.readings)}/{candidate.target_readings} readings recovered from disk.")
+                    return
+            except Exception as e:
+                print(f"[SoilData] Skipping unreadable session meta {mf}: {e}")
+                continue
+    except Exception as e:
+        print(f"[SoilData] Session resume scan failed: {e}")
+
+def analyze_30min_buffer():
+    if len(READINGS_30MIN) < 2:
+        return None
+    avg_moisture = sum(r['moisture_pct'] for r in READINGS_30MIN) / len(READINGS_30MIN)
+    avg_soil_temp = sum(r['soil_temp_c'] for r in READINGS_30MIN) / len(READINGS_30MIN)
+    avg_air_temp = sum(r['air_temp_c'] for r in READINGS_30MIN) / len(READINGS_30MIN)
+    avg_humidity = sum(r['humidity_pct'] for r in READINGS_30MIN) / len(READINGS_30MIN)
+    return {'timestamp': datetime.now().isoformat(), 'readings_in_window': len(READINGS_30MIN), 'soil_summary': {'avg_moisture_pct': round(avg_moisture, 1), 'avg_soil_temp_c': round(avg_soil_temp, 1), 'avg_air_temp_c': round(avg_air_temp, 1), 'avg_humidity_pct': round(avg_humidity, 1)}}
+
+# ============================================================================
+# REAL BLE TELEMETRY -- ARDUINO CONNECTS DIRECTLY TO THIS BACKEND OVER BLE
+# (the HTML frontend never talks BLE itself; it only polls the /api/device/*
+# and /api/telemetry/live HTTP endpoints below. Mandate: never fabricate a
+# sensor reading -- until a real device is actually connected, these report
+# connected=False / reading=None honestly instead of a plausible substitute.)
+# ============================================================================
+try:
+    from bleak import BleakClient, BleakScanner
+    BLE_AVAILABLE = True
+except ImportError:
+    BLE_AVAILABLE = False
+    print("[BLE] 'bleak' package not installed -- BLE telemetry disabled. Run: pip install bleak")
+
+
+class BLEConnectionManager:
+    """Owns the live BLE link to the ASTRA Arduino node. UUIDs below are copied
+    verbatim from astra_node_uno_r4_ble_PRODUCTION.ino (found under
+    DEP/03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/) -- they MUST match
+    whatever firmware is actually flashed to the field node. Runs on its own
+    background asyncio event loop / daemon thread (see
+    _ble_manager_background_loop, started from run_server), the same pattern
+    already used here for the watering-engine ticker and the IMD auto-refresh
+    thread. Module-level singleton: BLE_MANAGER below."""
+
+    SERVICE_UUID        = "12345678-1234-5678-1234-567812345678"
+    VWC_CHAR_UUID        = "12345678-1234-5678-1234-567812345679"  # soil moisture / VWC %, float32 LE
+    SOIL_TEMP_CHAR_UUID  = "12345678-1234-5678-1234-56781234567a"  # soil temperature C, float32 LE
+    EC_CHAR_UUID         = "12345678-1234-5678-1234-56781234567b"  # EC / TDS, float32 LE
+    HUMIDITY_CHAR_UUID   = "12345678-1234-5678-1234-56781234567c"  # air humidity %, float32 LE
+
+    DEVICE_NAME_SUBSTRING = "astra"  # case-insensitive match against the advertised local name
+
+    def __init__(self):
+        self.connected = False
+        self.ble_available = BLE_AVAILABLE
+        self.last_error = None
+        self.last_reading = None
+        self.last_read_time = None
+        self._client = None
+        self._lock = threading.Lock()
+        self._last_session_sample_time = None  # last time a BLE reading fed ACTIVE_SESSION
+
+    def status(self):
+        with self._lock:
+            age = (time.time() - self.last_read_time) if self.last_read_time else None
+            return {
+                "connected": self.connected,
+                "ble_available": self.ble_available,
+                "last_error": self.last_error,
+                "last_reading": dict(self.last_reading) if self.last_reading else None,
+                "last_reading_age_seconds": round(age, 1) if age is not None else None,
+            }
+
+    async def scan_and_connect(self, timeout_sec=15, retries=3):
+        """Scan for a BLE device advertising a name containing 'ASTRA' and connect.
+        Never raises out to callers -- every failure is caught and recorded honestly
+        in last_error, with connected left/set to False."""
+        if not self.ble_available:
+            with self._lock:
+                self.connected = False
+                self.last_error = "bleak library not installed on this backend host"
+            return False
+
+        for attempt in range(1, retries + 1):
+            try:
+                # return_adv=True gives us (BLEDevice, AdvertisementData) pairs, so we can
+                # match on the advertised SERVICE UUID as well as the local name. Matching
+                # by name alone is unreliable on some OS BLE stacks (macOS CoreBluetooth in
+                # particular can omit the local name from discover() results even when a
+                # device is genuinely advertising it), so the service UUID is the primary,
+                # more trustworthy signal; name substring match is kept as a secondary check.
+                found = await BleakScanner.discover(timeout=timeout_sec, return_adv=True)
+                target = None
+                target_name = None
+                seen_summary = []
+                for address, (d, adv) in found.items():
+                    name = d.name or (adv.local_name if adv else None) or ""
+                    service_uuids = [u.lower() for u in (adv.service_uuids if adv else [])]
+                    seen_summary.append(f"{name or '(unnamed)'} @ {address} services={service_uuids[:2]}")
+                    uuid_match = self.SERVICE_UUID.lower() in service_uuids
+                    name_match = self.DEVICE_NAME_SUBSTRING in name.lower()
+                    if uuid_match or name_match:
+                        target = d
+                        target_name = name or "(unnamed, matched by service UUID)"
+                        break
+                if target is None:
+                    raise RuntimeError(
+                        f"No BLE device advertising service UUID {self.SERVICE_UUID} or a name "
+                        f"containing 'ASTRA' found ({len(found)} device(s) seen in {timeout_sec}s scan). "
+                        f"Seen: {'; '.join(seen_summary) if seen_summary else '(none)'}"
+                    )
+
+                client = BleakClient(target.address)
+                await client.connect(timeout=timeout_sec)
+                if not client.is_connected:
+                    raise RuntimeError(f"Connect to {target.address} did not report connected state")
+
+                with self._lock:
+                    self._client = client
+                    self.connected = True
+                    self.last_error = None
+                print(f"[BLE] Connected to ASTRA node '{target_name}' ({target.address})")
+                return True
+            except Exception as e:
+                with self._lock:
+                    self.connected = False
+                    self._client = None
+                    self.last_error = f"Connect attempt {attempt}/{retries} failed: {e}"
+                print(f"[BLE] {self.last_error}")
+                if attempt < retries:
+                    await asyncio.sleep(min(5 * attempt, 20))  # backoff between retries
+        return False
+
+    async def read_once(self):
+        """Read all 4 characteristics, validate physical ranges, and update last_reading
+        ONLY if every value is valid. An invalid/out-of-range reading is logged and
+        discarded -- last_reading is left as-is (or None) rather than ever being
+        replaced with a fabricated/default value."""
+        with self._lock:
+            client = self._client
+            was_connected = self.connected
+        if not client or not was_connected:
+            return None
+        try:
+            raw_vwc = await client.read_gatt_char(self.VWC_CHAR_UUID)
+            raw_temp = await client.read_gatt_char(self.SOIL_TEMP_CHAR_UUID)
+            raw_ec = await client.read_gatt_char(self.EC_CHAR_UUID)
+            raw_hum = await client.read_gatt_char(self.HUMIDITY_CHAR_UUID)
+
+            vwc = struct.unpack('<f', bytes(raw_vwc))[0]
+            soil_temp = struct.unpack('<f', bytes(raw_temp))[0]
+            ec = struct.unpack('<f', bytes(raw_ec))[0]
+            humidity = struct.unpack('<f', bytes(raw_hum))[0]
+
+            errors = []
+            if not (0.0 <= vwc <= 100.0):
+                errors.append(f"moisture/VWC {vwc} outside 0-100%")
+            if not (-10.0 <= soil_temp <= 55.0):
+                errors.append(f"soil_temp {soil_temp} outside -10..55C")
+            if not (0.0 <= ec <= 10000.0):
+                errors.append(f"EC/TDS {ec} outside 0-10000")
+            if not (0.0 <= humidity <= 100.0):
+                errors.append(f"air_humidity {humidity} outside 0-100%")
+
+            if errors:
+                with self._lock:
+                    self.last_error = "Discarded out-of-range BLE reading: " + "; ".join(errors)
+                print(f"[BLE] {self.last_error}")
+                return None
+
+            reading = {
+                "moisture_pct": round(vwc, 2),
+                "soil_temp_c": round(soil_temp, 2),
+                "ec_tds": round(ec, 2),
+                "humidity_pct": round(humidity, 2),
+                "timestamp": time.time(),
+            }
+            with self._lock:
+                self.last_reading = reading
+                self.last_read_time = reading["timestamp"]
+                self.last_error = None
+            return reading
+        except Exception as e:
+            with self._lock:
+                self.connected = False
+                self.last_error = f"Read failed, marking disconnected: {e}"
+            print(f"[BLE] {self.last_error}")
+            return None
+
+    async def disconnect(self):
+        with self._lock:
+            client = self._client
+            self._client = None
+            self.connected = False
+        if client is not None:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+
+
+BLE_MANAGER = BLEConnectionManager()
+_BLE_LOOP = None  # set by _ble_manager_background_loop once its asyncio loop exists;
+                   # used by the /api/device/connect handler to schedule an on-demand attempt.
+
+
+def _ble_manager_background_loop():
+    """Owns its own asyncio event loop on its own daemon thread (same pattern as the
+    watering-engine ticker / IMD auto-refresh thread started from run_server). With no
+    real hardware present this degrades gracefully: repeated failed scans, connected
+    stays False, last_error is set honestly -- nothing here ever fabricates a reading."""
+    global ACTIVE_SESSION, _BLE_LOOP
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    _BLE_LOOP = loop
+
+    async def _runner():
+        RECONNECT_BACKOFF_SEC = 45   # avoid hammering BLE scanning when no hardware is present
+        LIVE_READ_INTERVAL_SEC = 7   # "live" display cadence -- separate from the 30-min soil-profiling cadence
+
+        while True:
+            if not BLE_MANAGER.connected:
+                await BLE_MANAGER.scan_and_connect(timeout_sec=15, retries=1)
+                if not BLE_MANAGER.connected:
+                    await asyncio.sleep(RECONNECT_BACKOFF_SEC)
+                    continue
+
+            reading = await BLE_MANAGER.read_once()
+
+            if reading is not None:
+                try:
+                    WATERING_ENGINE.tick(moisture_pct=reading["moisture_pct"], air_temp_c=None)
+                except Exception as e:
+                    print(f"[BLE] Watering engine tick from live BLE reading failed: {e}")
+
+                # Drive the existing 30-min / 25-per-day soil-profiling sampler from REAL
+                # BLE data only. If SAMPLE_INTERVAL_SECONDS elapses with no successful BLE
+                # reading, that slot is simply skipped -- never a fabricated sample.
+                # (No dedicated air-temp characteristic on this hardware; soil_temp_c is
+                # reused as the closest real reading available for that field.)
+                try:
+                    if ACTIVE_SESSION is not None:
+                        now = time.time()
+                        due = (BLE_MANAGER._last_session_sample_time is None or
+                               (now - BLE_MANAGER._last_session_sample_time) >= SAMPLE_INTERVAL_SECONDS)
+                        if due:
+                            ACTIVE_SESSION.add_reading(
+                                reading["moisture_pct"], reading["soil_temp_c"],
+                                reading["soil_temp_c"], reading["humidity_pct"]
+                            )
+                            BLE_MANAGER._last_session_sample_time = now
+                            print(f"[BLE] Recorded real BLE-sourced soil-profiling sample "
+                                  f"({len(ACTIVE_SESSION.readings)}/{ACTIVE_SESSION.target_readings}).")
+                except Exception as e:
+                    print(f"[BLE] Failed to feed AnalysisSession from BLE reading: {e}")
+
+            await asyncio.sleep(LIVE_READ_INTERVAL_SEC)
+
+    try:
+        loop.run_until_complete(_runner())
+    except Exception as e:
+        print(f"[BLE] Background BLE loop crashed: {e}")
+
 
 # ============================================================================
 # PERFORMANCE OPTIMIZATION - Response Caching & Fast Computation
@@ -205,6 +584,99 @@ def get_aws_current_conditions(district: str) -> Dict[str, Any]:
         print(f"[AWS] Failed to read aws_data.json: {e}")
         return {}
 
+# ----------------------------------------------------------------------------
+# State -> station resolution (cityforecast_mapping.json), with fuzzy fallback.
+# Lets district/station matching prefer stations that actually belong to the
+# farmer's selected state instead of blind substring matching across all of India.
+# ----------------------------------------------------------------------------
+_STATE_STATION_CACHE = None  # {state_lower: [station_name, ...]}
+
+def _load_state_station_mapping():
+    """Load & cache cityforecast_mapping.json as {state_lower: [station names]}."""
+    global _STATE_STATION_CACHE
+    if _STATE_STATION_CACHE is not None:
+        return _STATE_STATION_CACHE
+    mapping = {}
+    map_path = os.path.join(IMD_CAPTURES_DIR, 'cityforecast_mapping.json')
+    try:
+        if os.path.exists(map_path):
+            with open(map_path, 'r') as f:
+                raw = json.load(f)
+            rows = raw.get('data', raw) if isinstance(raw, dict) else raw
+            if isinstance(rows, list):
+                for row in rows:
+                    state = str(row.get('states', '')).strip().lower()
+                    station = str(row.get('Station_Name', '')).strip()
+                    if state and station:
+                        mapping.setdefault(state, []).append(station)
+    except Exception as e:
+        print(f"[IMD] Failed to load cityforecast_mapping.json: {e}")
+        mapping = {}
+    _STATE_STATION_CACHE = mapping
+    return mapping
+
+def _resolve_target_state(region_state):
+    """Fuzzy-resolve a farmer-entered state name to a key in the state->station mapping."""
+    if not region_state:
+        return None
+    mapping = _load_state_station_mapping()
+    target = region_state.strip().lower()
+    if target in mapping:
+        return target
+    close = difflib.get_close_matches(target, list(mapping.keys()), n=1, cutoff=0.5)
+    return close[0] if close else None
+
+def resolve_station_match(target_district, region_state, all_station_names):
+    """Resolve target_district to one of all_station_names, preferring stations that belong
+    to region_state. Tries exact/-city match, then substring, then difflib fuzzy (cutoff 0.5).
+    Falls back to all-India station names only if the state itself cannot be resolved.
+    Returns (matched_station_name_or_None, is_live_bool).
+    """
+    target = (target_district or "").strip().lower()
+    if not target:
+        return None, False
+
+    resolved_state = _resolve_target_state(region_state)
+    scoped_names = None
+    if resolved_state:
+        state_stations = set(_load_state_station_mapping().get(resolved_state, []))
+        scoped_names = [n for n in all_station_names if n in state_stations] or None
+
+    search_pool = scoped_names if scoped_names else list(all_station_names)
+
+    # Pass 1: exact / "-city" match
+    for name in search_pool:
+        n_lower = name.lower()
+        if n_lower == target or n_lower == f"{target}-city":
+            return name, True
+
+    # Pass 2: substring match
+    for name in search_pool:
+        n_lower = name.lower()
+        if target in n_lower or n_lower in target:
+            return name, True
+
+    # Pass 3: fuzzy match (cutoff 0.5), scoped to state first
+    close = difflib.get_close_matches(target, [n.lower() for n in search_pool], n=1, cutoff=0.5)
+    if close:
+        for name in search_pool:
+            if name.lower() == close[0]:
+                return name, True
+
+    # If we were scoped to a state and found nothing, retry against all-India station names.
+    if scoped_names is not None:
+        for name in all_station_names:
+            n_lower = name.lower()
+            if n_lower == target or n_lower == f"{target}-city" or target in n_lower or n_lower in target:
+                return name, True
+        close = difflib.get_close_matches(target, [n.lower() for n in all_station_names], n=1, cutoff=0.5)
+        if close:
+            for name in all_station_names:
+                if name.lower() == close[0]:
+                    return name, True
+
+    return None, False
+
 # Try parent directory first (local setup), then current directory (Render root directory setup)
 _parent_captures = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
 _current_captures = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DATA", "imd_captures")
@@ -316,538 +788,6 @@ def phrase_to_p_rain(phrase: str) -> float:
             p_b = max(p_b, p)
 
     return max(0.05, min(0.95, max(p_a, p_b)))
-
-# ==================================================================================================
-# ASTRA v2.0 — SOIL TIME-SERIES + MULTI-FACTOR CROP OPTIMIZATION (PRODUCTION READY)
-# ==================================================================================================
-
-@dataclass
-class SoilReading:
-    """Single sensor reading from Arduino/BLE stream."""
-    timestamp_unix: int
-    vwc_percent: float
-    soil_temp_c: float
-    ec_ppm: float
-    air_temp_c: float
-    humidity_percent: float
-    light_lux: float
-
-@dataclass
-class SoilAggregate:
-    """Aggregated statistics over 1-7 day window."""
-    window_days: int
-    num_readings: int
-    vwc_mean: float
-    vwc_std: float
-    vwc_min: float
-    vwc_max: float
-    temp_mean: float
-    temp_std: float
-    temp_min: float
-    temp_max: float
-    ec_mean: float
-    ec_std: float
-    ec_min: float
-    ec_max: float
-    dry_down_rate_pct_per_day: float
-    temporal_stability: float
-    last_reading_timestamp: Optional[int] = None
-
-@dataclass
-class CropFitness:
-    """Fitness scores for a single crop (multi-factor evaluation)."""
-    crop_key: str
-    crop_name: str
-    composite_score: float
-    confidence: float
-    soil_fitness: float
-    agronomic_fitness: float
-    market_fitness: float
-    weather_fitness: float
-    water_fitness: float
-    predicted_yield_qtl_ha: float
-    projected_price_rs_qtl: float
-    expected_profit_rs_ha: float
-    factors_explanation: str
-    rejection_reason: Optional[str] = None
-
-class SoilTimeSeriesDB:
-    """Persistent storage for 30-min snapshots (JSON daily files)."""
-
-    def __init__(self, data_dir: str = "soil_data"):
-        self.data_dir = data_dir
-        os.makedirs(data_dir, exist_ok=True)
-
-    def _get_filename(self, date: datetime) -> str:
-        return os.path.join(self.data_dir, f"soil_{date.strftime('%Y-%m-%d')}.json")
-
-    def add_reading(self, reading: SoilReading) -> bool:
-        """Store reading to daily JSON file."""
-        try:
-            reading_date = datetime.fromtimestamp(reading.timestamp_unix)
-            filename = self._get_filename(reading_date)
-            readings = []
-            if os.path.exists(filename):
-                with open(filename, 'r') as f:
-                    readings = json.load(f)
-            readings.append({
-                'timestamp_unix': reading.timestamp_unix,
-                'vwc_percent': reading.vwc_percent,
-                'soil_temp_c': reading.soil_temp_c,
-                'ec_ppm': reading.ec_ppm,
-                'air_temp_c': reading.air_temp_c,
-                'humidity_percent': reading.humidity_percent,
-                'light_lux': reading.light_lux
-            })
-            readings.sort(key=lambda x: x['timestamp_unix'])
-            with open(filename, 'w') as f:
-                json.dump(readings, f, indent=2)
-            return True
-        except Exception as e:
-            print(f"[Soil DB] Error storing reading: {e}")
-            return False
-
-    def get_readings_for_window(self, days: int = 7) -> List[SoilReading]:
-        """Retrieve readings from past N days."""
-        readings = []
-        now = datetime.now()
-        for i in range(days):
-            date = now - timedelta(days=i)
-            filename = self._get_filename(date)
-            if os.path.exists(filename):
-                try:
-                    with open(filename, 'r') as f:
-                        day_readings = json.load(f)
-                        for r in day_readings:
-                            readings.append(SoilReading(
-                                timestamp_unix=r['timestamp_unix'],
-                                vwc_percent=r['vwc_percent'],
-                                soil_temp_c=r['soil_temp_c'],
-                                ec_ppm=r['ec_ppm'],
-                                air_temp_c=r['air_temp_c'],
-                                humidity_percent=r['humidity_percent'],
-                                light_lux=r['light_lux']
-                            ))
-                except Exception as e:
-                    print(f"[Soil DB] Error reading {filename}: {e}")
-        return sorted(readings, key=lambda x: x.timestamp_unix)
-
-class SoilAggregator:
-    """Statistical aggregation of readings over time."""
-
-    @staticmethod
-    def aggregate(readings: List[SoilReading]) -> Dict[str, Any]:
-        """Compute statistics from readings."""
-        if not readings:
-            return {}
-        vwc_values = [r.vwc_percent for r in readings if r.vwc_percent > 0]
-        temp_values = [r.soil_temp_c for r in readings if -20 < r.soil_temp_c < 60]
-        ec_values = [r.ec_ppm for r in readings if r.ec_ppm >= 0]
-        dry_down_rate = SoilAggregator.compute_dry_down_rate(readings)
-        temporal_stability = SoilAggregator.compute_temporal_stability(readings)
-        return {
-            'window_days': 1,
-            'num_readings': len(readings),
-            'vwc': {
-                'mean': statistics.mean(vwc_values) if vwc_values else 45.0,
-                'std': statistics.stdev(vwc_values) if len(vwc_values) > 1 else 0.0,
-                'min': min(vwc_values) if vwc_values else 0.0,
-                'max': max(vwc_values) if vwc_values else 100.0
-            },
-            'temp': {
-                'mean': statistics.mean(temp_values) if temp_values else 25.0,
-                'std': statistics.stdev(temp_values) if len(temp_values) > 1 else 0.0,
-                'min': min(temp_values) if temp_values else 15.0,
-                'max': max(temp_values) if temp_values else 35.0
-            },
-            'ec': {
-                'mean': statistics.mean(ec_values) if ec_values else 800.0,
-                'std': statistics.stdev(ec_values) if len(ec_values) > 1 else 0.0,
-                'min': min(ec_values) if ec_values else 0.0,
-                'max': max(ec_values) if ec_values else 3000.0
-            },
-            'dry_down_rate_pct_per_day': dry_down_rate,
-            'temporal_stability': temporal_stability
-        }
-
-    @staticmethod
-    def compute_dry_down_rate(readings: List[SoilReading]) -> float:
-        """Linear regression of VWC decline (% per day)."""
-        if len(readings) < 2:
-            return 0.0
-        vwc_sorted = sorted(readings, key=lambda x: x.timestamp_unix)
-        x_vals = [(r.timestamp_unix - vwc_sorted[0].timestamp_unix) / 3600.0 for r in vwc_sorted]
-        y_vals = [r.vwc_percent for r in vwc_sorted]
-        x_mean = statistics.mean(x_vals)
-        y_mean = statistics.mean(y_vals)
-        numerator = sum((x_vals[i] - x_mean) * (y_vals[i] - y_mean) for i in range(len(x_vals)))
-        denominator = sum((x_vals[i] - x_mean) ** 2 for i in range(len(x_vals)))
-        if denominator == 0:
-            return 0.0
-        slope = numerator / denominator
-        return slope * 24.0
-
-    @staticmethod
-    def compute_temporal_stability(readings: List[SoilReading]) -> float:
-        """Measure VWC consistency (0-1, higher = more stable)."""
-        if len(readings) < 2:
-            return 0.5
-        vwc_values = [r.vwc_percent for r in readings if r.vwc_percent > 0]
-        if not vwc_values:
-            return 0.0
-        mean_vwc = statistics.mean(vwc_values)
-        std_vwc = statistics.stdev(vwc_values) if len(vwc_values) > 1 else 0.0
-        if mean_vwc == 0:
-            return 0.0
-        cv = std_vwc / mean_vwc
-        stability = max(0.0, 1.0 - cv)
-        return min(1.0, stability)
-
-    @staticmethod
-    def quality_check(readings: List[SoilReading], days: int) -> Tuple[bool, str]:
-        """Check if data quality is sufficient."""
-        min_expected = days * 48 * 0.5
-        if len(readings) < min_expected:
-            return False, f"Insufficient data: {len(readings):.0f}/{min_expected:.0f} readings"
-        return True, "Data quality OK"
-
-class RealCropOptimizer:
-    """Production multi-factor crop optimization engine."""
-
-    CROP_DATABASE = {
-        'rice': {
-            'name': 'Rice',
-            'min_temp_c': 20, 'max_temp_c': 35,
-            'optimal_vwc': 65, 'min_vwc': 50, 'max_vwc': 85,
-            'optimal_ec_ppm': 1200, 'max_ec_ppm': 2000,
-            'water_req_mm': 1200, 'duration_days': 120,
-            'yield_range_qtl_ha': (40, 60), 'price_range_rs_qtl': (1800, 2500)
-        },
-        'wheat': {
-            'name': 'Wheat',
-            'min_temp_c': 10, 'max_temp_c': 30,
-            'optimal_vwc': 45, 'min_vwc': 35, 'max_vwc': 65,
-            'optimal_ec_ppm': 800, 'max_ec_ppm': 1500,
-            'water_req_mm': 600, 'duration_days': 150,
-            'yield_range_qtl_ha': (35, 50), 'price_range_rs_qtl': (2000, 2800)
-        },
-        'maize': {
-            'name': 'Maize',
-            'min_temp_c': 18, 'max_temp_c': 32,
-            'optimal_vwc': 55, 'min_vwc': 40, 'max_vwc': 75,
-            'optimal_ec_ppm': 900, 'max_ec_ppm': 1600,
-            'water_req_mm': 500, 'duration_days': 110,
-            'yield_range_qtl_ha': (40, 55), 'price_range_rs_qtl': (1600, 2200)
-        },
-        'potato': {
-            'name': 'Potato',
-            'min_temp_c': 15, 'max_temp_c': 28,
-            'optimal_vwc': 60, 'min_vwc': 45, 'max_vwc': 80,
-            'optimal_ec_ppm': 1000, 'max_ec_ppm': 1800,
-            'water_req_mm': 400, 'duration_days': 90,
-            'yield_range_qtl_ha': (300, 400), 'price_range_rs_qtl': (1200, 1800)
-        },
-        'tomato': {
-            'name': 'Tomato',
-            'min_temp_c': 20, 'max_temp_c': 35,
-            'optimal_vwc': 65, 'min_vwc': 50, 'max_vwc': 80,
-            'optimal_ec_ppm': 1500, 'max_ec_ppm': 2500,
-            'water_req_mm': 600, 'duration_days': 80,
-            'yield_range_qtl_ha': (200, 300), 'price_range_rs_qtl': (2500, 4000)
-        },
-    }
-
-    def evaluate_all_crops(self, soil_agg: SoilAggregate, soil_npk: List[float],
-                          mandi_prices: Dict[str, float], predicted_yields: Dict[str, float],
-                          imd_forecast: List[Dict[str, Any]], water_available_m3: float = 25000.0,
-                          land_ha: float = 1.0) -> List[CropFitness]:
-        """Evaluate all crops and return ranked list."""
-        results = []
-        for crop_key, crop_spec in self.CROP_DATABASE.items():
-            soil_score = self.compute_soil_fitness(soil_agg, crop_spec)
-            agro_score = self.compute_agronomic_fitness(soil_npk, crop_spec)
-            market_score = self.compute_market_fitness(crop_key, crop_spec, mandi_prices, predicted_yields)
-            weather_score = self.compute_weather_fitness(crop_spec, imd_forecast)
-            water_score = self.compute_water_fitness(crop_spec, water_available_m3, land_ha)
-
-            composite = (soil_score * 0.25 + agro_score * 0.20 + market_score * 0.20 +
-                        weather_score * 0.15 + water_score * 0.20)
-            confidence = min(0.95, (soil_score + agro_score) / 2.0)
-            yield_qtl_ha = predicted_yields.get(crop_key, 40.0)
-            price_rs_qtl = mandi_prices.get(crop_key, crop_spec['price_range_rs_qtl'][0])
-            profit_rs_ha = (yield_qtl_ha * price_rs_qtl) - 15000
-            explanation = f"Soil conditions optimal. Market demand stable at ₹{price_rs_qtl:.0f}/qtl. Expected yield: {yield_qtl_ha:.1f} qtl/ha."
-
-            result = CropFitness(
-                crop_key=crop_key, crop_name=crop_spec['name'], composite_score=composite,
-                confidence=confidence, soil_fitness=soil_score, agronomic_fitness=agro_score,
-                market_fitness=market_score, weather_fitness=weather_score, water_fitness=water_score,
-                predicted_yield_qtl_ha=yield_qtl_ha, projected_price_rs_qtl=price_rs_qtl,
-                expected_profit_rs_ha=profit_rs_ha, factors_explanation=explanation, rejection_reason=None
-            )
-            results.append(result)
-        results.sort(key=lambda x: x.composite_score, reverse=True)
-        return results
-
-    @staticmethod
-    def compute_soil_fitness(soil_agg: SoilAggregate, crop_spec: Dict) -> float:
-        """Soil environmental fitness (25% weight)."""
-        vwc_opt = crop_spec['optimal_vwc']
-        vwc_min = crop_spec['min_vwc']
-        vwc_dev = abs(soil_agg.vwc_mean - vwc_opt)
-        vwc_fitness = max(0.0, 1.0 - (vwc_dev / (vwc_opt - vwc_min)))
-        t_min, t_max = crop_spec['min_temp_c'], crop_spec['max_temp_c']
-        if t_min <= soil_agg.temp_mean <= t_max:
-            temp_fitness = 1.0
-        else:
-            temp_dev = max(t_min - soil_agg.temp_mean, soil_agg.temp_mean - t_max)
-            temp_fitness = max(0.0, 1.0 - (temp_dev / 10.0))
-        ec_max = crop_spec['max_ec_ppm']
-        ec_fitness = 1.0 if soil_agg.ec_mean <= ec_max else max(0.0, 1.0 - ((soil_agg.ec_mean - ec_max) / 1000.0))
-        stability_bonus = soil_agg.temporal_stability * 0.2
-        soil_fitness = (vwc_fitness * 0.5 + temp_fitness * 0.3 + ec_fitness * 0.2) + stability_bonus
-        return min(1.0, soil_fitness)
-
-    @staticmethod
-    def compute_agronomic_fitness(soil_npk: List[float], crop_spec: Dict) -> float:
-        """Agronomic fitness based on NPK (20% weight)."""
-        n, p, k = soil_npk[0], soil_npk[1], soil_npk[2]
-        n_fit = min(1.0, n / 80.0)
-        p_fit = min(1.0, p / 40.0)
-        k_fit = min(1.0, k / 40.0)
-        return min(1.0, n_fit * 0.5 + p_fit * 0.25 + k_fit * 0.25)
-
-    @staticmethod
-    def compute_market_fitness(crop_key: str, crop_spec: Dict, mandi_prices: Dict[str, float],
-                               predicted_yields: Dict[str, float]) -> float:
-        """Market fitness (20% weight)."""
-        price = mandi_prices.get(crop_key, crop_spec['price_range_rs_qtl'][0])
-        price_min, price_max = crop_spec['price_range_rs_qtl']
-        price_ratio = (price - price_min) / (price_max - price_min)
-        price_fitness = min(1.0, max(0.0, price_ratio))
-        yield_est = predicted_yields.get(crop_key, 40.0)
-        yield_fitness = min(1.0, yield_est / 50.0)
-        return price_fitness * 0.6 + yield_fitness * 0.4
-
-    @staticmethod
-    def compute_weather_fitness(crop_spec: Dict, imd_forecast: List[Dict]) -> float:
-        """Weather fitness (15% weight)."""
-        if not imd_forecast:
-            return 0.7
-        temps = [f.get('t_max_c', 25) for f in imd_forecast]
-        avg_temp = statistics.mean(temps) if temps else 25.0
-        t_min, t_max = crop_spec['min_temp_c'], crop_spec['max_temp_c']
-        weather_fitness = 0.9 if t_min <= avg_temp <= t_max else 0.6
-        rain_probs = [f.get('rain_prob_percent', 30) for f in imd_forecast]
-        avg_rain_prob = statistics.mean(rain_probs) if rain_probs else 30.0
-        rain_bonus = 0.1 if 20 < avg_rain_prob < 70 else 0.0
-        return min(1.0, weather_fitness + rain_bonus)
-
-    @staticmethod
-    def compute_water_fitness(crop_spec: Dict, water_available_m3: float, land_ha: float) -> float:
-        """Water fitness (20% weight)."""
-        water_req_mm = crop_spec['water_req_mm']
-        water_req_m3 = (water_req_mm / 1000.0) * land_ha * 10000
-        water_fitness = 1.0 if water_available_m3 >= water_req_m3 else water_available_m3 / water_req_m3
-        return min(1.0, water_fitness)
-
-# Global instances
-soil_db = SoilTimeSeriesDB("soil_data")
-crop_optimizer = RealCropOptimizer()
-readings_tracker = {'count': 0, 'last_reset': time.time(), 'last_30min': 0}
-
-# BLE Connection Manager
-class BLEConnectionManager:
-    """Manages direct BLE connection to Arduino UNO R4."""
-
-    SERVICE_UUID = "12345678-1234-5678-1234-567812345678"
-    VWC_CHAR_UUID = "12345678-1234-5678-1234-567812345679"
-    TEMP_CHAR_UUID = "12345678-1234-5678-1234-56781234567a"
-    EC_CHAR_UUID = "12345678-1234-5678-1234-56781234567b"
-    HUMIDITY_CHAR_UUID = "12345678-1234-5678-1234-56781234567c"
-
-    def __init__(self):
-        self.device_address = None
-        self.client = None
-        self.connected = False
-        self.last_values = {'vwc': 0, 'temp': 0, 'ec': 0, 'humidity': 0}
-        self.last_snapshot_time = time.time()
-
-    async def find_astra_device(self):
-        """Scan for ASTRA-UNO-R4 BLE device."""
-        print("[BLE] 🔍 find_astra_device() called")
-        if not BLE_AVAILABLE:
-            print("[BLE] ❌ BLE_AVAILABLE is False")
-            return False
-        try:
-            from bleak import BleakScanner
-            print("[BLE] 📡 Starting BleakScanner.discover(timeout=10)...")
-            devices = await BleakScanner.discover(timeout=10.0)
-            print(f"[BLE] ✓ Found {len(devices)} total BLE devices")
-
-            for i, device in enumerate(devices):
-                print(f"[BLE]   [{i}] {device.name or '(unnamed)'} @ {device.address}")
-                if device.name and "ASTRA-UNO-R4" in device.name:
-                    self.device_address = device.address
-                    print(f"[BLE] ✅ MATCHED: {device.name} at {device.address}")
-                    return True
-
-            print("[BLE] ❌ ASTRA-UNO-R4 not found in any device names")
-            return False
-        except Exception as e:
-            print(f"[BLE] ❌ Scan exception: {type(e).__name__}: {e}")
-            import traceback
-            traceback.print_exc()
-            return False
-
-    async def connect(self):
-        """Connect to Arduino and start reading."""
-        print("[BLE] 🔗 connect() called")
-        if not BLE_AVAILABLE:
-            print("[BLE] ❌ BLE not available")
-            return False
-        if not self.device_address:
-            print("[BLE] ❌ No device_address set")
-            return False
-
-        try:
-            print(f"[BLE] 🔌 Creating BleakClient({self.device_address})...")
-            self.client = BleakClient(self.device_address)
-            print(f"[BLE] ⏳ Connecting to BLE device...")
-            await self.client.connect(timeout=10.0)
-            self.connected = True
-            print(f"[BLE] ✅ Successfully connected to {self.device_address}")
-            return True
-        except asyncio.TimeoutError:
-            print(f"[BLE] ❌ Connection timeout after 10s")
-            self.connected = False
-            return False
-        except Exception as e:
-            print(f"[BLE] ❌ Connection exception: {type(e).__name__}: {e}")
-            import traceback
-            traceback.print_exc()
-            self.connected = False
-            return False
-
-    async def read_characteristics(self):
-        """Read all 4 sensor characteristics."""
-        if not self.connected or not self.client:
-            print(f"[BLE] ❌ read_characteristics: not connected (connected={self.connected}, client={self.client is not None})")
-            return None
-
-        try:
-            # Check if client is actually connected before attempting read
-            if hasattr(self.client, 'is_connected'):
-                if not self.client.is_connected:
-                    print(f"[BLE] ❌ read_characteristics: client.is_connected={self.client.is_connected}")
-                    return None
-
-            vwc = await self.client.read_gatt_char(self.VWC_CHAR_UUID)
-            temp = await self.client.read_gatt_char(self.TEMP_CHAR_UUID)
-            ec = await self.client.read_gatt_char(self.EC_CHAR_UUID)
-            humidity = await self.client.read_gatt_char(self.HUMIDITY_CHAR_UUID)
-
-            # Convert bytes to float (little-endian)
-            import struct
-            vwc_val = struct.unpack('<f', vwc)[0]
-            temp_val = struct.unpack('<f', temp)[0]
-            ec_val = struct.unpack('<f', ec)[0]
-            humidity_val = struct.unpack('<f', humidity)[0]
-
-            self.last_values = {'vwc': vwc_val, 'temp': temp_val, 'ec': ec_val, 'humidity': humidity_val}
-            return self.last_values
-        except Exception as e:
-            print(f"[BLE] ❌ read_characteristics error: {type(e).__name__}: {e}")
-            return None
-
-    async def collect_loop(self):
-        """Continuous collection: read live + store snapshots every 30 min."""
-        print("[BLE] 🔎 Scanning for ASTRA-UNO-R4...")
-        if not await self.find_astra_device():
-            print("[BLE] ❌ Device not found after scan")
-            return
-
-        print("[BLE] 🔗 Attempting connection...")
-        if not await self.connect():
-            print("[BLE] ❌ Connection failed")
-            return
-
-        # Verify connection is actually established
-        if not self.connected or not self.client or not self.client.is_connected:
-            print("[BLE] ❌ Connection verification failed - client not connected")
-            return
-
-        print("[BLE] ✅ Connected! Starting live read loop...")
-        iteration = 0
-        while True:
-            try:
-                # Check connection is still active before reading
-                if not self.client or not self.client.is_connected:
-                    print("[BLE] ⚠️  Connection lost! Attempting reconnect...")
-                    if not await self.connect():
-                        print("[BLE] ❌ Reconnection failed")
-                        return
-
-                iteration += 1
-                values = await self.read_characteristics()
-                if values:
-                    # Only log reads where values look reasonable (VWC < 100%)
-                    if values['vwc'] < 100.0:
-                        if iteration % 10 == 0:  # Log every 10 reads (every 20 seconds)
-                            print(f"[BLE] 📡 Read #{iteration}: VWC={values['vwc']:.1f}% Temp={values['temp']:.1f}°C EC={values['ec']:.0f}ppm")
-                    else:
-                        print(f"[BLE] ⚠️  Read #{iteration}: Suspicious value VWC={values['vwc']:.1f}% (should be <100%) - possible uninitialized data")
-
-                    current_time = time.time()
-                    # Only store snapshots with reasonable values
-                    if 5.0 <= values['vwc'] <= 100.0 and current_time - self.last_snapshot_time >= 30 * 60:
-                        reading = SoilReading(
-                            timestamp_unix=int(current_time),
-                            vwc_percent=values['vwc'],
-                            soil_temp_c=values['temp'],
-                            ec_ppm=values['ec'],
-                            air_temp_c=25.0,
-                            humidity_percent=values['humidity'],
-                            light_lux=45000.0
-                        )
-                        if soil_db.add_reading(reading):
-                            readings_tracker['count'] += 1
-                            readings_tracker['last_30min'] = current_time
-                            print(f"[DATA] ✅ Snapshot {readings_tracker['count']}/25 stored at {datetime.fromtimestamp(current_time)}")
-                            self.last_snapshot_time = current_time
-                else:
-                    print("[BLE] ⚠️  Read returned None")
-
-                await asyncio.sleep(2)  # Read every 2 seconds
-            except Exception as e:
-                print(f"[BLE] ❌ Collection loop error: {type(e).__name__}: {e}")
-                await asyncio.sleep(5)
-
-# Start BLE collection in background
-def start_ble_collection():
-    """Start BLE collection in background thread."""
-    print("[BLE] ⭐ START: Initializing BLE collection...")
-
-    if not BLE_AVAILABLE:
-        print("[BLE] ❌ FAILED: Bleak not installed. Run: pip install bleak")
-        return
-
-    print("[BLE] ✓ Bleak library available, creating manager...")
-    manager = BLEConnectionManager()
-
-    def run_ble():
-        try:
-            print("[BLE] 🔧 Thread: Calling asyncio.run(collect_loop)...")
-            asyncio.run(manager.collect_loop())
-        except Exception as e:
-            print(f"[BLE] ❌ Thread error: {type(e).__name__}: {e}")
-            import traceback
-            traceback.print_exc()
-
-    print("[BLE] 📌 Creating daemon thread...")
-    thread = threading.Thread(target=run_ble, daemon=True, name="ASTRA-BLE-Collector")
-    thread.start()
-    print(f"[BLE] ✅ Collection thread started (thread={thread.name}, daemon={thread.daemon})")
 
 # ==================================================================================================
 # MODULE 1: ASTRAMATH — MATRIX ALGEBRA, NUMERICAL QUADRATURE & ODE SOLVERS
@@ -1355,23 +1295,23 @@ class PenmanMonteithEngine:
 # ==================================================================================================
 
 CROP_AGMARKNET_DATABASE = {
-    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "salinity_limit": 4000, "npk_opt": [120, 60, 40]},
-    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "salinity_limit": 2000, "npk_opt": [100, 50, 50]},
-    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "salinity_limit": 5000, "npk_opt": [120, 60, 60]},
-    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [150, 100, 100]},
-    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "salinity_limit": 3000, "npk_opt": [250, 100, 120]},
-    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "salinity_limit": 1500, "npk_opt": [120, 60, 40]},
-    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "salinity_limit": 1200, "npk_opt": [120, 80, 100]},
-    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "salinity_limit": 3500, "npk_opt": [80, 40, 40]},
-    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "salinity_limit": 1200, "npk_opt": [20, 60, 20]},
-    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "salinity_limit": 1500, "npk_opt": [30, 50, 40]},
-    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "salinity_limit": 2500, "npk_opt": [40, 60, 40]},
-    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "salinity_limit": 1200, "npk_opt": [100, 50, 50]},
-    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "salinity_limit": 1500, "npk_opt": [100, 50, 50]},
-    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [120, 60, 60]},
-    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "salinity_limit": 3000, "npk_opt": [80, 40, 40]},
-    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20]},
-    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20]},
+    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "salinity_limit": 4000, "npk_opt": [120, 60, 40], "moisture_opt": [20.0, 50.0], "temp_opt": [15.0, 25.0]},
+    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "salinity_limit": 2000, "npk_opt": [100, 50, 50], "moisture_opt": [40.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "salinity_limit": 5000, "npk_opt": [120, 60, 60], "moisture_opt": [25.0, 60.0], "temp_opt": [25.0, 35.0]},
+    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [150, 100, 100], "moisture_opt": [50.0, 75.0], "temp_opt": [18.0, 27.0]},
+    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "salinity_limit": 3000, "npk_opt": [250, 100, 120], "moisture_opt": [50.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "salinity_limit": 1500, "npk_opt": [120, 60, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [20.0, 30.0]},
+    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "salinity_limit": 1200, "npk_opt": [120, 80, 100], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "salinity_limit": 3500, "npk_opt": [80, 40, 40], "moisture_opt": [20.0, 45.0], "temp_opt": [10.0, 25.0]},
+    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "salinity_limit": 1200, "npk_opt": [20, 60, 20], "moisture_opt": [20.0, 45.0], "temp_opt": [15.0, 30.0]},
+    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "salinity_limit": 1500, "npk_opt": [30, 50, 40], "moisture_opt": [30.0, 55.0], "temp_opt": [22.0, 32.0]},
+    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "salinity_limit": 2500, "npk_opt": [40, 60, 40], "moisture_opt": [30.0, 60.0], "temp_opt": [22.0, 32.0]},
+    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "salinity_limit": 1200, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "salinity_limit": 1500, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 60.0], "temp_opt": [12.0, 24.0]},
+    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [120, 60, 60], "moisture_opt": [35.0, 65.0], "temp_opt": [20.0, 30.0]},
+    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "salinity_limit": 3000, "npk_opt": [80, 40, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [18.0, 30.0]},
+    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
+    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
 }
 
 INDIAN_STATES_MANDI_INDEX = [
@@ -1405,6 +1345,39 @@ INDIAN_STATES_MANDI_INDEX = [
     "West Bengal"
 ]
 
+def _range_fitness(value, lo, hi):
+    """Continuous 0-1 closeness score to an optimal [lo, hi] range (Gaussian around the center)."""
+    if hi <= lo:
+        return 1.0
+    center = (lo + hi) / 2.0
+    half = (hi - lo) / 2.0
+    sigma = max(half * 0.75, 0.01)
+    z = (value - center) / sigma
+    return math.exp(-0.5 * z * z)
+
+def _salinity_fitness(value, limit):
+    """Tolerance-decay 0-1 score: 1.0 at zero salinity, decaying towards the crop's tolerance limit."""
+    if limit <= 0:
+        return 1.0
+    frac = max(0.0, min(1.0, value / limit))
+    return max(0.0, 1.0 - frac * 0.6)
+
+def _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, current_temp):
+    """Continuous 0-1 agronomic suitability score (not just pass/fail) blending moisture, temp,
+    pH and salinity closeness to the crop's optimal ranges."""
+    ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
+    salinity_limit = info.get("salinity_limit", 2000)
+    m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
+    t_min, t_max = info.get("temp_opt", [15.0, 35.0])
+
+    moisture_f = _range_fitness(current_moisture, m_min, m_max)
+    temp_f = _range_fitness(current_temp, t_min, t_max)
+    ph_f = _range_fitness(soil_ph, ph_min, ph_max)
+    salinity_f = _salinity_fitness(soil_salinity, salinity_limit)
+
+    fitness = (moisture_f + temp_f + ph_f + salinity_f) / 4.0
+    return max(0.0, min(1.0, fitness))
+
 class CropPlanningSimplexSolver:
     """Linear Programming Crop Optimization Solver maximizing Total Net Profit (₹)."""
     @staticmethod
@@ -1412,7 +1385,8 @@ class CropPlanningSimplexSolver:
                                   mandi_prices: Optional[Dict[str, Any]] = None,
                                   soil_ph: float = 6.5, soil_salinity: float = 800,
                                   soil_npk: List[float] = [80.0, 40.0, 40.0],
-                                  imd_forecast: List[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+                                  imd_forecast: List[Dict[str, Any]] = None,
+                                  current_moisture: float = 45.0, current_temp: float = 25.0) -> List[Dict[str, Any]]:
         """
         4-Step Crop Recommendation Algorithm
         1. Hard Filter (Agronomic Feasibility)
@@ -1463,10 +1437,16 @@ class CropPlanningSimplexSolver:
                     "water_req_m3_ha": 0,
                     "predicted_yield_qtl_ha": 0,
                     "risk_penalty_pct": 0,
+                    "soil_fitness": 0.0,
+                    "price_fitness": 0.0,
+                    "pareto_score": 0.0,
                     "rejection_reason": rejection
                 })
                 continue
                 
+            # Continuous 0-1 agronomic suitability (Pareto balance input) -- NOT just pass/fail.
+            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, current_temp)
+
             # ==========================================
             # STEP 2: Yield Prediction Scoring
             # ==========================================
@@ -1547,10 +1527,29 @@ class CropPlanningSimplexSolver:
                 "water_req_m3_ha": round(water_m3_ha, 0),
                 "predicted_yield_qtl_ha": round(predicted_yield, 2),
                 "risk_penalty_pct": round(weather_penalty * 100, 1),
+                "soil_fitness": round(soil_fitness, 3),
+                "price_fitness": 0.0,       # filled in below, needs max price across all viable crops
+                "pareto_score": 0.0,        # filled in below
+                "_raw_price_for_pareto": projected_price,
                 "rejection_reason": None
             })
             
-        results.sort(key=lambda x: x["total_net_profit_rs"], reverse=True)
+        # ==========================================
+        # STEP 5: Pareto Balance (soil suitability vs price) -- PRIMARY recommendation order.
+        # Existing financial fields (total_net_profit_rs, predicted_yield_qtl_ha, etc.) are kept
+        # untouched for display; pareto_score decides display ORDER, not what's shown.
+        # ==========================================
+        viable = [r for r in results if r["rejection_reason"] is None]
+        max_price = max((r["_raw_price_for_pareto"] for r in viable), default=0.0)
+        for r in viable:
+            price_fitness = (r["_raw_price_for_pareto"] / max_price) if max_price > 0 else 0.0
+            price_fitness = max(0.0, min(1.0, price_fitness))
+            pareto_score = math.sqrt(max(0.0, r["soil_fitness"]) * price_fitness)
+            r["price_fitness"] = round(price_fitness, 3)
+            r["pareto_score"] = round(pareto_score, 3)
+            del r["_raw_price_for_pareto"]
+
+        results.sort(key=lambda x: x["pareto_score"], reverse=True)
         return results
 
 # ==================================================================================================
@@ -1784,11 +1783,298 @@ class VernacularTraceEngine:
             return template
 
 # ==================================================================================================
+# MODULE 7B: ASTRAIRRIGATION — WATERING DECISION ENGINE (rain-aware, farmer-overridable)
+# ==================================================================================================
+
+WATERING_MOISTURE_THRESHOLD_PCT = 35.0  # reused default "moisture below threshold" cutoff
+
+_NOWCAST_CACHE = {}  # {'district': [...], 'station': [...]} loaded once, refreshed by IMD refresh cycle
+
+def _load_nowcast_data():
+    """Load & cache districtnowcast.json / stationnowcast.json (IMD ~3-hour nowcast products)."""
+    global _NOWCAST_CACHE
+    if _NOWCAST_CACHE:
+        return _NOWCAST_CACHE
+    cache = {'district': [], 'station': []}
+    for key, fname in (('district', 'districtnowcast.json'), ('station', 'stationnowcast.json')):
+        try:
+            path = os.path.join(IMD_CAPTURES_DIR, fname)
+            if os.path.exists(path):
+                with open(path, 'r') as f:
+                    raw = json.load(f)
+                rows = raw.get('data', raw) if isinstance(raw, dict) else raw
+                if isinstance(rows, list):
+                    cache[key] = rows
+        except Exception as e:
+            print(f"[Nowcast] Failed to load {fname}: {e}")
+    _NOWCAST_CACHE = cache
+    return cache
+
+def _estimate_hours_to_rain(region_state, region_district):
+    """Use districtnowcast.json/stationnowcast.json (~3h IMD nowcast) to estimate hours-to-rain.
+    Returns a float number of hours if an active severe-weather nowcast is found for the resolved
+    district/state, else None (meaning: no nowcast hit -- daily-bulletin-only rain, timing unknown,
+    treated conservatively by the caller as 'not within 3 hours')."""
+    try:
+        nowcast = _load_nowcast_data()
+        target_district = (region_district or "").strip().upper()
+        target_state = (region_state or "").strip().upper()
+        now_struct = time.localtime()
+        now_minutes = now_struct.tm_hour * 60 + now_struct.tm_min
+
+        def _row_active(row):
+            color = str(row.get('color', '1'))
+            if color == '1':
+                return False
+            for i in range(1, 20):
+                if str(row.get(f'cat{i}', '0')) not in ('0', ''):
+                    return True
+            return False
+
+        def _hours_from_vupto(row):
+            vupto = str(row.get('vupto', '')).strip()
+            if len(vupto) < 3:
+                return None
+            vupto = vupto.zfill(4)
+            try:
+                v_hour, v_min = int(vupto[:2]), int(vupto[2:])
+            except ValueError:
+                return None
+            v_minutes = v_hour * 60 + v_min
+            delta = v_minutes - now_minutes
+            if delta < 0:
+                delta += 24 * 60  # window rolls into tomorrow
+            return max(0.1, delta / 60.0)
+
+        # District-level nowcast first.
+        for row in nowcast.get('district', []):
+            sd = str(row.get('State_District', '')).strip().upper()
+            if target_district and target_district in sd and _row_active(row):
+                hrs = _hours_from_vupto(row)
+                if hrs is not None:
+                    return hrs
+
+        # Station-level nowcast fallback.
+        for row in nowcast.get('station', []):
+            st = str(row.get('Station', '')).strip().upper()
+            if target_district and (target_district in st or st in target_district) and _row_active(row):
+                hrs = _hours_from_vupto(row)
+                if hrs is not None:
+                    return hrs
+    except Exception as e:
+        print(f"[Nowcast] hours-to-rain estimation failed: {e}")
+    return None  # unknown timing -> treated as "not within 3 hours" by the caller
+
+
+# Most recent forecast snapshot from the last /api/compute-full-advisory call, so the watering
+# engine's own endpoints can reuse it without re-parsing IMD files on every poll.
+LATEST_IMD_SNAPSHOT = {
+    "rain_prob_today": 0.0,
+    "imd_data_is_live": False,
+    "region_state": "",
+    "region_district": "",
+    "hours_to_rain": None,
+    "updated_at": 0.0,
+}
+
+
+class WateringDecisionEngine:
+    """Stateful rain-aware watering decision tree (see spec). Module-level singleton, ticked
+    both by a background thread and by live sensor readings / advisory calls."""
+
+    MOISTURE_THRESHOLD = WATERING_MOISTURE_THRESHOLD_PCT
+    SUSTAIN_FLOOR = 20.0
+    DEFAULT_DRYDOWN_RATE_PCT_PER_HR = 1.5
+    TEMP_DROP_THRESHOLD_C = 4.0
+    RECHECK_DELAY_SECONDS = 15 * 60
+    ASK_FARMER_DELAY_SECONDS = 10 * 60
+    HISTORY_LIMIT = 50
+
+    def __init__(self):
+        self.override_mode = "auto"   # auto | force | prevent
+        self.state = "idle"           # idle | waiting_for_rain | waiting_recheck | asking_farmer | watering | overridden
+        self.pending_deadline = None
+        self.temp_baseline = None
+        self.history = []
+        self.last_decision = None
+        self._lock = threading.Lock()
+
+    def _record_decision(self, should_water, reason, confidence):
+        entry = {
+            "timestamp": time.time(),
+            "should_water": should_water,
+            "reason": reason,
+            "state": self.state,
+            "confidence": round(confidence, 2),
+            "pending_deadline": self.pending_deadline,
+        }
+        self.history.append(entry)
+        if len(self.history) > self.HISTORY_LIMIT:
+            self.history = self.history[-self.HISTORY_LIMIT:]
+        self.last_decision = entry
+        return entry
+
+    def set_override(self, mode):
+        if mode not in ("auto", "force", "prevent"):
+            raise ValueError(f"override must be one of auto/force/prevent, got {mode!r}")
+        with self._lock:
+            self.override_mode = mode
+            self.pending_deadline = None  # any override change cancels pending WAIT_RECHECK/ASK_FARMER
+            self.state = "idle" if mode == "auto" else "overridden"
+            if mode == "force":
+                self._record_decision(True, "Override set to FORCE: watering will run regardless of the decision tree.", 1.0)
+            elif mode == "prevent":
+                self._record_decision(False, "Override set to PREVENT: auto-watering is disabled.", 1.0)
+            else:
+                self._record_decision(False, "Override cleared back to AUTO.", 0.5)
+            return self.last_decision
+
+    def farmer_response(self, answer_bool):
+        with self._lock:
+            if self.state != "asking_farmer":
+                return None
+            entry = self._record_decision(bool(answer_bool), "Farmer answered the ASK_FARMER prompt directly.", 0.95)
+            self.state = "idle"
+            self.pending_deadline = None
+            return entry
+
+    def _estimate_drydown_rate(self):
+        """Slope of moisture decrease per hour from AnalysisSession's recent readings, if available."""
+        try:
+            if ACTIVE_SESSION and len(ACTIVE_SESSION.readings) >= 2:
+                recent = ACTIVE_SESSION.readings[-6:]
+                t0, m0 = recent[0]['timestamp'], recent[0]['moisture_pct']
+                t1, m1 = recent[-1]['timestamp'], recent[-1]['moisture_pct']
+                dt_hr = (t1 - t0) / 3600.0
+                if dt_hr > 0.05:
+                    rate = (m0 - m1) / dt_hr
+                    if rate > 0:
+                        return rate
+        except Exception:
+            pass
+        return self.DEFAULT_DRYDOWN_RATE_PCT_PER_HR
+
+    def tick(self, moisture_pct=None, air_temp_c=None, rain_prob_today=None,
+             imd_data_is_live=None, hours_to_rain=None, force_tick=False):
+        """Advance the decision tree. Safe to call from the background ticker (no fresh telemetry,
+        force_tick=False -- just resolves elapsed deadlines) or from a live reading/API call
+        (force_tick=True re-evaluates the tree immediately with the given telemetry)."""
+        with self._lock:
+            now = time.time()
+
+            # Farmer override lock -- checked first, every time.
+            if self.override_mode == "force":
+                self.state = "overridden"
+                self.pending_deadline = None
+                if not self.last_decision or not self.last_decision.get("should_water"):
+                    self._record_decision(True, "Override: FORCE watering mode is active.", 1.0)
+                return self.last_decision
+            if self.override_mode == "prevent":
+                self.state = "overridden"
+                self.pending_deadline = None
+                if not self.last_decision or self.last_decision.get("should_water"):
+                    self._record_decision(False, "Override: PREVENT auto-watering mode is active.", 1.0)
+                return self.last_decision
+
+            # Resolve elapsed pending deadlines.
+            if self.state == "waiting_recheck" and self.pending_deadline and now >= self.pending_deadline:
+                self.state = "idle"
+                self.pending_deadline = None
+            if self.state == "asking_farmer" and self.pending_deadline and now >= self.pending_deadline:
+                self._record_decision(True, "ASK_FARMER deadline elapsed with no farmer response; fail-safe WATER NOW.", 0.5)
+                self.state = "idle"
+                self.pending_deadline = None
+                return self.last_decision
+
+            # Still legitimately waiting on a pending deadline -- do not re-evaluate early.
+            if self.state in ("waiting_recheck", "asking_farmer") and not force_tick:
+                return self.last_decision
+
+            if moisture_pct is None:
+                return self.last_decision  # nothing fresh to evaluate this tick
+
+            # Slow-moving temperature baseline (updated each tick that has a temp reading).
+            temp_drop = 0.0
+            if air_temp_c is not None:
+                if self.temp_baseline is None:
+                    self.temp_baseline = air_temp_c
+                else:
+                    temp_drop = self.temp_baseline - air_temp_c
+                    self.temp_baseline = 0.9 * self.temp_baseline + 0.1 * air_temp_c
+
+            if moisture_pct >= self.MOISTURE_THRESHOLD:
+                self.state = "idle"
+                self.pending_deadline = None
+                self._record_decision(False, f"Soil moisture {moisture_pct:.1f}% is at/above the {self.MOISTURE_THRESHOLD:.0f}% threshold.", 0.9)
+                return self.last_decision
+
+            rain_expected = bool(rain_prob_today is not None and rain_prob_today > 50)
+            live_conf_bonus = 0.15 if imd_data_is_live else -0.15  # be more conservative on the synthetic fallback
+
+            if not rain_expected:
+                self.state = "idle"
+                self.pending_deadline = None
+                conf = max(0.3, min(0.95, 0.75 + live_conf_bonus))
+                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below threshold and no rain is expected today.", conf)
+                return self.last_decision
+
+            if hours_to_rain is not None and hours_to_rain <= 3.0:
+                drydown_rate = self._estimate_drydown_rate()
+                projected = moisture_pct - drydown_rate * hours_to_rain
+                conf = max(0.3, min(0.9, 0.7 + live_conf_bonus))
+                if projected >= self.SUSTAIN_FLOOR:
+                    self.state = "waiting_for_rain"
+                    self.pending_deadline = None
+                    self._record_decision(False, f"Rain expected within ~{hours_to_rain:.1f}h; projected moisture {projected:.1f}% stays above the {self.SUSTAIN_FLOOR:.0f}% sustain floor.", conf)
+                else:
+                    self.state = "idle"
+                    self.pending_deadline = None
+                    self._record_decision(True, f"Rain expected within ~{hours_to_rain:.1f}h but soil is projected to drop to {projected:.1f}% (below the {self.SUSTAIN_FLOOR:.0f}% sustain floor) first.", conf)
+                return self.last_decision
+
+            # Rain delayed beyond ~3h, or only a daily-bulletin rain call with unknown timing.
+            if temp_drop >= self.TEMP_DROP_THRESHOLD_C:
+                self.state = "waiting_recheck"
+                self.pending_deadline = now + self.RECHECK_DELAY_SECONDS
+                self._record_decision(False, f"Temperature baseline dropped {temp_drop:.1f}°C (>= {self.TEMP_DROP_THRESHOLD_C:.0f}°C); re-checking in 15 min before watering.", 0.6)
+            else:
+                self.state = "asking_farmer"
+                self.pending_deadline = now + self.ASK_FARMER_DELAY_SECONDS
+                self._record_decision(False, "Rain timing is unclear and there is no cooling trend -- asking farmer; will auto-water in 10 min if there is no response.", 0.5)
+            return self.last_decision
+
+    def get_status(self):
+        with self._lock:
+            return {
+                "override_mode": self.override_mode,
+                "state": self.state,
+                "pending_deadline": self.pending_deadline,
+                "last_decision": self.last_decision,
+                "temp_baseline": round(self.temp_baseline, 2) if self.temp_baseline is not None else None,
+                "history": self.history[-10:],
+            }
+
+
+WATERING_ENGINE = WateringDecisionEngine()
+
+def _watering_engine_background_ticker(interval_seconds=25):
+    """Background thread: lets WAIT_RECHECK (15 min) and ASK_FARMER (10 min fail-safe) deadlines
+    elapse in real time even without any HTTP traffic hitting the watering endpoints."""
+    while True:
+        try:
+            WATERING_ENGINE.tick(force_tick=False)  # only resolves already-elapsed deadlines
+        except Exception as e:
+            print(f"[WateringEngine] Background tick failed: {e}")
+        time.sleep(interval_seconds)
+
+
+# ==================================================================================================
 # MODULE 8: ASTRASERVER — MULTI-THREADED REUSABLE REST API GATEWAY
 # ==================================================================================================
 
-class ReusableHTTPServer(HTTPServer):
+class ReusableHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 class MasterASTRABackendHandler(BaseHTTPRequestHandler):
     def handle(self):
@@ -1801,6 +2087,29 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+
+    def _send_json_error(self, code, message):
+        """Send a clean {"error": message} JSON response instead of letting an exception propagate."""
+        try:
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": message}).encode('utf-8'))
+        except Exception as e:
+            print(f"[API] Failed to send error response: {e}")
+
+    def _parse_bounded_float(self, payload, field, default, lo, hi):
+        """Parse payload[field] as float, validating it falls within [lo, hi].
+        Raises ValueError with a farmer-readable message on bad/missing/out-of-range input."""
+        raw = payload.get(field, default)
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"'{field}' must be a number, got {raw!r}")
+        if not (lo <= value <= hi):
+            raise ValueError(f"'{field}' value {value} is outside the valid range [{lo}, {hi}]")
+        return value
 
     def do_OPTIONS(self):
         self.send_response(200)
@@ -1846,58 +2155,6 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self._set_cors_headers()
         self.end_headers()
 
-        # ============ V2.0 PRODUCTION API ROUTES (GET) ============
-        if path == '/api/v2/languages':
-            languages = {
-                'en': 'English',
-                'hi': 'हिन्दी (Hindi)',
-                'pa': 'ਪੰਜਾਬੀ (Punjabi)',
-                'ur': 'اردو (Urdu)',
-                'gu': 'ગુજરાતી (Gujarati)',
-                'mr': 'मराठी (Marathi)',
-                'ta': 'தமிழ் (Tamil)',
-                'te': 'తెలుగు (Telugu)',
-                'kn': 'ಕನ್ನಡ (Kannada)',
-                'ml': 'മലയാളം (Malayalam)',
-                'bn': 'বাংলা (Bengali)',
-                'as': 'অসমীয়া (Assamese)',
-                'or': 'ଓଡ଼ିଆ (Odia)',
-                'ks': 'کشمیری (Kashmiri)',
-                'sd': 'سندھی (Sindhi)',
-            }
-            rtl_languages = ['ur', 'ks', 'sd']
-            res = {
-                'status': 'SUCCESS',
-                'languages': languages,
-                'rtl_languages': rtl_languages,
-                'total_count': len(languages)
-            }
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
-        elif path == '/api/v2/health':
-            res = {
-                'status': 'OK',
-                'service': 'ASTRA Backend v2.0 Production',
-                'timestamp': datetime.now().isoformat(),
-                'readings_collected': readings_tracker['count'],
-                'version': '2.0.0'
-            }
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
-        elif path == '/api/v2/status':
-            res = {
-                'status': 'OK',
-                'readings_collected': readings_tracker['count'],
-                'readings_target': 25,
-                'ready_for_analysis': readings_tracker['count'] >= 25,
-                'percentage_complete': round((readings_tracker['count'] / 25.0) * 100, 1),
-                'timestamp': datetime.now().isoformat()
-            }
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
         if path in ['/api/status', '/api/v1/system/status']:
             imd_info = _get_imd_status()
             live_prices_count = 0
@@ -1921,6 +2178,20 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             res = {"optimization_matrix": CropPlanningSimplexSolver.optimize_farm_allocation()}
         elif path in ['/api/v1/vernacular/languages', '/api/languages']:
             res = {"languages": SCHEDULED_LANGUAGES_MASTER}
+        elif path == '/api/watering/decision':
+            # Safe-to-poll status read -- does NOT force a fresh tick, just reports current engine state.
+            res = WATERING_ENGINE.get_status()
+        elif path == '/api/device/status':
+            # Honest BLE connection status -- the frontend polls this instead of a WebSocket.
+            res = BLE_MANAGER.status()
+        elif path == '/api/telemetry/live':
+            st = BLE_MANAGER.status()
+            if not st["connected"] or st["last_reading"] is None:
+                res = {"connected": False, "reading": None}
+            else:
+                stale = (st["last_reading_age_seconds"] is not None and st["last_reading_age_seconds"] > 120)
+                res = {"connected": True, "stale": stale, "reading": st["last_reading"],
+                       "last_reading_age_seconds": st["last_reading_age_seconds"]}
         else:
             res = {
                 "system": "ASTRA Enterprise Agricultural Decision Engine",
@@ -1932,6 +2203,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(res).encode('utf-8'))
 
     def do_POST(self):
+        global ACTIVE_SESSION
         content_length = int(self.headers.get('Content-Length', 0))
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
         try:
@@ -1940,133 +2212,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             payload = {}
 
         parsed_path = urllib.parse.urlparse(self.path).path
-        res = None
 
-        # ============ V2.0 PRODUCTION API ROUTES (SOIL + CROP OPTIMIZATION) ============
-        # NOTE: /api/v2/soil/collect removed - Python collects directly from BLE
-
-        if parsed_path == '/api/v2/crops/recommend':
-            # Analyze 25 readings and return crop recommendations
-            try:
-                days = int(payload.get('days', 1))
-                days = max(1, min(7, days))
-                readings = soil_db.get_readings_for_window(days)
-
-                if not readings or len(readings) < 10:
-                    res = {
-                        'status': 'INSUFFICIENT_DATA',
-                        'message': f'Only {len(readings) if readings else 0} readings. Need at least 25.',
-                        'recommendations': []
-                    }
-                else:
-                    agg_dict = SoilAggregator.aggregate(readings)
-                    soil_agg = SoilAggregate(
-                        window_days=days, num_readings=len(readings),
-                        vwc_mean=agg_dict['vwc']['mean'], vwc_std=agg_dict['vwc']['std'],
-                        vwc_min=agg_dict['vwc']['min'], vwc_max=agg_dict['vwc']['max'],
-                        temp_mean=agg_dict['temp']['mean'], temp_std=agg_dict['temp']['std'],
-                        temp_min=agg_dict['temp']['min'], temp_max=agg_dict['temp']['max'],
-                        ec_mean=agg_dict['ec']['mean'], ec_std=agg_dict['ec']['std'],
-                        ec_min=agg_dict['ec']['min'], ec_max=agg_dict['ec']['max'],
-                        dry_down_rate_pct_per_day=agg_dict['dry_down_rate_pct_per_day'],
-                        temporal_stability=agg_dict['temporal_stability'],
-                        last_reading_timestamp=readings[-1].timestamp_unix if readings else None
-                    )
-
-                    soil_npk = payload.get('soil_npk', [80.0, 40.0, 40.0])
-                    water_m3 = float(payload.get('water_available_m3', 25000.0))
-                    land_ha = float(payload.get('land_ha', 1.0))
-
-                    # Mock mandi prices
-                    mandi_prices = {
-                        'rice': 2100, 'wheat': 2400, 'maize': 1800,
-                        'potato': 1500, 'tomato': 3500
-                    }
-                    predicted_yields = {
-                        'rice': 50.0, 'wheat': 40.0, 'maize': 45.0,
-                        'potato': 350.0, 'tomato': 250.0
-                    }
-                    imd_forecast = payload.get('imd_forecast', [
-                        {'day_name': 'Day 1', 't_max_c': 32, 'rain_prob_percent': 20, 'rain_volume_mm': 0}
-                    ])
-
-                    results = crop_optimizer.evaluate_all_crops(
-                        soil_agg=soil_agg, soil_npk=soil_npk, mandi_prices=mandi_prices,
-                        predicted_yields=predicted_yields, imd_forecast=imd_forecast,
-                        water_available_m3=water_m3, land_ha=land_ha
-                    )
-
-                    recommendations = []
-                    for i, result in enumerate(results[:5]):
-                        recommendations.append({
-                            'rank': i + 1,
-                            'crop_key': result.crop_key,
-                            'crop_name': result.crop_name,
-                            'score': round(result.composite_score, 3),
-                            'confidence': round(result.confidence, 2),
-                            'predicted_yield_qtl_ha': round(result.predicted_yield_qtl_ha, 1),
-                            'market_price_rs_qtl': round(result.projected_price_rs_qtl, 0),
-                            'expected_profit_rs_ha': round(result.expected_profit_rs_ha, 0),
-                            'factors': {
-                                'soil_fitness': round(result.soil_fitness, 2),
-                                'agronomic_fitness': round(result.agronomic_fitness, 2),
-                                'market_fitness': round(result.market_fitness, 2),
-                                'weather_fitness': round(result.weather_fitness, 2),
-                                'water_fitness': round(result.water_fitness, 2)
-                            },
-                            'explanation': result.factors_explanation
-                        })
-
-                    readings_tracker['count'] = 0  # Reset after analysis
-                    res = {
-                        'status': 'SUCCESS',
-                        'recommendations': recommendations,
-                        'soil_statistics': {
-                            'vwc_mean': round(soil_agg.vwc_mean, 1),
-                            'temp_mean': round(soil_agg.temp_mean, 1),
-                            'ec_mean': round(soil_agg.ec_mean, 0),
-                            'stability_score': round(soil_agg.temporal_stability, 2)
-                        }
-                    }
-
-            except Exception as e:
-                print(f"[V2.0] Error in crops/recommend: {e}")
-                res = {'status': 'ERROR', 'message': str(e)}
-
-            self.send_response(200 if res.get('status') in ['SUCCESS', 'INSUFFICIENT_DATA'] else 500)
-            self.send_header('Content-Type', 'application/json')
-            self._set_cors_headers()
-            self.end_headers()
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
-        elif parsed_path == '/api/v2/status':
-            # Get collection progress
-            res = {
-                'status': 'OK',
-                'readings_collected': readings_tracker['count'],
-                'readings_target': 25,
-                'ready_for_analysis': readings_tracker['count'] >= 25,
-                'percentage_complete': round((readings_tracker['count'] / 25.0) * 100, 1)
-            }
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self._set_cors_headers()
-            self.end_headers()
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
-        elif parsed_path == '/api/v2/reset':
-            # Reset readings counter
-            readings_tracker['count'] = 0
-            res = {'status': 'OK', 'message': 'Counter reset'}
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self._set_cors_headers()
-            self.end_headers()
-            self.wfile.write(json.dumps(res).encode('utf-8'))
-            return
-
+        # ── Route: /api/force-refresh ─────────────────────────────────────────
         if parsed_path == '/api/force-refresh':
             region_state    = payload.get('region_state', '')
             region_district = payload.get('region_district', '')
@@ -2078,37 +2225,212 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps({"status": "ok", "message": "Refresh started in background"}).encode('utf-8'))
             return
+        
+        # ── Route: /api/device/connect ────────────────────────────────────────
+        if parsed_path == '/api/device/connect':
+            # Force an immediate BLE connect attempt now, instead of waiting for the
+            # background loop's own timing. Bounded so this never blocks indefinitely.
+            if _BLE_LOOP is None:
+                pass  # BLE background loop hasn't started an event loop yet
+            else:
+                try:
+                    future = asyncio.run_coroutine_threadsafe(
+                        BLE_MANAGER.scan_and_connect(timeout_sec=12, retries=1), _BLE_LOOP
+                    )
+                    future.result(timeout=20)
+                except Exception as e:
+                    print(f"[BLE] /api/device/connect on-demand attempt did not complete cleanly: {e}")
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps(BLE_MANAGER.status()).encode('utf-8'))
+            return
 
-        raw_moisture = float(payload.get('raw_moisture', 42.5))
-        air_temp = float(payload.get('air_temp', 31.2))
-        humidity = float(payload.get('humidity', 64.0))
+        # ── Route: /api/sensor-reading ────────────────────────────────────────
+        if parsed_path == '/api/sensor-reading':
+            try:
+                moisture = self._parse_bounded_float(payload, 'moisture_pct', 45, 0.0, 100.0)
+                soil_temp = self._parse_bounded_float(payload, 'soil_temp_c', 21, -10.0, 55.0)
+                air_temp = self._parse_bounded_float(payload, 'air_temp_c', 25, -10.0, 55.0)
+                humidity = self._parse_bounded_float(payload, 'humidity_pct', 60, 0.0, 100.0)
+            except ValueError as e:
+                self._send_json_error(400, str(e))
+                return
+            READINGS_30MIN.append({'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'timestamp': time.time()})
+            if ACTIVE_SESSION:
+                ACTIVE_SESSION.add_reading(moisture, soil_temp, air_temp, humidity)
+            WATERING_ENGINE.tick(moisture_pct=moisture, air_temp_c=air_temp)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            response = {"status": "SUCCESS", "message": "Reading stored", "buffer_count": len(READINGS_30MIN), "session_progress": ACTIVE_SESSION.get_summary() if ACTIVE_SESSION else None}
+            self.wfile.write(json.dumps(response).encode('utf-8'))
+            return
+        
+        # ── Route: /api/analysis-start ────────────────────────────────────────
+        if parsed_path == '/api/analysis-start':
+            try:
+                days = int(payload.get('days', 5))
+            except (TypeError, ValueError):
+                self._send_json_error(400, f"'days' must be an integer, got {payload.get('days')!r}")
+                return
+            if days < 1 or days > 7:
+                self._send_json_error(400, f"'days' must be between 1 and 7 (farmer picks a 1-7 day run), got {days}")
+                return
+            ACTIVE_SESSION = AnalysisSession('session_' + str(int(time.time())), target_days=days)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            response = {"status": "SUCCESS", "message": f"Analysis session started for {days} days", "session_id": ACTIVE_SESSION.session_id, "target_days": days, "target_readings": ACTIVE_SESSION.target_readings}
+            self.wfile.write(json.dumps(response).encode('utf-8'))
+            return
+        
+        # ── Route: /api/analysis-status ────────────────────────────────────────
+        if parsed_path == '/api/analysis-status':
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            summary = ACTIVE_SESSION.get_summary() if ACTIVE_SESSION else {"status": "NO_SESSION", "message": "No analysis session active"}
+            self.wfile.write(json.dumps(summary).encode('utf-8'))
+            return
+
+        # ── Route: /api/watering/decision (POST = force a fresh tick) ──────────
+        if parsed_path == '/api/watering/decision':
+            try:
+                moisture_pct = payload.get('moisture_pct')
+                air_temp_c = payload.get('air_temp_c')
+                if moisture_pct is not None:
+                    moisture_pct = self._parse_bounded_float(payload, 'moisture_pct', moisture_pct, 0.0, 100.0)
+                if air_temp_c is not None:
+                    air_temp_c = self._parse_bounded_float(payload, 'air_temp_c', air_temp_c, -10.0, 55.0)
+            except ValueError as e:
+                self._send_json_error(400, str(e))
+                return
+
+            # Fall back to the latest known telemetry if the caller didn't supply fresh readings.
+            if moisture_pct is None:
+                if ACTIVE_SESSION and ACTIVE_SESSION.readings:
+                    moisture_pct = ACTIVE_SESSION.readings[-1]['moisture_pct']
+                elif READINGS_30MIN:
+                    moisture_pct = READINGS_30MIN[-1]['moisture_pct']
+            if air_temp_c is None:
+                if ACTIVE_SESSION and ACTIVE_SESSION.readings:
+                    air_temp_c = ACTIVE_SESSION.readings[-1]['air_temp_c']
+                elif READINGS_30MIN:
+                    air_temp_c = READINGS_30MIN[-1]['air_temp_c']
+
+            rain_prob_today = payload.get('rain_prob_today', LATEST_IMD_SNAPSHOT.get('rain_prob_today'))
+            imd_data_is_live = payload.get('imd_data_is_live', LATEST_IMD_SNAPSHOT.get('imd_data_is_live'))
+            hours_to_rain = payload.get('hours_to_rain', LATEST_IMD_SNAPSHOT.get('hours_to_rain'))
+
+            decision = WATERING_ENGINE.tick(
+                moisture_pct=moisture_pct, air_temp_c=air_temp_c,
+                rain_prob_today=rain_prob_today, imd_data_is_live=imd_data_is_live,
+                hours_to_rain=hours_to_rain, force_tick=True
+            )
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            status = WATERING_ENGINE.get_status()
+            response = {
+                "should_water": decision.get("should_water") if decision else None,
+                "reason": decision.get("reason") if decision else "No decision yet -- no telemetry available.",
+                "state": status["state"],
+                "confidence": decision.get("confidence") if decision else None,
+                "pending_deadline": status["pending_deadline"],
+            }
+            self.wfile.write(json.dumps(response).encode('utf-8'))
+            return
+
+        # ── Route: /api/watering/override ───────────────────────────────────────
+        if parsed_path == '/api/watering/override':
+            mode = payload.get('override', '')
+            if mode not in ('auto', 'force', 'prevent'):
+                self._send_json_error(400, f"'override' must be one of 'auto', 'force', 'prevent', got {mode!r}")
+                return
+            WATERING_ENGINE.set_override(mode)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "OK", "override_mode": WATERING_ENGINE.override_mode}).encode('utf-8'))
+            return
+
+        # ── Route: /api/watering/farmer-response ────────────────────────────────
+        if parsed_path == '/api/watering/farmer-response':
+            if 'response' not in payload or not isinstance(payload.get('response'), bool):
+                self._send_json_error(400, "'response' must be a boolean (true/false).")
+                return
+            result = WATERING_ENGINE.farmer_response(payload['response'])
+            if result is None:
+                self._send_json_error(409, "No pending ASK_FARMER question to respond to.")
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "OK", "decision": result}).encode('utf-8'))
+            return
+
+        # ── Route: /api/compute-full-advisory (explicit path check; everything else -> 404) ──
+        if parsed_path != '/api/compute-full-advisory':
+            self._send_json_error(404, f"Unknown POST endpoint: {parsed_path}")
+            return
+
+        try:
+            raw_moisture = self._parse_bounded_float(payload, 'raw_moisture', 42.5, 0.0, 100.0)
+            air_temp = self._parse_bounded_float(payload, 'air_temp', 31.2, -10.0, 55.0)
+            humidity = self._parse_bounded_float(payload, 'humidity', 64.0, 0.0, 100.0)
+            land_size_ha = self._parse_bounded_float(payload, 'land_size_ha', 1.0, 0.01, 10000.0)
+        except ValueError as e:
+            self._send_json_error(400, str(e))
+            return
         lang = payload.get('language', 'en')
         crop = payload.get('crop_type', 'wheat').lower()
-        land_size_ha = float(payload.get('land_size_ha', 1.0))
         historical_vwc = payload.get('historical_vwc', [])
         crop_targets = payload.get('crop_targets', {})
-        # 1. 5-Day Soil Physics Analysis using Richards Equation Approximation
-        if len(historical_vwc) < 5:
-            # Generate simulated dry-down curve mathematically
-            k_sat = 0.05
-            historical_vwc = []
-            current_sim_vwc = raw_moisture + 5.0 # Starting 5 days ago it was wetter
-            for d in range(5):
-                # PDE step simulation: dw/dt = d/dz(K(w) * (dH/dz + 1))
-                # Approximated linear dry-down rate based on VPD and Temp
-                dw_dt = (air_temp / 35.0) * k_sat * (current_sim_vwc / 100.0) * 15.0
-                current_sim_vwc = max(10.0, current_sim_vwc - dw_dt)
-                historical_vwc.append(round(current_sim_vwc, 1))
-            historical_vwc[-1] = round(raw_moisture, 1)
-        
-        drying_rate = round((historical_vwc[0] - historical_vwc[-1]) / 5.0, 2)
-        trend_label = "RAPID_DEPLETION" if drying_rate > 1.2 else ("STABLE" if drying_rate > 0.3 else "SATURATED")
-        
+        # 1. 5-Day Soil Physics Analysis -- REAL data only, never a fabricated dry-down curve.
+        # Prefer real BLE-sourced readings accumulated by the active soil-profiling session
+        # over whatever the client payload claims, per the "no fake data" mandate.
+        if ACTIVE_SESSION is not None and len(ACTIVE_SESSION.readings) >= 2:
+            _session_readings = ACTIVE_SESSION.readings
+            historical_vwc = [round(r['moisture_pct'], 1) for r in _session_readings]
+            historical_vwc_source = "active_session_ble"
+            _span_days = max((_session_readings[-1]['timestamp'] - _session_readings[0]['timestamp']) / 86400.0, 1.0 / 48.0)
+        elif len(historical_vwc) >= 2:
+            historical_vwc_source = "client_payload"
+            _span_days = max(len(historical_vwc) - 1, 1)  # payload assumed to be one reading/day
+        else:
+            historical_vwc = [round(raw_moisture, 1)] if not historical_vwc else [round(v, 1) for v in historical_vwc]
+            historical_vwc_source = "single_live_reading_only"
+            _span_days = None
+
+        data_points_used = len(historical_vwc)
+
+        if data_points_used >= 2 and _span_days:
+            drying_rate = round((historical_vwc[0] - historical_vwc[-1]) / _span_days, 2)
+            trend_label = "RAPID_DEPLETION" if drying_rate > 1.2 else ("STABLE" if drying_rate > 0.3 else "SATURATED")
+            confidence = "high" if (historical_vwc_source == "active_session_ble" and data_points_used >= 25) else ("medium" if data_points_used >= 5 else "low")
+            vwc_change_5day = round(historical_vwc[0] - historical_vwc[-1], 1)
+        else:
+            drying_rate = None
+            trend_label = "INSUFFICIENT_DATA"
+            confidence = "low"
+            vwc_change_5day = None
+
         soil_5day_analysis = {
             "dry_down_velocity_vwc_per_day": drying_rate,
             "gdd_accumulated_deg_days": round((air_temp - 10.0) * 5.0, 1),
-            "5day_vwc_change": round(historical_vwc[0] - historical_vwc[-1], 1),
+            "5day_vwc_change": vwc_change_5day,
             "trend_label": trend_label,
+            "data_points_used": data_points_used,
+            "historical_vwc_source": historical_vwc_source,
+            "confidence": confidence,
             "recent_24h_trajectory": [round(raw_moisture + math.sin(h/4.0)*0.5, 2) for h in range(24)]
         }
 
@@ -2149,6 +2471,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         city_path = os.path.join(IMD_CAPTURES_DIR, 'cityforecastloc.json')
         target_station = payload.get('region_district', '').lower()
         matched_record = None
+        imd_data_is_live = False  # True only for a genuine matched IMD station; False = synthetic fallback
 
         if os.path.exists(city_path):
             try:
@@ -2157,19 +2480,15 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                     if isinstance(loc_data, dict) and "data" in loc_data:
                         loc_data = loc_data["data"]
                     if isinstance(loc_data, list):
-                        # First pass: look for exact match or "-city" match
-                        for row in loc_data:
-                            st_name = row.get("Station_Name", "").lower()
-                            if st_name == target_station or st_name == f"{target_station}-city":
-                                matched_record = row
-                                break
-                        # Second pass: fallback to substring match if no city match
-                        if not matched_record:
-                            for row in loc_data:
-                                st_name = row.get("Station_Name", "").lower()
-                                if target_station in st_name or st_name in target_station:
-                                    matched_record = row
-                                    break
+                        by_name = {row.get("Station_Name", ""): row for row in loc_data if row.get("Station_Name")}
+                        # State-aware resolution: prefer stations in the farmer's selected state,
+                        # exact/-city match first, then substring, then difflib fuzzy (cutoff 0.5).
+                        matched_name, matched_live = resolve_station_match(
+                            target_station, region_state, list(by_name.keys())
+                        )
+                        if matched_name:
+                            matched_record = by_name[matched_name]
+                            imd_data_is_live = matched_live
             except Exception as e:
                 print(f"[IMD] Failed to read IMD cityforecastloc.json: {e}")
 
@@ -2237,16 +2556,47 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             rain_prob_today = min(100, int((humidity / 100.0) * 100))
             imd_forecast_days = [{"day_name": "Day 1", "t_max_c": air_temp, "t_min_c": air_temp-10, "rain_prob_percent": rain_prob_today, "rain_volume_mm": 0, "net_water_deficit_mm": 5.0}]
 
-        tds_ppm = float(payload.get('tds_ppm', 800))
-        # NPK is currently missing from payload, use a mock optimal for the field for now.
-        mock_soil_npk = [80.0, 40.0, 40.0]
+        # Feed the watering decision engine's endpoints the latest IMD read (rain probability,
+        # whether it's a genuine matched station vs synthetic fallback, and an IMD-nowcast-derived
+        # hours-to-rain estimate) so /api/watering/* need not re-parse IMD files on every poll.
+        try:
+            hours_to_rain_estimate = _estimate_hours_to_rain(region_state, region_district)
+            LATEST_IMD_SNAPSHOT.update({
+                "rain_prob_today": rain_prob_today,
+                "imd_data_is_live": imd_data_is_live,
+                "region_state": region_state,
+                "region_district": region_district,
+                "hours_to_rain": hours_to_rain_estimate,
+                "updated_at": time.time(),
+            })
+            WATERING_ENGINE.tick(
+                moisture_pct=raw_moisture, air_temp_c=air_temp,
+                rain_prob_today=rain_prob_today, imd_data_is_live=imd_data_is_live,
+                hours_to_rain=hours_to_rain_estimate, force_tick=True
+            )
+        except Exception as e:
+            print(f"[WateringEngine] Snapshot update / tick from advisory call failed: {e}")
+
+        try:
+            tds_ppm = self._parse_bounded_float(payload, 'tds_ppm', 800, 0.0, 20000.0)
+        except ValueError as e:
+            self._send_json_error(400, str(e))
+            return
+        # No NPK sensor exists on this hardware (confirmed: astra_node_uno_r4_ble_PRODUCTION.ino
+        # exposes only moisture/soil_temp/EC/humidity characteristics -- no N/P/K characteristic).
+        # The crop optimizer needs SOME npk value to function, so a default estimate is used --
+        # but it is labeled honestly via npk_source below rather than presented as measured.
+        default_soil_npk_no_sensor = [80.0, 40.0, 40.0]
+        npk_source = "default_estimate_no_npk_sensor"
         profitability_matrix = CropPlanningSimplexSolver.optimize_farm_allocation(
             total_land_ha=land_size_ha,
             mandi_prices=mandi_prices,
             soil_ph=6.5, # Assume 6.5 neutral for now
             soil_salinity=tds_ppm,
-            soil_npk=mock_soil_npk,
-            imd_forecast=imd_forecast_days
+            soil_npk=default_soil_npk_no_sensor,
+            imd_forecast=imd_forecast_days,
+            current_moisture=raw_moisture,
+            current_temp=air_temp
         )
 
         rule_code = "NORMAL"
@@ -2269,7 +2619,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         moisture_min, moisture_max = crop_targets.get('moisture', [30, 60])
         tds_min, tds_max = crop_targets.get('tds', [400, 1500])
         soilTemp_min, soilTemp_max = crop_targets.get('soilTemp', [15, 30])
-        tds_ppm = payload.get('tds_ppm', 800)
+        # NOTE: tds_ppm is already parsed & range-validated above; the old code re-read the raw
+        # (unvalidated) payload value here, silently discarding that validation. Removed.
 
         advisories = {
             "decisions": [],
@@ -2323,7 +2674,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             "timestamp": time.time(),
             "telemetry": {"raw_moisture": raw_moisture, "air_temp": air_temp, "humidity": humidity},
             "5day_soil_analytics": soil_5day_analysis,
-            "imd_5day_forecast": {"forecast_days": imd_forecast_days},
+            "npk_source": npk_source,
+            "imd_5day_forecast": {"forecast_days": imd_forecast_days, "imd_data_is_live": imd_data_is_live},
             "profitability_matrix": profitability_matrix,
             "fao56_penman_monteith": pm_res,
             "disease_risks": disease_risks,
@@ -2380,12 +2732,21 @@ def _scheduled_imd_refresh(interval_seconds=43200):
         _refresh_imd_data_background()
         time.sleep(interval_seconds)
 
-def run_server():
-    # Start BLE collection from Arduino
-    start_ble_collection()
+def run_server(start_port=8000):
+    # Recover any in-progress multi-day soil analysis session from disk (crash/restart survival)
+    _resume_active_session_from_disk()
 
     # Start 12-hour IMD auto-refresh loop
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()
+
+    # Start the watering decision engine's background ticker (resolves WAIT_RECHECK /
+    # ASK_FARMER deadlines in real time even without HTTP traffic).
+    threading.Thread(target=_watering_engine_background_ticker, daemon=True).start()
+
+    # Start the BLE background loop: scans for / connects to the real ASTRA Arduino
+    # node and, once connected, feeds live telemetry + the 30-min soil-profiling
+    # sampler. Degrades gracefully (connected=False, honest last_error) with no hardware.
+    threading.Thread(target=_ble_manager_background_loop, daemon=True).start()
 
     print("[ASTRA] Preloading ML Models from disk. This may take a moment...")
     try:
@@ -2397,22 +2758,24 @@ def run_server():
     except Exception as e:
         print(f"[ASTRA] Warning: Error preloading ML models: {e}")
 
-    # For cloud deployment compatibility (Render, Railway, Heroku)
-    port = int(os.environ.get("PORT", 8000))
-    server_address = ('0.0.0.0', port)
-    
-    try:
-        httpd = ReusableHTTPServer(server_address, MasterASTRABackendHandler)
-        print("=================================================================")
-        print(f" Starting ASTRA Master Analytical Engine on port {port}")
-        print(f" Modules 1-8 Active | 22 Scheduled Indian Languages Ready")
-        print(f" IMD auto-refresh: every 12 hours | Mandi: warming up...")
-        print("=================================================================")
-        httpd.serve_forever()
-    except Exception as err:
-        print(f"Failed to start server on port {port}: {err}")
-        raise err
+    for port in [start_port, 8001, 8002, 8080]:
+        try:
+            server_address = ('', port)
+            httpd = ReusableHTTPServer(server_address, MasterASTRABackendHandler)
+            print("=================================================================")
+            print(f" Starting ASTRA Master Analytical Engine on http://localhost:{port}")
+            print(f" Modules 1-8 Active | 22 Scheduled Indian Languages Ready")
+            print(f" IMD auto-refresh: every 12 hours | Mandi: warming up...")
+            print("=================================================================")
+            httpd.serve_forever()
+            break
+        except OSError as err:
+            if err.errno == 48:
+                print(f"Port {port} is occupied. Trying next port...")
+                continue
+            else:
+                raise err
 
 if __name__ == "__main__":
-    run_server()
+    run_server(8000)
 

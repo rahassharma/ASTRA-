@@ -29,6 +29,10 @@ class YieldPredictor:
             self._load_or_train()
 
     def _generate_synthetic_data(self, crop_key, info, n_samples=2000):
+        # NOTE: honesty comment (not a functional change) -- this training data is synthetic,
+        # generated around the baseline agronomic figures in CROP_AGMARKNET_DATABASE, not
+        # measured field data. The Random Forest learns the *shape* of NPK/weather response
+        # around that baseline; it is not trained on real yield records.
         opt_n, opt_p, opt_k = info.get("npk_opt", [100, 50, 50])
         base_yield = info["yield"]
         
