@@ -1689,6 +1689,15 @@
 
     async function fetchWithFallback(path, options = {}) {
       if (path.startsWith('http')) return fetch(path, options);
+      // Same-origin first: when this page is served by the backend itself (e.g. on Render),
+      // a relative fetch reaches the correct deployed backend automatically -- no guessing
+      // at a hostname or port needed.
+      try {
+        return await fetch(path, options);
+      } catch (e) {
+        // ignore and fall back to local-dev ports below (only relevant when the page is
+        // opened by itself, e.g. file:// or a static host, while a backend runs locally)
+      }
       for (const port of BACKEND_PORTS) {
         try {
           const res = await fetch(`http://localhost:${port}${path}`, options);
@@ -2284,6 +2293,11 @@
     }
 
     async function pollDeviceStatus() {
+      // This tab holds the real live link directly over Web Bluetooth; the backend has no
+      // Bluetooth radio of its own (it runs on Render), so its /api/telemetry/live would
+      // just report connected:false. Only fall back to asking the backend when this tab
+      // itself has no active BLE connection.
+      if (webBle.connected) return;
       try {
         const res = await fetchWithFallback('/api/telemetry/live');
         if (res.ok) {
@@ -2302,37 +2316,122 @@
       deviceStatusPollTimer = setInterval(pollDeviceStatus, DEVICE_STATUS_POLL_MS);
     }
 
+    // ---- Web Bluetooth device link (THIS BROWSER connects directly to the ASTRA Arduino
+    // over BLE using navigator.bluetooth -- the backend runs on Render, a remote cloud host
+    // with no physical Bluetooth radio near the farmer's field, so it cannot do this itself.
+    // The phone/laptop running this page IS physically near the hardware, so it holds the
+    // GATT connection and forwards real readings to the cloud backend over plain HTTP via
+    // the existing /api/sensor-reading pipeline. Never fabricates a reading: state.connected
+    // and state.data only change in response to an actual successful GATT characteristic
+    // read. UUIDs must exactly match astra_node_uno_r4_ble_PRODUCTION.ino / BLEConnectionManager.)
+    const BLE_SERVICE_UUID = '12345678-1234-5678-1234-567812345678';
+    const BLE_CHAR_VWC = '12345678-1234-5678-1234-567812345679';
+    const BLE_CHAR_SOIL_TEMP = '12345678-1234-5678-1234-56781234567a';
+    const BLE_CHAR_EC = '12345678-1234-5678-1234-56781234567b';
+    const BLE_CHAR_HUMIDITY = '12345678-1234-5678-1234-56781234567c';
+    const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
+
+    const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null };
+
+    function webBluetoothSupported() {
+      return !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+    }
+
+    async function webBleReadOnce() {
+      const r = {};
+      if (webBle.chars.vwc) r.moisture_pct = (await webBle.chars.vwc.readValue()).getFloat32(0, true);
+      if (webBle.chars.soilTemp) r.soil_temp_c = (await webBle.chars.soilTemp.readValue()).getFloat32(0, true);
+      if (webBle.chars.ec) r.ec_tds = (await webBle.chars.ec.readValue()).getFloat32(0, true);
+      if (webBle.chars.humidity) r.humidity_pct = (await webBle.chars.humidity.readValue()).getFloat32(0, true);
+      return r;
+    }
+
+    function onWebBleDisconnected() {
+      webBle.connected = false;
+      webBle.server = null;
+      webBle.chars = {};
+      if (webBle.readTimer) { clearInterval(webBle.readTimer); webBle.readTimer = null; }
+      deviceLive.connected = false;
+      deviceLive.stale = false;
+      deviceLive.lastError = 'BLE device disconnected.';
+      state.connected = false;
+      renderDeviceLiveIndicator();
+      saveState();
+      render();
+    }
+
+    async function webBleReadLoop() {
+      try {
+        const r = await webBleReadOnce();
+        mapReadingIntoState(r);
+        deviceLive.connected = true;
+        deviceLive.stale = false;
+        deviceLive.ageSeconds = 0;
+        deviceLive.lastError = null;
+        state.connected = true;
+        renderDeviceLiveIndicator();
+        saveState();
+        render();
+      } catch (e) {
+        // A single failed read doesn't necessarily mean disconnected -- the
+        // gattserverdisconnected event (onWebBleDisconnected) handles that case. Just
+        // surface the error and keep the last-known-good values on screen rather than
+        // fabricating a replacement reading.
+        console.warn('BLE read failed:', e);
+        deviceLive.lastError = 'Last read failed: ' + (e && e.message ? e.message : String(e));
+      }
+    }
+
+    async function webBleConnectGatt(device) {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+      webBle.server = server;
+      webBle.chars.vwc = await service.getCharacteristic(BLE_CHAR_VWC);
+      webBle.chars.soilTemp = await service.getCharacteristic(BLE_CHAR_SOIL_TEMP);
+      webBle.chars.ec = await service.getCharacteristic(BLE_CHAR_EC);
+      webBle.chars.humidity = await service.getCharacteristic(BLE_CHAR_HUMIDITY);
+      webBle.connected = true;
+      await webBleReadLoop();
+      if (webBle.readTimer) clearInterval(webBle.readTimer);
+      webBle.readTimer = setInterval(webBleReadLoop, BLE_READ_INTERVAL_MS);
+    }
+
     async function connectDevice() {
-      // BLE auto-discovers the "ASTRA" device server-side; no IP address is needed here --
-      // this just tells the backend to make an on-demand connect attempt right now.
       state.deviceName = el('deviceNameInput').value.trim() || 'Field Sensor Unit';
       saveState();
+
+      if (!webBluetoothSupported()) {
+        openModal('Web Bluetooth Not Available', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop -- iOS browsers do not support Web Bluetooth at all.');
+        return;
+      }
 
       const btn = el('connectSetupBtn');
       const oldText = btn ? btn.textContent : '';
       if (btn) { btn.textContent = 'Connecting over BLE...'; btn.disabled = true; }
 
-      let status = null;
       try {
-        const res = await fetchWithFallback('/api/device/connect', { method: 'POST' });
-        status = await res.json();
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'ASTRA' }, { services: [BLE_SERVICE_UUID] }],
+          optionalServices: [BLE_SERVICE_UUID]
+        });
+        webBle.device = device;
+        device.addEventListener('gattserverdisconnected', onWebBleDisconnected);
+        await webBleConnectGatt(device);
+
+        if (btn) { btn.textContent = oldText; btn.disabled = false; }
+        saveState();
+        render();
+        openModal('Device connected', `${state.deviceName} is connected over BLE directly from this browser.\n\nNext: follow the placement guide and start initial soil analysis mode.`);
       } catch (e) {
-        console.warn('device connect request failed:', e);
-      }
-
-      if (btn) { btn.textContent = oldText; btn.disabled = false; }
-
-      applyDeviceStatus(status);
-      saveState();
-      render();
-
-      if (status && status.connected) {
-        const ageText = status.last_reading_age_seconds != null
-          ? `Last reading ${nf(status.last_reading_age_seconds, 0)}s ago.`
-          : 'Waiting on first reading.';
-        openModal('Device connected', `${state.deviceName} is connected over BLE.\n\n${ageText}\n\nNext: follow the placement guide and start initial soil analysis mode.`);
-      } else {
-        const reason = (status && status.last_error) || 'No BLE device found. Ensure the ASTRA sensor node is powered on and nearby.';
+        if (btn) { btn.textContent = oldText; btn.disabled = false; }
+        console.warn('Web Bluetooth connect failed:', e);
+        deviceLive.connected = false;
+        deviceLive.lastError = e && e.message ? e.message : String(e);
+        state.connected = false;
+        renderDeviceLiveIndicator();
+        const reason = (e && e.name === 'NotFoundError')
+          ? 'No ASTRA device selected or found nearby. Ensure the sensor node is powered on.'
+          : ((e && e.message) || 'Could not connect to the BLE device.');
         openModal('Connection Failed', reason);
       }
     }
@@ -3561,43 +3660,38 @@
     
     const btnReconnectDevice = el('btnReconnectDevice');
     if (btnReconnectDevice) btnReconnectDevice.addEventListener('click', async () => {
+      // Reconnects the browser's OWN Web Bluetooth GATT link -- the backend has no
+      // Bluetooth radio (it runs on Render), so this never touches the backend.
+      if (!webBluetoothSupported()) {
+        openModal('Reconnect Device', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop.');
+        return;
+      }
       openModal('Reconnect Device', 'Attempting a BLE reconnect to the ASTRA sensor node...');
-      let status = null;
       try {
-        const res = await fetchWithFallback('/api/device/connect', { method: 'POST' });
-        status = await res.json();
+        if (webBle.device && webBle.device.gatt) {
+          await webBleConnectGatt(webBle.device);
+          saveState();
+          render();
+          openModal('Reconnect Device', 'Device reconnected over BLE.');
+        } else {
+          // No device paired yet in this browser session -- fall through to the normal
+          // connect flow, which opens the browser's BLE device picker.
+          await connectDevice();
+        }
       } catch (e) {
         console.warn('reconnect failed:', e);
-      }
-      applyDeviceStatus(status);
-      saveState();
-      render();
-      if (status && status.connected) {
-        const ageText = status.last_reading_age_seconds != null
-          ? `Last reading ${nf(status.last_reading_age_seconds, 0)}s ago.`
-          : 'Waiting on first reading.';
-        openModal('Reconnect Device', `Device connected over BLE.\n\n${ageText}`);
-      } else {
-        openModal('Reconnect Device', (status && status.last_error) || 'No BLE device found. Ensure the ASTRA sensor node is powered on and nearby.');
+        openModal('Reconnect Device', (e && e.message) || 'No BLE device found. Ensure the ASTRA sensor node is powered on and nearby.');
       }
     });
     const btnCheckSignal = el('btnCheckSignal');
     if (btnCheckSignal) btnCheckSignal.addEventListener('click', async () => {
-      openModal('Signal Check', 'Checking device status...');
-      let status = null;
-      try {
-        const res = await fetchWithFallback('/api/device/status');
-        status = await res.json();
-      } catch (e) {
-        console.warn('signal check failed:', e);
-      }
-      if (status && status.connected) {
-        const ageText = status.last_reading_age_seconds != null
-          ? `Last reading ${nf(status.last_reading_age_seconds, 0)}s ago.`
-          : 'Waiting on first reading.';
-        openModal('Signal Check', `Device connected over BLE.\n\n${ageText}`);
+      // Reads the browser's OWN Web Bluetooth connection state directly -- there is no
+      // backend round-trip involved, since the backend never holds the BLE link.
+      if (webBle.connected) {
+        const ageText = deviceLive.ageSeconds != null ? `Last reading ${nf(deviceLive.ageSeconds, 0)}s ago.` : 'Live BLE link active.';
+        openModal('Signal Check', `Device connected over BLE (direct browser link).\n\n${ageText}`);
       } else {
-        openModal('Signal Check', (status && status.last_error) || 'Device not connected. No BLE link established.');
+        openModal('Signal Check', deviceLive.lastError || 'Device not connected. No BLE link established from this browser.');
       }
     });
 
