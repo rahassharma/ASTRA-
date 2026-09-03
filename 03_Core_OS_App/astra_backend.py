@@ -228,6 +228,8 @@ class BLEConnectionManager:
     SOIL_TEMP_CHAR_UUID  = "12345678-1234-5678-1234-56781234567a"  # soil temperature C, float32 LE
     EC_CHAR_UUID         = "12345678-1234-5678-1234-56781234567b"  # EC / TDS, float32 LE
     HUMIDITY_CHAR_UUID   = "12345678-1234-5678-1234-56781234567c"  # air humidity %, float32 LE
+    AIR_TEMP_CHAR_UUID   = "12345678-1234-5678-1234-56781234567d"  # air temperature C (DHT22), float32 LE
+    LIGHT_CHAR_UUID      = "12345678-1234-5678-1234-56781234567e"  # ambient light lux (BH1750), float32 LE
 
     DEVICE_NAME_SUBSTRING = "astra"  # case-insensitive match against the advertised local name
 
@@ -327,11 +329,15 @@ class BLEConnectionManager:
             raw_temp = await client.read_gatt_char(self.SOIL_TEMP_CHAR_UUID)
             raw_ec = await client.read_gatt_char(self.EC_CHAR_UUID)
             raw_hum = await client.read_gatt_char(self.HUMIDITY_CHAR_UUID)
+            raw_air_temp = await client.read_gatt_char(self.AIR_TEMP_CHAR_UUID)
+            raw_light = await client.read_gatt_char(self.LIGHT_CHAR_UUID)
 
             vwc = struct.unpack('<f', bytes(raw_vwc))[0]
             soil_temp = struct.unpack('<f', bytes(raw_temp))[0]
             ec = struct.unpack('<f', bytes(raw_ec))[0]
             humidity = struct.unpack('<f', bytes(raw_hum))[0]
+            air_temp = struct.unpack('<f', bytes(raw_air_temp))[0]
+            light_lux = struct.unpack('<f', bytes(raw_light))[0]
 
             errors = []
             if not (0.0 <= vwc <= 100.0):
@@ -342,6 +348,10 @@ class BLEConnectionManager:
                 errors.append(f"EC/TDS {ec} outside 0-10000")
             if not (0.0 <= humidity <= 100.0):
                 errors.append(f"air_humidity {humidity} outside 0-100%")
+            if not (-10.0 <= air_temp <= 60.0):
+                errors.append(f"air_temp {air_temp} outside -10..60C")
+            if not (0.0 <= light_lux <= 200000.0):
+                errors.append(f"light_lux {light_lux} outside 0-200000")
 
             if errors:
                 with self._lock:
@@ -354,6 +364,8 @@ class BLEConnectionManager:
                 "soil_temp_c": round(soil_temp, 2),
                 "ec_tds": round(ec, 2),
                 "humidity_pct": round(humidity, 2),
+                "air_temp_c": round(air_temp, 2),
+                "light_lux": round(light_lux, 1),
                 "timestamp": time.time(),
             }
             with self._lock:
@@ -2149,6 +2161,26 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.send_response(404)
                 self.end_headers()
                 return
+
+        # Explicit route allowlist -- match BEFORE committing any response headers, so an
+        # unrecognized path (random scanner probes for /.env, /.git/HEAD, etc. included)
+        # gets a real 404 instead of the old behavior, which sent 200 + a generic "ONLINE"
+        # JSON body for literally any GET path that didn't match. That old fallback was
+        # discovered because internet scanners hitting bogus paths were all getting 200s.
+        KNOWN_GET_API_ROUTES = {
+            '/api/status', '/api/v1/system/status',
+            '/api/v1/market/mandi-prices', '/api/market/crop-profitability',
+            '/api/v1/market/crop-optimization',
+            '/api/v1/vernacular/languages', '/api/languages',
+            '/api/watering/decision', '/api/device/status', '/api/telemetry/live',
+        }
+        if path not in KNOWN_GET_API_ROUTES:
+            self.send_response(404)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": f"Unknown GET endpoint: {path}"}).encode('utf-8'))
+            return
 
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')

@@ -2223,13 +2223,12 @@
     function mapReadingIntoState(r) {
       if (!r) return;
       // Field names match BLEConnectionManager.read_once() in astra_backend.py exactly.
-      // Note: this BLE hardware exposes no air-temperature or light characteristic, so
-      // state.data.airTemp / state.data.light are intentionally left untouched here rather
-      // than fabricated from an unrelated sensor.
       if (r.moisture_pct != null) state.data.moisture = r.moisture_pct;
       if (r.soil_temp_c != null) state.data.soilTemp = r.soil_temp_c;
       if (r.humidity_pct != null) state.data.humidity = r.humidity_pct;
       if (r.ec_tds != null) state.data.tds = r.ec_tds;
+      if (r.air_temp_c != null) state.data.airTemp = r.air_temp_c;
+      if (r.light_lux != null) state.data.light = r.light_lux;
       pushLiveHistory(state.data);
     }
 
@@ -2329,6 +2328,8 @@
     const BLE_CHAR_SOIL_TEMP = '12345678-1234-5678-1234-56781234567a';
     const BLE_CHAR_EC = '12345678-1234-5678-1234-56781234567b';
     const BLE_CHAR_HUMIDITY = '12345678-1234-5678-1234-56781234567c';
+    const BLE_CHAR_AIR_TEMP = '12345678-1234-5678-1234-56781234567d';
+    const BLE_CHAR_LIGHT = '12345678-1234-5678-1234-56781234567e';
     const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
 
     const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null };
@@ -2343,6 +2344,8 @@
       if (webBle.chars.soilTemp) r.soil_temp_c = (await webBle.chars.soilTemp.readValue()).getFloat32(0, true);
       if (webBle.chars.ec) r.ec_tds = (await webBle.chars.ec.readValue()).getFloat32(0, true);
       if (webBle.chars.humidity) r.humidity_pct = (await webBle.chars.humidity.readValue()).getFloat32(0, true);
+      if (webBle.chars.airTemp) r.air_temp_c = (await webBle.chars.airTemp.readValue()).getFloat32(0, true);
+      if (webBle.chars.light) r.light_lux = (await webBle.chars.light.readValue()).getFloat32(0, true);
       return r;
     }
 
@@ -2390,6 +2393,8 @@
       webBle.chars.soilTemp = await service.getCharacteristic(BLE_CHAR_SOIL_TEMP);
       webBle.chars.ec = await service.getCharacteristic(BLE_CHAR_EC);
       webBle.chars.humidity = await service.getCharacteristic(BLE_CHAR_HUMIDITY);
+      webBle.chars.airTemp = await service.getCharacteristic(BLE_CHAR_AIR_TEMP);
+      webBle.chars.light = await service.getCharacteristic(BLE_CHAR_LIGHT);
       webBle.connected = true;
       await webBleReadLoop();
       if (webBle.readTimer) clearInterval(webBle.readTimer);
@@ -2877,7 +2882,7 @@
       el('mandiTableContainer').innerHTML = mandiTable;
       el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData }) => {
         const profData = apiData || (state.backendData?.profitability_matrix?.find(c => c.crop_key === name.toLowerCase()));
-        const isLive = profData?.price_source === 'LIVE';
+        const isLive = !!profData?.price_source && profData.price_source.startsWith('LIVE');
 
         // Use backend profitability matrix price, fallback to frontend crop.latestPrice
         const activePrice = profData ? profData.mandi_price_rs_qtl : (crop.latestPrice || 0);
@@ -3429,7 +3434,7 @@
       );
       if (profEntry && profEntry.mandi_price_rs_qtl > 0) {
         const grossLatest = yieldQ * state.fieldAreaHa * profEntry.mandi_price_rs_qtl;
-        const isLive = profEntry.price_source === 'LIVE';
+        const isLive = !!profEntry.price_source && profEntry.price_source.startsWith('LIVE');
         // Find the matching Mandi record for full detail if LIVE
         const mandiRecord = isLive ? mandiAll?.records?.find(r =>
           r.commodity.toLowerCase().includes(state.selectedCrop.toLowerCase()) ||
