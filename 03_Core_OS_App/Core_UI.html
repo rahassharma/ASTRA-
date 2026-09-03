@@ -1895,10 +1895,17 @@
       queueSupabaseSync();
     }
 
+    function getTotalReadingsCollected() {
+      return (state.lastAnalysisSummary && state.lastAnalysisSummary.readings_collected != null)
+        ? state.lastAnalysisSummary.readings_collected
+        : state.analysisHistory.length;
+    }
     function isAnalysisReady() {
-      // Single Reading Mode (TESTING ONLY) needs just 1 real reading; normal mode needs
-      // the farmer-configured number of full profiling days.
-      return state.singleReadingTestMode ? state.analysisDaysDone >= 1 : state.analysisDaysDone >= state.analysisTargetDays;
+      // Single Reading Mode (TESTING ONLY) needs just 1 real reading -- checked against the
+      // raw reading count, NOT state.analysisDaysDone (which is readings_collected/25
+      // rounded to the nearest whole day, so it stays 0 until ~13 readings and would never
+      // unlock after just 1). Normal mode needs the farmer-configured number of full days.
+      return state.singleReadingTestMode ? getTotalReadingsCollected() >= 1 : state.analysisDaysDone >= state.analysisTargetDays;
     }
     function el(id) { return document.getElementById(id); }
     function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
@@ -3241,9 +3248,7 @@
 
     function renderAnalysis() {
       const percent = state.analysisTargetDays ? state.analysisDaysDone / state.analysisTargetDays * 100 : 0;
-      const totalReadings = (state.lastAnalysisSummary && state.lastAnalysisSummary.readings_collected != null)
-        ? state.lastAnalysisSummary.readings_collected
-        : state.analysisHistory.length;
+      const totalReadings = getTotalReadingsCollected();
       const currentDayNumber = Math.min(Math.floor(totalReadings / 25) + 1, Math.max(state.analysisTargetDays, 1));
       const readingInDay = totalReadings - Math.floor(totalReadings / 25) * 25;
       if (state.singleReadingTestMode) {
