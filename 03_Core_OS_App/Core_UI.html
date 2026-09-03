@@ -2791,7 +2791,7 @@
       if (state.backendData && state.backendData.profitability_matrix) {
         const matrix = state.backendData.profitability_matrix;
 
-        return matrix.map(apiCrop => {
+        const viable = matrix.map(apiCrop => {
           if (apiCrop.rejection_reason) return null; // hard-filtered out: not agronomically viable here
           const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
           if (!cropName) return null;
@@ -2802,9 +2802,29 @@
             name: cropName,
             crop: crops[cropName],
             total: score,
-            apiData: apiCrop
+            apiData: apiCrop,
+            notViable: false
           };
         }).filter(c => c !== null).sort((a, b) => b.total - a.total);
+
+        if (viable.length > 0) return viable;
+
+        // Every single crop failed the hard agronomic filter (e.g. current moisture/temp is
+        // outside EVERY known crop's viable range -- a waterlogged field, a sensor still
+        // mid-calibration, extreme heat, etc). Never leave the page blank with no explanation:
+        // show the closest matches by raw soil_fitness, clearly marked as not viable right now.
+        return matrix.map(apiCrop => {
+          const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
+          if (!cropName) return null;
+          const score = Math.round(clamp((apiCrop.soil_fitness || 0) * 100, 0, 100));
+          return {
+            name: cropName,
+            crop: crops[cropName],
+            total: score,
+            apiData: apiCrop,
+            notViable: true
+          };
+        }).filter(c => c !== null).sort((a, b) => b.total - a.total).slice(0, 6);
       }
 
       // Fallback offline local heuristic
@@ -2840,8 +2860,17 @@
 
     function populateRecommendations() {
       const ranked = rankedCrops();
+      const allNotViable = ranked.length > 0 && ranked.every(c => c.notViable);
 
       let imdBanner = '';
+      if (allNotViable) {
+        imdBanner += `
+          <div class="card" style="margin-bottom:16px; border-left:4px solid #ef4444;">
+            <h4 style="margin:0 0 4px 0;">No crop currently clears the agronomic thresholds</h4>
+            <p style="margin:0; font-size:13px; color:#64748b;">Current field readings (moisture, soil temp, or air temp) are outside the viable range for every crop in the database right now${ranked[0]?.apiData?.rejection_reason ? ` -- e.g. ${ranked[0].apiData.rejection_reason}` : ''}. The closest matches are shown below for reference only; double-check sensor placement/calibration or wait for conditions to normalize before sowing.</p>
+          </div>
+        `;
+      }
       const aws = state.backendData && state.backendData.aws_current_conditions;
       const forecast = state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days;
 
@@ -2942,7 +2971,7 @@
       }
 
       el('mandiTableContainer').innerHTML = mandiTable;
-      el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData }) => {
+      el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData, notViable }) => {
         const profData = apiData || (state.backendData?.profitability_matrix?.find(c => c.crop_key === name.toLowerCase()));
         const isLive = !!profData?.price_source && profData.price_source.startsWith('LIVE');
 
@@ -2972,10 +3001,10 @@
         }
 
         return `
-          <button class="crop-card ${state.selectedCrop === name ? 'active' : ''}" onclick="selectCrop('${name}')">
-            <span class="badge ${total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn'}">Suitability ${nf(total)}</span>
+          <button class="crop-card ${state.selectedCrop === name ? 'active' : ''}" style="${notViable ? 'opacity:0.72;' : ''}" onclick="selectCrop('${name}')">
+            <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? `Not viable now (fit ${nf(total)})` : `Suitability ${nf(total)}`}</span>
             <h4>${name}</h4>
-            <p>${crop.note}</p>
+            <p>${notViable && apiData?.rejection_reason ? apiData.rejection_reason : crop.note}</p>
             <div class="crop-metrics">
               <span class="badge blue">Maturity ${nf(crop.maturityDays)} days</span>
               ${priceTags}
