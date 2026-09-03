@@ -2720,8 +2720,22 @@
     }
 
     function scoreCrop(cropName) {
-      const profile = getAnalysisProfile();
       const crop = crops[cropName];
+
+      // Prefer the backend's authoritative hard-filter + Pareto-balance score when it's
+      // available, so this screen (dashboard health score / crop detail page) always agrees
+      // with the ranked list and the real agronomic engine instead of drifting from a
+      // separate, simpler client-side heuristic. A crop the backend hard-rejected (e.g.
+      // moisture/temp far out of range) always scores 0 here too, never a flattered number.
+      if (state.backendData && state.backendData.profitability_matrix) {
+        const apiCrop = state.backendData.profitability_matrix.find(c => c.crop_key === cropName.toLowerCase());
+        if (apiCrop) {
+          const total = apiCrop.rejection_reason ? 0 : Math.round(clamp((apiCrop.pareto_score || 0) * 100, 0, 100));
+          return { total, tempScore: null, moistureScore: null, tdsScore: null, crop, apiData: apiCrop };
+        }
+      }
+
+      const profile = getAnalysisProfile();
       const tempScore = rangeScore(profile.soilTemp, crop.soilTemp[0], crop.soilTemp[1], 8, true);
       const moistureScore = rangeScore(profile.moisture, crop.moisture[0], crop.moisture[1], 4, false);
       const tdsScore = rangeScore(profile.tds, crop.tds[0], crop.tds[1], 0.1, false);
@@ -2768,28 +2782,29 @@
     }
 
     function rankedCrops() {
-      // Use Backend's Definitive 4-Step Optimization Matrix if available
+      // Use Backend's Definitive Hard-Filter + Pareto-Balance Optimization Matrix if available.
+      // The backend already rejects any crop whose real soil moisture / soil temp / air temp /
+      // pH / salinity fails its viable range (rejection_reason set) -- those are excluded here
+      // entirely, never shown with a flattered score. Crops that DO pass are ranked by
+      // pareto_score = sqrt(soil_fitness * price_fitness), i.e. genuine agronomic fit balanced
+      // against price -- NOT profit share alone, and with no artificial score floor.
       if (state.backendData && state.backendData.profitability_matrix) {
         const matrix = state.backendData.profitability_matrix;
-        // Find maximum profit to normalize scores to 0-100 for the UI gauge
-        const maxProfit = Math.max(...matrix.map(c => c.total_net_profit_rs || 0), 1);
 
         return matrix.map(apiCrop => {
+          if (apiCrop.rejection_reason) return null; // hard-filtered out: not agronomically viable here
           const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
           if (!cropName) return null;
 
-          let score = 0;
-          if (!apiCrop.rejection_reason && apiCrop.total_net_profit_rs > 0) {
-            score = clamp((apiCrop.total_net_profit_rs / maxProfit) * 100, 30, 100);
-          }
+          const score = Math.round(clamp((apiCrop.pareto_score || 0) * 100, 0, 100));
 
           return {
             name: cropName,
             crop: crops[cropName],
-            total: Math.round(score),
+            total: score,
             apiData: apiCrop
           };
-        }).filter(c => c && c.total > 20).sort((a, b) => b.total - a.total);
+        }).filter(c => c !== null).sort((a, b) => b.total - a.total);
       }
 
       // Fallback offline local heuristic

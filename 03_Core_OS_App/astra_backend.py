@@ -1398,14 +1398,24 @@ class CropPlanningSimplexSolver:
                                   soil_ph: float = 6.5, soil_salinity: float = 800,
                                   soil_npk: List[float] = [80.0, 40.0, 40.0],
                                   imd_forecast: List[Dict[str, Any]] = None,
-                                  current_moisture: float = 45.0, current_temp: float = 25.0) -> List[Dict[str, Any]]:
+                                  current_moisture: float = 45.0, current_temp: float = 25.0,
+                                  current_soil_temp: Optional[float] = None) -> List[Dict[str, Any]]:
         """
         4-Step Crop Recommendation Algorithm
-        1. Hard Filter (Agronomic Feasibility)
+        1. Hard Filter (Agronomic Feasibility) -- soil moisture, soil temp, air temp, pH,
+           salinity are ALL checked against the crop's real viable ranges here FIRST. A crop
+           that fails is rejected outright (rejection_reason set, excluded from ranking) --
+           it never reaches price/Pareto ranking no matter how profitable it is.
         2. Yield Prediction Scoring
         3. Market Demand & Price Forecasting
-        4. Financial Optimization & Ranking
+        4. Financial Optimization & Ranking (Pareto balance of soil fitness vs price, among
+           ONLY the crops that survived Step 1)
+
+        current_temp is ambient AIR temperature; current_soil_temp is root-zone SOIL
+        temperature (falls back to current_temp if not supplied, e.g. the unused default-args
+        call site at the /api/v1/market/crop-optimization GET route).
         """
+        resolved_soil_temp = current_soil_temp if current_soil_temp is not None else current_temp
         if imd_forecast is None:
             imd_forecast = []
         if mandi_prices is None:
@@ -1427,15 +1437,32 @@ class CropPlanningSimplexSolver:
             # ==========================================
             # STEP 1: Hard Filter (Agronomic Feasibility)
             # ==========================================
+            # Any crop that fails ANY of these checks is rejected outright and NEVER reaches
+            # price/Pareto ranking -- no amount of mandi price can buy its way past a field
+            # that physically cannot grow it (e.g. moisture=0%, or temp far out of range).
             ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
             salinity_limit = info.get("salinity_limit", 2000)
-            
+            m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
+            t_min, t_max = info.get("temp_opt", [15.0, 35.0])
+
+            # Margins around the crop's "optimal" band that still count as agronomically
+            # viable (not ideal, but survivable) -- beyond this, the crop is hard-rejected.
+            MOISTURE_HARD_MARGIN_PCT = 15.0
+            SOIL_TEMP_HARD_MARGIN_C = 8.0
+            AIR_TEMP_HARD_MARGIN_C = 12.0  # ambient air swings more than root-zone soil temp
+
             rejection = None
             if not (ph_min <= soil_ph <= ph_max):
                 rejection = f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})"
             elif soil_salinity > salinity_limit:
                 rejection = f"Soil salinity {soil_salinity} ppm exceeds crop tolerance ({salinity_limit} ppm)"
-                
+            elif not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
+                rejection = f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)"
+            elif not (t_min - SOIL_TEMP_HARD_MARGIN_C <= resolved_soil_temp <= t_max + SOIL_TEMP_HARD_MARGIN_C):
+                rejection = f"Soil temperature {resolved_soil_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
+            elif not (t_min - AIR_TEMP_HARD_MARGIN_C <= current_temp <= t_max + AIR_TEMP_HARD_MARGIN_C):
+                rejection = f"Air temperature {current_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
+
             if rejection:
                 results.append({
                     "crop_key": key,
@@ -1457,7 +1484,10 @@ class CropPlanningSimplexSolver:
                 continue
                 
             # Continuous 0-1 agronomic suitability (Pareto balance input) -- NOT just pass/fail.
-            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, current_temp)
+            # Uses real root-zone SOIL temperature (not ambient air) since that's what actually
+            # governs germination/growth fitness; a crop already had to clear the air-temp hard
+            # filter above, so ambient stress is accounted for separately.
+            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, resolved_soil_temp)
 
             # ==========================================
             # STEP 2: Yield Prediction Scoring
@@ -2417,6 +2447,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         try:
             raw_moisture = self._parse_bounded_float(payload, 'raw_moisture', 42.5, 0.0, 100.0)
             air_temp = self._parse_bounded_float(payload, 'air_temp', 31.2, -10.0, 55.0)
+            # NOTE: the frontend has always sent 'soil_temp' in this payload, but it was never
+            # parsed here -- it was silently dropped, so the crop recommendation engine never
+            # saw real soil temperature at all. Fixed as part of the hard-filter rework below.
+            soil_temp = self._parse_bounded_float(payload, 'soil_temp', 21.0, -10.0, 55.0)
             humidity = self._parse_bounded_float(payload, 'humidity', 64.0, 0.0, 100.0)
             land_size_ha = self._parse_bounded_float(payload, 'land_size_ha', 1.0, 0.01, 10000.0)
         except ValueError as e:
@@ -2628,7 +2662,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             soil_npk=default_soil_npk_no_sensor,
             imd_forecast=imd_forecast_days,
             current_moisture=raw_moisture,
-            current_temp=air_temp
+            current_temp=air_temp,
+            current_soil_temp=soil_temp
         )
 
         rule_code = "NORMAL"
