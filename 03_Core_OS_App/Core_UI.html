@@ -1829,6 +1829,106 @@
       Urad: { category: 'Pulse', soilTemp: [20, 32], moisture: [35, 55], tds: [400, 1200], profit: 78, waterFactor: 0.78, maturityDays: 90, note: 'Short pulse crop with moderate water need.' }
     };
 
+    // Crop identifiers (object keys above, e.g. "Wheat") stay in English everywhere internally --
+    // they're used as lookup keys against `crops`, against the backend's lowercase crop_key
+    // matching, and in saved state. These three helpers translate only the DISPLAYED text for a
+    // crop, via i18n keys derived from the same English identifier, so a farmer sees the crop
+    // name/category/description in their own language while the app's internal logic is untouched.
+    function translatedCropName(name) {
+      if (!name) return name;
+      return t('crop.name.' + name.toLowerCase(), name);
+    }
+    function translatedCropCategory(category) {
+      if (!category) return category;
+      const slug = category.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      return t('crop.category.' + slug, category);
+    }
+    function translatedCropNote(name) {
+      const crop = crops[name];
+      if (!crop || !crop.note) return '';
+      return t('crop.note.' + name.toLowerCase(), crop.note);
+    }
+
+    // The backend's crop hard-filter (astra_backend.py) sends BOTH a plain-English
+    // rejection_reason string (for logs/debugging) AND a machine-readable rejection_code +
+    // rejection_params object (for the UI to build a properly localized sentence from). This
+    // renders the localized version when the structured fields are present, and only falls
+    // back to the raw English string for older/cached backend responses that lack them.
+    const REJECTION_TEMPLATES = {
+      ph_out_of_range: 'rejection.ph_out_of_range',
+      salinity_exceeds_limit: 'rejection.salinity_exceeds_limit',
+      moisture_out_of_range: 'rejection.moisture_out_of_range',
+      soil_temp_out_of_range: 'rejection.soil_temp_out_of_range',
+      air_temp_out_of_range: 'rejection.air_temp_out_of_range'
+    };
+    const REJECTION_DEFAULTS = {
+      ph_out_of_range: 'Soil pH {ph} is outside the viable range ({min}-{max}) for {crop}.',
+      salinity_exceeds_limit: 'Soil salinity {salinity} ppm exceeds the tolerance ({limit} ppm) for {crop}.',
+      moisture_out_of_range: 'Soil moisture {value}% is outside the viable range ({min}-{max}% optimal) for {crop}.',
+      soil_temp_out_of_range: 'Soil temperature {value}°C is outside the viable range ({min}-{max}°C optimal) for {crop}.',
+      air_temp_out_of_range: 'Air temperature {value}°C is outside the viable range ({min}-{max}°C optimal) for {crop}.'
+    };
+    function translatedRejectionReason(apiData) {
+      const code = apiData?.rejection_code;
+      const params = apiData?.rejection_params;
+      const key = code && REJECTION_TEMPLATES[code];
+      if (!key || !params) {
+        return apiData?.rejection_reason || '';
+      }
+      let text = t(key, REJECTION_DEFAULTS[code]);
+      Object.keys(params).forEach(p => {
+        let value = params[p];
+        if (p === 'crop') {
+          const cropName = Object.keys(crops).find(k => k.toLowerCase() === String(value).toLowerCase());
+          value = cropName ? translatedCropName(cropName) : value;
+        }
+        text = text.split('{' + p + '}').join(value);
+      });
+      return text;
+    }
+
+    // Temporal watering-schedule reason strings: localized via the structured reason_code /
+    // reason_params the backend now emits per pump_schedule entry (astra_backend.py Phase 2),
+    // looked up as schedule.reason.<code> in lang/*.json. Falls back to the raw backend "reason"
+    // text for an older backend response that doesn't carry a code yet.
+    const SCHEDULE_REASON_DEFAULTS = {
+      morning_cool_period: 'Morning cool period (ET0 min)',
+      evening_recovery_period: 'Evening recovery period',
+      optimal_morning_window: 'Optimal morning window',
+      cancelled_rain_probability: 'Cancelled due to {rain_prob}% rain probability',
+      soil_moisture_optimal: 'Soil moisture is optimal'
+    };
+    function translatedScheduleReason(s) {
+      const code = s?.reason_code;
+      const params = s?.reason_params;
+      if (!code || !(code in SCHEDULE_REASON_DEFAULTS)) return s?.reason || '';
+      let text = t('schedule.reason.' + code, SCHEDULE_REASON_DEFAULTS[code]);
+      if (params) {
+        Object.keys(params).forEach(p => { text = text.split('{' + p + '}').join(params[p]); });
+      }
+      return text;
+    }
+    function translatedScheduleTime(timeStr) {
+      return timeStr === 'Any' ? t('schedule.time.any', 'Any') : timeStr;
+    }
+
+    // Backend advisory items (decisions/risks/nutrients panels) carry a language-neutral
+    // `code` + `params` alongside English `title`/`text` (astra_backend.py Phase 2). This looks
+    // up advisory.<code>.title / advisory.<code>.text in the active lang/*.json file and
+    // substitutes {param} tokens; falls back to the raw English fields for an item with no code
+    // (e.g. an older backend response, or a client-side "Syncing Data..." placeholder).
+    function translatedAdvisoryItem(item) {
+      if (!item || !item.code) return item;
+      const params = item.params || {};
+      let title = t('advisory.' + item.code + '.title', item.title);
+      let text = t('advisory.' + item.code + '.text', item.text);
+      Object.keys(params).forEach(p => {
+        title = title.split('{' + p + '}').join(params[p]);
+        text = text.split('{' + p + '}').join(params[p]);
+      });
+      return { ...item, title, text };
+    }
+
     const defaultState = {
       version: 1,
       page: 'startup',
@@ -2082,13 +2182,13 @@
       const url = el('supabaseUrlInput').value.trim();
       const key = el('supabaseKeyInput').value.trim();
       if (!url || !key) {
-        openModal('Supabase details missing', 'Enter the Supabase project URL and anon/public key first.');
+        openModal(t('modal.supabase_missing.title', 'Supabase details missing'), t('modal.supabase_missing.body', 'Enter the Supabase project URL and anon/public key first.'));
         return;
       }
       try {
         await fetch(`${url.replace(/\/$/, '')}/auth/v1/health`, { headers: { apikey: key } });
       } catch (error) {
-        openModal('Supabase test note', 'The connection test could not complete in this environment. The credentials were still saved so you can open the file in a normal browser and test again.');
+        openModal(t('modal.supabase_test_note.title', 'Supabase test note'), t('modal.supabase_test_note.body', 'The connection test could not complete in this environment. The credentials were still saved so you can open the file in a normal browser and test again.'));
       }
       state.integrations.supabaseUrl = url;
       state.integrations.supabaseKey = key;
@@ -2133,7 +2233,7 @@
 
     async function saveWorkflowToSupabase(showMessage = false) {
       if (!state.integrations.supabaseConnected || !state.integrations.supabaseUrl || !state.integrations.supabaseKey || !state.integrations.supabaseUserId || !state.integrations.supabaseAccessToken) {
-        if (showMessage) openModal('Supabase not ready', 'Connect Supabase and log in through Supabase first, then sync the workflow.');
+        if (showMessage) openModal(t('modal.supabase_not_ready.title', 'Supabase not ready'), t('modal.supabase_not_ready.body', 'Connect Supabase and log in through Supabase first, then sync the workflow.'));
         return;
       }
       const url = state.integrations.supabaseUrl.replace(/\/$/, '');
@@ -2160,11 +2260,11 @@
         state.integrations.supabaseLastSync = new Date().toISOString();
         state.integrations.supabaseSyncState = 'Synced';
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        if (showMessage) openModal('Workflow synced', 'The current workflow was saved to Supabase.');
+        if (showMessage) openModal(t('modal.workflow_synced.title', 'Workflow synced'), t('modal.workflow_synced.body', 'The current workflow was saved to Supabase.'));
       } catch (error) {
         state.integrations.supabaseSyncState = 'Sync failed';
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        if (showMessage) openModal('Supabase sync failed', `${error.message}\n\nMake sure the table and policies are created in Supabase and that the file is opened in a normal browser.`);
+        if (showMessage) openModal(t('modal.supabase_sync_failed.title', 'Supabase sync failed'), `${error.message}\n\n${t('modal.supabase_sync_failed.hint', 'Make sure the table and policies are created in Supabase and that the file is opened in a normal browser.')}`);
       }
     }
 
@@ -2173,7 +2273,7 @@
         const idx = pageIndex(p.id);
         const cur = pageIndex(state.page);
         const cls = idx < cur ? 'done' : idx === cur ? 'current' : '';
-        return `<span class="step ${cls}">${p.label}</span>`;
+        return `<span class="step ${cls}">${t(`nav.${p.id}`, p.label)}</span>`;
       }).join('');
     }
 
@@ -2182,27 +2282,27 @@
       if (!allowed.includes(page)) return;
       if (!force) {
         if (page === 'placement' && !state.connected) {
-          openModal('Connect device first', 'Finish the device connection step before opening the placement guide.');
+          openModal(t('modal.connect_device_first.title', 'Connect device first'), t('modal.connect_device_first.body', 'Finish the device connection step before opening the placement guide.'));
           return;
         }
         if (page === 'region' && !state.connected) {
-          openModal('Setup incomplete', 'Connect the device before entering regional calibration.');
+          openModal(t('modal.setup_incomplete.title', 'Setup incomplete'), t('modal.setup_incomplete_region.body', 'Connect the device before entering regional calibration.'));
           return;
         }
         if (page === 'analysis' && !state.connected) {
-          openModal('Setup incomplete', 'Connect the device and confirm setup before starting initial soil mode.');
+          openModal(t('modal.setup_incomplete.title', 'Setup incomplete'), t('modal.setup_incomplete_analysis.body', 'Connect the device and confirm setup before starting initial soil mode.'));
           return;
         }
         if (page === 'recommendations' && !isAnalysisReady()) {
-          openModal('Analysis still running', 'Collect the required number of setup days before opening sowing recommendations.');
+          openModal(t('modal.analysis_running.title', 'Analysis still running'), t('modal.analysis_running.body', 'Collect the required number of setup days before opening sowing recommendations.'));
           return;
         }
         if (page === 'dashboard' && !state.selectedCrop) {
-          openModal('Choose a crop first', 'Select one crop from the recommendation page to enter crop care mode.');
+          openModal(t('modal.choose_crop_first.title', 'Choose a crop first'), t('modal.choose_crop_first.body', 'Select one crop from the recommendation page to enter crop care mode.'));
           return;
         }
         if (page === 'help' && !state.onboardingComplete) {
-          openModal('Help will open after onboarding', 'Finish setup and crop confirmation first, then the sidebar will switch to the main options including Help.');
+          openModal(t('modal.help_after_onboarding.title', 'Help will open after onboarding'), t('modal.help_after_onboarding.body', 'Finish setup and crop confirmation first, then the sidebar will switch to the main options including Help.'));
           return;
         }
       }
@@ -2210,7 +2310,7 @@
         const btn = document.getElementById('toRecommendationsBtn');
         const oldText = btn ? btn.textContent : '';
         if (btn) {
-          btn.textContent = 'Loading live data...';
+          btn.textContent = t('btn.loading_live_data', 'Loading live data...');
           btn.disabled = true;
         }
 
@@ -2265,7 +2365,7 @@
         badge.textContent = t('badge.device_offline', 'Device offline');
         badge.className = 'badge warn';
       } else if (deviceLive.stale) {
-        badge.textContent = `${t('badge.device_stale', 'Stale')} -- ${nf(deviceLive.ageSeconds || 0, 0)}s old`;
+        badge.textContent = `${t('badge.device_stale', 'Stale')} -- ${nf(deviceLive.ageSeconds || 0, 0)}${t('unit.seconds_short', 's')} ${t('label.old', 'old')}`;
         badge.className = 'badge warn';
       } else {
         badge.textContent = t('badge.device_live', 'Live');
@@ -2279,7 +2379,7 @@
       if (!status) {
         deviceLive.connected = false;
         deviceLive.stale = false;
-        deviceLive.lastError = 'Could not reach the ASTRA backend.';
+        deviceLive.lastError = t('device.error.backend_unreachable', 'Could not reach the ASTRA backend.');
         deviceLive.ageSeconds = null;
         state.connected = false;
         renderDeviceLiveIndicator();
@@ -2382,7 +2482,7 @@
       if (webBle.readTimer) { clearInterval(webBle.readTimer); webBle.readTimer = null; }
       deviceLive.connected = false;
       deviceLive.stale = false;
-      deviceLive.lastError = 'BLE device disconnected.';
+      deviceLive.lastError = t('device.error.ble_disconnected', 'BLE device disconnected.');
       state.connected = false;
       renderDeviceLiveIndicator();
       saveState();
@@ -2407,7 +2507,7 @@
         // surface the error and keep the last-known-good values on screen rather than
         // fabricating a replacement reading.
         console.warn('BLE read failed:', e);
-        deviceLive.lastError = 'Last read failed: ' + (e && e.message ? e.message : String(e));
+        deviceLive.lastError = t('device.error.last_read_failed', 'Last read failed:') + ' ' + (e && e.message ? e.message : String(e));
       }
     }
 
@@ -2428,17 +2528,17 @@
     }
 
     async function connectDevice() {
-      state.deviceName = el('deviceNameInput').value.trim() || 'Field Sensor Unit';
+      state.deviceName = el('deviceNameInput').value.trim() || t('device.default_name', 'Field Sensor Unit');
       saveState();
 
       if (!webBluetoothSupported()) {
-        openModal('Web Bluetooth Not Available', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop -- iOS browsers do not support Web Bluetooth at all.');
+        openModal(t('modal.web_ble_unavailable.title', 'Web Bluetooth Not Available'), t('modal.web_ble_unavailable.body', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop -- iOS browsers do not support Web Bluetooth at all.'));
         return;
       }
 
       const btn = el('connectSetupBtn');
       const oldText = btn ? btn.textContent : '';
-      if (btn) { btn.textContent = 'Connecting over BLE...'; btn.disabled = true; }
+      if (btn) { btn.textContent = t('device.connecting_ble', 'Connecting over BLE...'); btn.disabled = true; }
 
       try {
         const device = await navigator.bluetooth.requestDevice({
@@ -2458,9 +2558,9 @@
         let startedNote = '';
         if (!analysisSampleTimer) {
           startAnalysisCollection();
-          startedNote = ' This first reading has already been recorded as Day 1, reading 1.';
+          startedNote = ' ' + t('modal.device_connected.first_reading_note', 'This first reading has already been recorded as Day 1, reading 1.');
         }
-        openModal('Device connected', `${state.deviceName} is connected over BLE directly from this browser.\n\nNext: follow the placement guide and start initial soil analysis mode.${startedNote}`);
+        openModal(t('modal.device_connected.title', 'Device connected'), `${state.deviceName} ${t('modal.device_connected.body', 'is connected over BLE directly from this browser.')}\n\n${t('modal.device_connected.next', 'Next: follow the placement guide and start initial soil analysis mode.')}${startedNote}`);
       } catch (e) {
         if (btn) { btn.textContent = oldText; btn.disabled = false; }
         console.warn('Web Bluetooth connect failed:', e);
@@ -2469,9 +2569,9 @@
         state.connected = false;
         renderDeviceLiveIndicator();
         const reason = (e && e.name === 'NotFoundError')
-          ? 'No ASTRA device selected or found nearby. Ensure the sensor node is powered on.'
-          : ((e && e.message) || 'Could not connect to the BLE device.');
-        openModal('Connection Failed', reason);
+          ? t('modal.connection_failed.not_found', 'No ASTRA device selected or found nearby. Ensure the sensor node is powered on.')
+          : ((e && e.message) || t('modal.connection_failed.generic', 'Could not connect to the BLE device.'));
+        openModal(t('modal.connection_failed.title', 'Connection Failed'), reason);
       }
     }
 
@@ -2559,11 +2659,11 @@
       // Manual "add a reading now" action, layered ON TOP of the automatic SAMPLE_INTERVAL_MS
       // timer above -- not a replacement for it.
       if (!state.connected) {
-        openModal('Device not connected', 'Connect the live BLE device before initial soil mode can collect data.');
+        openModal(t('modal.device_not_connected.title', 'Device not connected'), t('modal.device_not_connected.body', 'Connect the live BLE device before initial soil mode can collect data.'));
         return;
       }
       if (isAnalysisReady()) {
-        openModal('Analysis complete', 'The initial soil analysis already has enough readings. Open the crop selection page next.');
+        openModal(t('modal.analysis_complete.title', 'Analysis complete'), t('modal.analysis_complete.body', 'The initial soil analysis already has enough readings. Open the crop selection page next.'));
         return;
       }
       autoSampleTick();
@@ -2647,7 +2747,7 @@
       }
 
       if (!wateringStatus) {
-        wrap.textContent = 'Waiting for watering engine status...';
+        wrap.textContent = t('watering.waiting_status', 'Waiting for watering engine status...');
         askWrap.hidden = true;
         return;
       }
@@ -2659,26 +2759,30 @@
 
       const engineState = wateringStatus.state;
       let statusText;
+      // wateringStatus.last_decision.reason / engine "reason" text is backend-generated; a
+      // structured reason_code (Phase 2 of the i18n rollout, matching REJECTION_TEMPLATES) will
+      // route it through translatedScheduleReason()-style lookup. Frontend-authored copy below
+      // is translated now; the raw backend reason remains a fallback where no code is present.
       if (engineState === 'waiting_recheck' && wateringStatus.pending_deadline) {
         const mins = Math.max(0, Math.round((wateringStatus.pending_deadline - Date.now() / 1000) / 60));
-        statusText = `Rechecking in ${mins} min -- temperature has dropped, holding off on watering for now.`;
+        statusText = `${t('watering.rechecking_in', 'Rechecking in')} ${mins} ${t('unit.min_short', 'min')} -- ${t('watering.temp_dropped', 'temperature has dropped, holding off on watering for now.')}`;
       } else if (engineState === 'asking_farmer') {
-        statusText = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || 'Waiting on a farmer decision.';
+        statusText = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || t('watering.waiting_farmer_decision', 'Waiting on a farmer decision.');
       } else if (wateringStatus.last_decision) {
         statusText = wateringStatus.last_decision.reason;
       } else {
-        statusText = 'No watering decision yet.';
+        statusText = t('watering.no_decision_yet', 'No watering decision yet.');
       }
       wrap.textContent = statusText;
 
       if (engineState === 'asking_farmer' && wateringStatus.pending_deadline) {
         askWrap.hidden = false;
-        el('askFarmerReasonText').textContent = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || 'Should the field be watered now?';
+        el('askFarmerReasonText').textContent = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || t('watering.should_water_now', 'Should the field be watered now?');
         const tick = () => {
           const remaining = wateringStatus.pending_deadline - Date.now() / 1000;
           el('askFarmerCountdownText').textContent = remaining > 0
-            ? `Auto-waters in ${formatCountdown(remaining)} if there is no response.`
-            : 'Deciding now...';
+            ? `${t('watering.auto_waters_in', 'Auto-waters in')} ${formatCountdown(remaining)} ${t('watering.if_no_response', 'if there is no response.')}`
+            : t('watering.deciding_now', 'Deciding now...');
         };
         tick();
         askFarmerCountdownTimer = setInterval(tick, 1000);
@@ -2842,7 +2946,7 @@
 
     function confirmSelectedCrop() {
       if (!state.selectedCrop) {
-        openModal('Select one crop first', 'Choose one crop from the recommendation page, then press Confirm Crop.');
+        openModal(t('modal.select_crop_first.title', 'Select one crop first'), t('modal.select_crop_first.body', 'Choose one crop from the recommendation page, then press Confirm Crop.'));
         return;
       }
       state.onboardingComplete = true;
@@ -2864,10 +2968,11 @@
 
       let imdBanner = '';
       if (allNotViable) {
+        const exampleReason = ranked[0]?.apiData ? translatedRejectionReason(ranked[0].apiData) : '';
         imdBanner += `
           <div class="card" style="margin-bottom:16px; border-left:4px solid #ef4444;">
-            <h4 style="margin:0 0 4px 0;">No crop currently clears the agronomic thresholds</h4>
-            <p style="margin:0; font-size:13px; color:#64748b;">Current field readings (moisture, soil temp, or air temp) are outside the viable range for every crop in the database right now${ranked[0]?.apiData?.rejection_reason ? ` -- e.g. ${ranked[0].apiData.rejection_reason}` : ''}. The closest matches are shown below for reference only; double-check sensor placement/calibration or wait for conditions to normalize before sowing.</p>
+            <h4 style="margin:0 0 4px 0;">${t('reco.novalid.title', 'No crop currently clears the agronomic thresholds')}</h4>
+            <p style="margin:0; font-size:13px; color:#64748b;">${t('reco.novalid.body', 'Current field readings (moisture, soil temp, or air temp) are outside the viable range for every crop in the database right now')}${exampleReason ? ` -- ${t('label.eg', 'e.g.')} ${exampleReason}` : ''}. ${t('reco.novalid.hint', 'The closest matches are shown below for reference only; double-check sensor placement/calibration or wait for conditions to normalize before sowing.')}</p>
           </div>
         `;
       }
@@ -2997,20 +3102,20 @@
 
         let riskTag = '';
         if (profData && profData.risk_penalty_pct > 0) {
-          riskTag = `<span class="badge warn">Weather Risk: -${profData.risk_penalty_pct}% yield</span>`;
+          riskTag = `<span class="badge warn">${t('label.weather_risk', 'Weather Risk')}: -${profData.risk_penalty_pct}% ${t('unit.yield_short', 'yield')}</span>`;
         }
 
         return `
           <button class="crop-card ${state.selectedCrop === name ? 'active' : ''}" style="${notViable ? 'opacity:0.72;' : ''}" onclick="selectCrop('${name}')">
-            <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? `Not viable now (fit ${nf(total)})` : `Suitability ${nf(total)}`}</span>
-            <h4>${name}</h4>
-            <p>${notViable && apiData?.rejection_reason ? apiData.rejection_reason : crop.note}</p>
+            <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? `${t('label.not_viable_now', 'Not viable now')} (${t('label.fit_short', 'fit')} ${nf(total)})` : `${t('label.suitability_short', 'Suitability')} ${nf(total)}`}</span>
+            <h4>${translatedCropName(name)}</h4>
+            <p>${notViable && apiData?.rejection_reason ? translatedRejectionReason(apiData) : translatedCropNote(name)}</p>
             <div class="crop-metrics">
-              <span class="badge blue">Maturity ${nf(crop.maturityDays)} days</span>
+              <span class="badge blue">${t('label.maturity_short', 'Maturity')} ${nf(crop.maturityDays)} ${t('unit.days', 'days')}</span>
               ${priceTags}
               ${grossTag}
               ${riskTag}
-              <span class="badge blue">Category ${crop.category}</span>
+              <span class="badge blue">${t('label.category_short', 'Category')} ${translatedCropCategory(crop.category)}</span>
             </div>
             <div class="meter"><span style="width:${total}%"></span></div>
           </button>
@@ -3104,38 +3209,38 @@
         const mandiOk = info.mandi_api_configured;
         const mandiPrices = info.mandi_live_prices_loaded || 0;
         const mandiAge = info.mandi_cache_age_seconds;
-        const mandiAgeStr = mandiAge >= 0 ? (mandiAge < 60 ? `${mandiAge}s ago` : `${Math.round(mandiAge / 60)}m ago`) : 'not loaded';
-        el('enamStatusBadge').textContent = mandiOk ? 'Native Active' : 'No API Key';
+        const mandiAgeStr = mandiAge >= 0 ? (mandiAge < 60 ? `${mandiAge}${t('unit.seconds_short', 's')} ${t('setup.ago', 'ago')}` : `${Math.round(mandiAge / 60)}${t('unit.minutes_short', 'm')} ${t('setup.ago', 'ago')}`) : t('status.not_loaded', 'not loaded');
+        el('enamStatusBadge').textContent = mandiOk ? t('status.native_active', 'Native Active') : t('status.no_api_key', 'No API Key');
         el('enamStatusBadge').className = `badge ${mandiOk ? 'ok' : 'warn'}`;
         el('enamStatusText').textContent = mandiOk
-          ? `Live data.gov.in feed active. ${mandiPrices} crop prices loaded (cache refreshed ${mandiAgeStr}).`
-          : 'Mandi API key not configured. Using estimated prices from internal database.';
+          ? `${t('status.mandi_live_feed', 'Live data.gov.in feed active.')} ${mandiPrices} ${t('status.crop_prices_loaded', 'crop prices loaded')} (${t('status.cache_refreshed', 'cache refreshed')} ${mandiAgeStr}).`
+          : t('status.mandi_no_key', 'Mandi API key not configured. Using estimated prices from internal database.');
 
         const imdCacheOk = info.imd_cache_available;
         const imdTokenOk = info.imd_token_valid;
         const imdSize = info.imd_cache_size_mb || 0;
         let imdMsg, imdBadge, imdClass;
         if (imdCacheOk && imdTokenOk) {
-          imdMsg = `IMD cache loaded (${imdSize} MB). Token valid. Live ET0 forecasts driving water models.`;
-          imdBadge = 'Native Active'; imdClass = 'ok';
+          imdMsg = `${t('status.imd_cache_loaded', 'IMD cache loaded')} (${imdSize} MB). ${t('status.token_valid', 'Token valid. Live ET0 forecasts driving water models.')}`;
+          imdBadge = t('status.native_active', 'Native Active'); imdClass = 'ok';
         } else if (imdCacheOk && !imdTokenOk) {
-          imdMsg = `IMD cache available (${imdSize} MB) but token expired. Automated background refresh triggered...`;
-          imdBadge = 'Syncing...'; imdClass = 'blue';
+          imdMsg = `${t('status.imd_cache_available', 'IMD cache available')} (${imdSize} MB) ${t('status.token_expired', 'but token expired. Automated background refresh triggered...')}`;
+          imdBadge = t('status.syncing', 'Syncing...'); imdClass = 'blue';
         } else {
-          imdMsg = 'IMD data not available. Automated background task is attempting to fetch forecasts...';
-          imdBadge = 'No Cache'; imdClass = 'warn';
+          imdMsg = t('status.imd_not_available', 'IMD data not available. Automated background task is attempting to fetch forecasts...');
+          imdBadge = t('status.no_cache', 'No Cache'); imdClass = 'warn';
         }
         el('imdStatusBadge').textContent = imdBadge;
         el('imdStatusBadge').className = `badge ${imdClass}`;
         el('imdStatusText').textContent = imdMsg;
 
       } catch (e) {
-        el('enamStatusBadge').textContent = 'Backend Offline';
+        el('enamStatusBadge').textContent = t('status.backend_offline', 'Backend Offline');
         el('enamStatusBadge').className = 'badge bad';
-        el('enamStatusText').textContent = 'ASTRA backend not running. Start it with: python3 astra_backend.py';
-        el('imdStatusBadge').textContent = 'Backend Offline';
+        el('enamStatusText').textContent = t('status.backend_not_running', 'ASTRA backend not running. Start it with: python3 astra_backend.py');
+        el('imdStatusBadge').textContent = t('status.backend_offline', 'Backend Offline');
         el('imdStatusBadge').className = 'badge bad';
-        el('imdStatusText').textContent = 'Start the backend server to see live IMD and Mandi status.';
+        el('imdStatusText').textContent = t('status.start_backend_hint', 'Start the backend server to see live IMD and Mandi status.');
       }
     }
 
@@ -3173,7 +3278,7 @@
 
     function advanceCropDay() {
       if (!state.selectedCrop) {
-        openModal('No crop selected', 'Choose a crop first so SoilSense can track maturity days.');
+        openModal(t('modal.no_crop_selected.title', 'No crop selected'), t('modal.no_crop_selected.body', 'Choose a crop first so SoilSense can track maturity days.'));
         return;
       }
       state.cropAgeDays = Math.min(state.cropAgeDays + 1, crops[state.selectedCrop].maturityDays);
@@ -3201,11 +3306,11 @@
       saveState();
       render();
       closeModal();
-      openModal('Reset complete', 'The full workflow has been cleared. You can begin again from startup.');
+      openModal(t('modal.reset_complete.title', 'Reset complete'), t('modal.reset_complete.body', 'The full workflow has been cleared. You can begin again from startup.'));
     }
 
     function resetPrompt() {
-      openModal('Reset full workflow?', 'This will erase device setup, analysis days, selected crop, maturity progress, dashboard state and saved workflow.', fullReset);
+      openModal(t('modal.reset_confirm.title', 'Reset full workflow?'), t('modal.reset_confirm.body', 'This will erase device setup, analysis days, selected crop, maturity progress, dashboard state and saved workflow.'), fullReset);
     }
 
     function openHelp() {
@@ -3241,20 +3346,27 @@
       el('supabaseKeyInput').value = state.integrations.supabaseKey;
 
       el('setupConnectionText').textContent = state.connected
-        ? `${state.deviceName || 'Field Sensor Unit'} is connected over BLE${deviceLive.ageSeconds != null ? ` -- last reading ${nf(deviceLive.ageSeconds, 0)}s ago` : ''}.`
-        : (deviceLive.lastError || 'Device not connected yet.');
-      el('setupConnectionBadge').textContent = state.connected ? (deviceLive.stale ? 'Stale' : 'Connected') : t('badge.offline', 'Offline');
+        ? `${state.deviceName || t('device.default_name', 'Field Sensor Unit')} ${t('setup.connected_ble', 'is connected over BLE')}${deviceLive.ageSeconds != null ? ` -- ${t('setup.last_reading', 'last reading')} ${nf(deviceLive.ageSeconds, 0)}${t('unit.seconds_short', 's')} ${t('setup.ago', 'ago')}` : ''}.`
+        : (deviceLive.lastError || t('setup.device_not_connected', 'Device not connected yet.'));
+      el('setupConnectionBadge').textContent = state.connected ? (deviceLive.stale ? t('badge.stale', 'Stale') : t('badge.connected', 'Connected')) : t('badge.offline', 'Offline');
       el('setupConnectionBadge').className = `badge ${state.connected ? (deviceLive.stale ? 'warn' : 'ok') : 'warn'}`;
 
       el('supabaseStatusText').textContent = state.integrations.supabaseConnected
-        ? 'Supabase credentials saved and cloud mode is enabled.'
-        : 'Supabase is not connected yet.';
-      el('supabaseStatusBadge').textContent = state.integrations.supabaseConnected ? 'Connected' : 'Pending';
+        ? t('setup.supabase.connected', 'Supabase credentials saved and cloud mode is enabled.')
+        : t('setup.supabase.not_connected', 'Supabase is not connected yet.');
+      el('supabaseStatusBadge').textContent = state.integrations.supabaseConnected ? t('badge.connected', 'Connected') : t('badge.pending', 'Pending');
       el('supabaseStatusBadge').className = `badge ${state.integrations.supabaseConnected ? 'ok' : 'warn'}`;
+      // supabaseSyncState is an internal enum stored in English ('Local'/'Ready'/'Loaded'/'Synced'/
+      // 'Sync failed'); translatedSyncState() maps it to a display label without touching the stored value.
+      const translatedSyncState = (v) => ({
+        Local: t('setup.supabase.local', 'Local'), Ready: t('setup.supabase.ready', 'Ready'),
+        Loaded: t('setup.supabase.loaded', 'Loaded'), Synced: t('setup.supabase.synced', 'Synced'),
+        'Sync failed': t('setup.supabase.sync_failed', 'Sync failed')
+      }[v] || v);
       el('supabaseSyncText').textContent = state.integrations.supabaseLastSync
-        ? `${state.integrations.supabaseSyncState} • last sync ${new Date(state.integrations.supabaseLastSync).toLocaleString('en-IN')}`
-        : `${state.integrations.supabaseSyncState || 'Local'} • no sync yet`;
-      el('supabaseSyncBadge').textContent = state.integrations.supabaseSyncState || 'Local';
+        ? `${translatedSyncState(state.integrations.supabaseSyncState)} • ${t('setup.last_sync', 'last sync')} ${new Date(state.integrations.supabaseLastSync).toLocaleString('en-IN')}`
+        : `${translatedSyncState(state.integrations.supabaseSyncState || 'Local')} • ${t('setup.no_sync_yet', 'no sync yet')}`;
+      el('supabaseSyncBadge').textContent = translatedSyncState(state.integrations.supabaseSyncState || 'Local');
       el('supabaseSyncBadge').className = `badge ${state.integrations.supabaseSyncState === 'Synced' ? 'ok' : state.integrations.supabaseSyncState === 'Sync failed' ? 'bad' : 'blue'}`;
 
     }
@@ -3296,14 +3408,14 @@
       const currentDayNumber = Math.min(Math.floor(totalReadings / 25) + 1, Math.max(state.analysisTargetDays, 1));
       const readingInDay = totalReadings - Math.floor(totalReadings / 25) * 25;
       if (state.singleReadingTestMode) {
-        el('analysisRing').innerHTML = progressRingMarkup(Math.min(totalReadings, 1) * 100, 'TEST', 'single reading');
+        el('analysisRing').innerHTML = progressRingMarkup(Math.min(totalReadings, 1) * 100, t('analysis.ring.test', 'TEST'), t('analysis.ring.single_reading', 'single reading'));
         if (el('analysisReadingCountText')) {
-          el('analysisReadingCountText').textContent = `Reading ${Math.min(totalReadings, 1)}/1 (Single Reading Mode)`;
+          el('analysisReadingCountText').textContent = `${t('analysis.reading_of_1', 'Reading')} ${Math.min(totalReadings, 1)}/1 (${t('analysis.single_reading_mode', 'Single Reading Mode')})`;
         }
       } else {
-        el('analysisRing').innerHTML = progressRingMarkup(percent, `Day ${currentDayNumber} / ${state.analysisTargetDays}`, 'days analysed');
+        el('analysisRing').innerHTML = progressRingMarkup(percent, `${t('analysis.ring.day', 'Day')} ${currentDayNumber} / ${state.analysisTargetDays}`, t('analysis.ring.days_analysed', 'days analysed'));
         if (el('analysisReadingCountText')) {
-          el('analysisReadingCountText').textContent = `Reading ${readingInDay}/25 (Day ${currentDayNumber})`;
+          el('analysisReadingCountText').textContent = `${t('analysis.reading_of_1', 'Reading')} ${readingInDay}/25 (${t('analysis.ring.day', 'Day')} ${currentDayNumber})`;
         }
       }
 
@@ -3316,12 +3428,12 @@
         if (analysisSampleTimer && nextAutoSampleAtMs) {
           const tickTimeLeft = () => {
             const remaining = (nextAutoSampleAtMs - Date.now()) / 1000;
-            timeLeftEl.textContent = `Next reading in ${formatCountdownHMS(remaining)}`;
+            timeLeftEl.textContent = `${t('analysis.next_reading_in', 'Next reading in')} ${formatCountdownHMS(remaining)}`;
           };
           tickTimeLeft();
           analysisCountdownTimer = setInterval(tickTimeLeft, 1000);
         } else {
-          timeLeftEl.textContent = 'Automatic sampling is not running.';
+          timeLeftEl.textContent = t('analysis.auto_sampling_not_running', 'Automatic sampling is not running.');
         }
       }
 
@@ -3330,33 +3442,33 @@
       const autoOn = !!analysisSampleTimer;
       if (el('autoSampleStatusText')) {
         el('autoSampleStatusText').textContent = autoOn
-          ? `Automatic sampling is ON -- a new reading is sent to the backend every ${Math.round(SAMPLE_INTERVAL_MS / 60000)} min.`
-          : 'Automatic sampling is OFF. Press "Start/Resume Automatic Collection" to begin the 30-min sampling loop.';
+          ? `${t('analysis.auto_sampling_on', 'Automatic sampling is ON -- a new reading is sent to the backend every')} ${Math.round(SAMPLE_INTERVAL_MS / 60000)} ${t('unit.min_short', 'min')}.`
+          : t('analysis.auto_sampling_off', 'Automatic sampling is OFF. Press "Start/Resume Automatic Collection" to begin the 30-min sampling loop.');
       }
       if (el('analysisStartCollectionBtn')) el('analysisStartCollectionBtn').disabled = autoOn;
       if (el('analysisStopCollectionBtn')) el('analysisStopCollectionBtn').disabled = !autoOn;
       el('analysisSummaryList').innerHTML = `
-        ${state.singleReadingTestMode ? `<div class="list-item" style="border:1px solid #f59e0b; background:#fffbeb;"><div><h4 style="color:#b45309;">!! Only For Testing Purposes ONLY !!</h4><p style="color:#92400e;">Single Reading Mode is ON -- recommendations below are based on one reading, not the full profiling window. Turn this off on the Setup page for a real session.</p></div><span class="badge warn">TEST MODE</span></div>` : ''}
-        <div class="list-item"><div><h4>Status</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : t('badge.running', 'Running')}</span></div>
-        <div class="list-item"><div><h4>Average moisture</h4><p>${nf(profile.moisture, 1)}% during setup window.</p></div><span class="badge blue">Baseline</span></div>
-        <div class="list-item"><div><h4>Average salinity load</h4><p>${nf(profile.tds, 0)} ppm across current samples.</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">TDS</span></div>
-        <div class="list-item"><div><h4>Average root-zone temperature</h4><p>${nf(profile.soilTemp, 1)}°C from the setup run.</p></div><span class="badge blue">Soil</span></div>
+        ${state.singleReadingTestMode ? `<div class="list-item" style="border:1px solid #f59e0b; background:#fffbeb;"><div><h4 style="color:#b45309;">${t('analysis.test_warning.title', '!! Only For Testing Purposes ONLY !!')}</h4><p style="color:#92400e;">${t('analysis.test_warning.body', 'Single Reading Mode is ON -- recommendations below are based on one reading, not the full profiling window. Turn this off on the Setup page for a real session.')}</p></div><span class="badge warn">${t('badge.test_mode', 'TEST MODE')}</span></div>` : ''}
+        <div class="list-item"><div><h4>${t('analysis.status.label', 'Status')}</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? t('badge.ready', 'Ready') : t('badge.running', 'Running')}</span></div>
+        <div class="list-item"><div><h4>${t('analysis.avg_moisture', 'Average moisture')}</h4><p>${nf(profile.moisture, 1)}% ${t('analysis.during_setup_window', 'during setup window.')}</p></div><span class="badge blue">${t('badge.baseline', 'Baseline')}</span></div>
+        <div class="list-item"><div><h4>${t('analysis.avg_salinity', 'Average salinity load')}</h4><p>${nf(profile.tds, 0)} ${t('analysis.ppm_across_samples', 'ppm across current samples.')}</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">${t('badge.tds', 'TDS')}</span></div>
+        <div class="list-item"><div><h4>${t('analysis.avg_root_temp', 'Average root-zone temperature')}</h4><p>${nf(profile.soilTemp, 1)}°C ${t('analysis.from_setup_run', 'from the setup run.')}</p></div><span class="badge blue">${t('label.soil', 'Soil')}</span></div>
       `;
 
       const noData = !!profile._noData;
       el('analysisStats').innerHTML = [
-        ['Air Temp', noData ? '--' : `${nf(profile.airTemp, 1)}°C`],
-        ['Soil Temp', noData ? '--' : `${nf(profile.soilTemp, 1)}°C`],
+        [t('label.air_temp', 'Air Temperature'), noData ? '--' : `${nf(profile.airTemp, 1)}°C`],
+        [t('label.soil_temp', 'Soil Temperature'), noData ? '--' : `${nf(profile.soilTemp, 1)}°C`],
         [t('label.humidity', 'Humidity'), noData ? '--' : `${nf(profile.humidity, 1)}%`],
-        ['Moisture', noData ? '--' : `${nf(profile.moisture, 1)}%`],
+        [t('label.soil_moisture', 'Soil Moisture'), noData ? '--' : `${nf(profile.moisture, 1)}%`],
         [t('badge.tds', 'TDS'), noData ? '--' : `${nf(profile.tds, 0)} ppm`],
-        ['Light', noData ? '--' : `${nf(profile.light / 1000, 1)}k lux`],
-        ['Days Collected', `${nf(state.analysisDaysDone)}`],
-        ['Configured Target', `${nf(state.analysisTargetDays)} days`]
+        [t('label.sunlight', 'Sunlight'), noData ? '--' : `${nf(profile.light / 1000, 1)}k lux`],
+        [t('analysis.days_collected', 'Days Collected'), `${nf(state.analysisDaysDone)}`],
+        [t('analysis.configured_target', 'Configured Target'), `${nf(state.analysisTargetDays)} ${t('analysis.days_suffix', 'days')}`]
       ].map(([label, value]) => `<div class="metric"><div class="label">${label}</div><div class="value">${value}</div></div>`).join('');
       if (noData) {
         el('analysisSummaryList').insertAdjacentHTML('afterbegin',
-          `<div class="list-item"><div><h4>No sensor data yet</h4><p>Connect the device on the Setup page -- readings shown here will be real BLE data only, never a placeholder.</p></div><span class="badge warn">Offline</span></div>`);
+          `<div class="list-item"><div><h4>${t('analysis.no_sensor_data.title', 'No sensor data yet')}</h4><p>${t('analysis.no_sensor_data.body', 'Connect the device on the Setup page -- readings shown here will be real BLE data only, never a placeholder.')}</p></div><span class="badge warn">${t('badge.offline', 'Offline')}</span></div>`);
       }
     }
 
@@ -3384,40 +3496,56 @@
       if (state.backendData && state.backendData.advisories && state.backendData.advisories.decisions) {
         const items = [];
         if (state.backendData.primary_decision) {
+          const pd = state.backendData.primary_decision;
+          // vernacular_trace already comes back pre-localized from the backend's existing
+          // VernacularTraceEngine (22-language rule-code trace system); action_title now has its
+          // own action_title_code/params (Phase 2) so the heading localizes the same way.
+          let actionTitle = pd.action_title || t('insight.engine_advisory', 'Engine Advisory');
+          if (pd.action_title_code) {
+            actionTitle = t('advisory.' + pd.action_title_code + '.title', pd.action_title || actionTitle);
+            const params = pd.action_title_params || {};
+            Object.keys(params).forEach(p => { actionTitle = actionTitle.split('{' + p + '}').join(params[p]); });
+          }
+          let traceText = pd.vernacular_trace || t('insight.engine_motive_fallback', 'Motive derived from backend computational engine.');
+          if (pd.trace_code) {
+            traceText = t('advisory.' + pd.trace_code + '.text', pd.vernacular_trace || traceText);
+            const tparams = pd.trace_params || {};
+            Object.keys(tparams).forEach(p => { traceText = traceText.split('{' + p + '}').join(tparams[p]); });
+          }
           items.push({
-            title: state.backendData.primary_decision.action_title || 'Engine Advisory',
-            text: state.backendData.primary_decision.vernacular_trace || 'Motive derived from backend computational engine.',
-            cls: state.backendData.primary_decision.status_class || 'blue',
-            tag: 'Astra Engine'
+            title: actionTitle,
+            text: traceText,
+            cls: pd.status_class || 'blue',
+            tag: t('insight.astra_engine', 'Astra Engine')
           });
         }
-        return items.concat(state.backendData.advisories.decisions);
+        return items.concat(state.backendData.advisories.decisions.map(translatedAdvisoryItem));
       }
-      return [{ title: 'Syncing Data...', text: 'Waiting for backend intelligence.', cls: 'blue', tag: 'Wait' }];
+      return [{ title: t('insight.syncing', 'Syncing Data...'), text: t('insight.waiting_backend', 'Waiting for backend intelligence.'), cls: 'blue', tag: t('insight.wait', 'Wait') }];
     }
 
     function buildNutrientItems(crop) {
       if (state.backendData && state.backendData.advisories && state.backendData.advisories.nutrients) {
-        return state.backendData.advisories.nutrients;
+        return state.backendData.advisories.nutrients.map(translatedAdvisoryItem);
       }
-      return [{ title: 'Syncing Data...', text: 'Waiting for backend intelligence.', cls: 'blue', tag: 'Wait' }];
+      return [{ title: t('insight.syncing', 'Syncing Data...'), text: t('insight.waiting_backend', 'Waiting for backend intelligence.'), cls: 'blue', tag: t('insight.wait', 'Wait') }];
     }
 
     function buildRiskItems(crop) {
       if (state.backendData && state.backendData.advisories && state.backendData.advisories.risks) {
-        return state.backendData.advisories.risks;
+        return state.backendData.advisories.risks.map(translatedAdvisoryItem);
       }
-      return [{ title: 'Syncing Data...', text: 'Waiting for backend intelligence.', cls: 'blue', tag: 'Wait' }];
+      return [{ title: t('insight.syncing', 'Syncing Data...'), text: t('insight.waiting_backend', 'Waiting for backend intelligence.'), cls: 'blue', tag: t('insight.wait', 'Wait') }];
     }
 
     function buildAdvancedInsightItems(crop) {
       const hist = recentHistory(6);
-      let trend = 'Not enough recent samples yet.';
+      let trend = t('insight.not_enough_samples', 'Not enough recent samples yet.');
       if (hist.length >= 2) {
         const first = hist[0];
         const last = hist[hist.length - 1];
-        const moistureTrend = last.moisture > first.moisture + 4 ? 'Moisture rising' : last.moisture < first.moisture - 4 ? 'Moisture falling' : 'Moisture stable';
-        const tdsTrend = last.tds > first.tds + 80 ? 'TDS increasing' : last.tds < first.tds - 80 ? 'TDS easing' : 'TDS stable';
+        const moistureTrend = last.moisture > first.moisture + 4 ? t('insight.moisture_rising', 'Moisture rising') : last.moisture < first.moisture - 4 ? t('insight.moisture_falling', 'Moisture falling') : t('insight.moisture_stable', 'Moisture stable');
+        const tdsTrend = last.tds > first.tds + 80 ? t('insight.tds_increasing', 'TDS increasing') : last.tds < first.tds - 80 ? t('insight.tds_easing', 'TDS easing') : t('insight.tds_stable', 'TDS stable');
         trend = `${moistureTrend}; ${tdsTrend}.`;
       }
       let weather = null;
@@ -3427,15 +3555,15 @@
           maxTemp: today.t_max_c,
           rainfall: today.rain_volume_mm,
           humidity: state.data.humidity,
-          advisory: `Rain prob: ${today.rain_prob_percent}%`
+          advisory: `${t('label.rain_prob', 'Rain prob')}: ${today.rain_prob_percent}%`
         };
       }
 
       return [
-        { title: 'Trend summary', text: trend, cls: 'blue', tag: 'Trend' },
-        { title: 'Short forecast', text: state.data.airTemp > 34 || state.data.light > 20000 ? 'Water demand may increase over the next cycle.' : 'Water demand looks moderate over the next cycle.', cls: 'ok', tag: 'Forecast' },
-        { title: 'IMD weather impact', text: weather ? `Forecast max ${nf(weather.maxTemp, 1)}°C, rainfall ${nf(weather.rainfall, 1)} mm, humidity ${nf(weather.humidity, 1)}%. ${weather.advisory || ''}` : 'No IMD weather data connected yet.', cls: weather ? 'blue' : 'warn', tag: 'Weather' },
-        { title: 'Automation note', text: state.data.moisture < crop.moisture[0] ? 'If valves are connected, trigger a split irrigation cycle.' : 'No irrigation trigger is needed right now.', cls: 'blue', tag: 'Auto' }
+        { title: t('insight.trend_summary', 'Trend summary'), text: trend, cls: 'blue', tag: t('insight.trend', 'Trend') },
+        { title: t('insight.short_forecast', 'Short forecast'), text: state.data.airTemp > 34 || state.data.light > 20000 ? t('insight.water_demand_up', 'Water demand may increase over the next cycle.') : t('insight.water_demand_moderate', 'Water demand looks moderate over the next cycle.'), cls: 'ok', tag: t('insight.forecast', 'Forecast') },
+        { title: t('insight.imd_weather_impact', 'IMD weather impact'), text: weather ? `${t('insight.forecast_max', 'Forecast max')} ${nf(weather.maxTemp, 1)}°C, ${t('insight.rainfall', 'rainfall')} ${nf(weather.rainfall, 1)} mm, ${t('label.humidity', 'Humidity').toLowerCase()} ${nf(weather.humidity, 1)}%. ${weather.advisory || ''}` : t('insight.no_imd_data', 'No IMD weather data connected yet.'), cls: weather ? 'blue' : 'warn', tag: t('insight.weather', 'Weather') },
+        { title: t('insight.automation_note', 'Automation note'), text: state.data.moisture < crop.moisture[0] ? t('insight.trigger_split_cycle', 'If valves are connected, trigger a split irrigation cycle.') : t('insight.no_trigger_needed', 'No irrigation trigger is needed right now.'), cls: 'blue', tag: t('insight.auto', 'Auto') }
       ];
     }
 
@@ -3512,9 +3640,9 @@
         el('dashboardHeroChips').innerHTML = '';
         el('maturityRing').innerHTML = progressRingMarkup(0, '-', t('label.daysleft', 'days left'));
         el('maturityText').textContent = t('dashboard.nocrop.hint', 'Select a crop from the recommendations tab to track its maturity cycle.');
-        el('weatherList').innerHTML = '<div class="list-item"><div><h4>No Crop Selected</h4><p>Go back to recommendations to select a crop and view weather impacts.</p></div><span class="badge">Waiting</span></div>';
-        el('priceList').innerHTML = '<div class="list-item"><div><h4>No Crop Selected</h4><p>Live Mandi prices and revenue estimates will appear here once a crop is tracked.</p></div><span class="badge">Waiting</span></div>';
-        el('selectedCropSummary').innerHTML = '<div class="list-item"><div><h4>None</h4><p>You haven\'t selected a crop yet.</p></div><span class="badge">Empty</span></div>';
+        el('weatherList').innerHTML = `<div class="list-item"><div><h4>${t('dashboard.nocrop_card.title', 'No Crop Selected')}</h4><p>${t('dashboard.nocrop_card.weather_body', 'Go back to recommendations to select a crop and view weather impacts.')}</p></div><span class="badge">${t('badge.waiting', 'Waiting')}</span></div>`;
+        el('priceList').innerHTML = `<div class="list-item"><div><h4>${t('dashboard.nocrop_card.title', 'No Crop Selected')}</h4><p>${t('dashboard.nocrop_card.price_body', 'Live Mandi prices and revenue estimates will appear here once a crop is tracked.')}</p></div><span class="badge">${t('badge.waiting', 'Waiting')}</span></div>`;
+        el('selectedCropSummary').innerHTML = `<div class="list-item"><div><h4>${t('dashboard.nocrop_summary.title', 'None')}</h4><p>${t('dashboard.nocrop_summary.body', "You haven't selected a crop yet.")}</p></div><span class="badge">${t('badge.empty', 'Empty')}</span></div>`;
         el('selectedCropBadgeDash').textContent = t('dashboard.nocrop.badge', 'Crop: --');
         return;
       }
@@ -3525,8 +3653,9 @@
       const ranking = scoreCrop(state.selectedCrop);
       const ranked = rankedCrops();
 
-      el('dashboardHeroTitle').textContent = t('dashboard.hero_title.dyn', `${state.selectedCrop} care dashboard`);
-      el('dashboardHeroCopy').textContent = t('dashboard.hero_copy.dyn', `This crop was selected after ${nf(state.analysisDaysDone)} days of initial soil analysis. SoilSense is now tracking growth, water, risk, maturity timing and market position.`);
+      const cropDisplayName = translatedCropName(state.selectedCrop);
+      el('dashboardHeroTitle').textContent = `${cropDisplayName} ${t('dashboard.hero_title.suffix', 'care dashboard')}`;
+      el('dashboardHeroCopy').textContent = `${t('dashboard.hero_copy.prefix', 'This crop was selected after')} ${nf(state.analysisDaysDone)} ${t('dashboard.hero_copy.suffix', 'days of initial soil analysis. SoilSense is now tracking growth, water, risk, maturity timing and market position.')}`;
       el('dashboardHealthScore').textContent = nf(healthScore);
       el('dashboardHealthSummary').textContent = healthScore >= 80
         ? t('dashboard.health.good', 'The field currently suits the selected crop well. Continue disciplined water and nutrient management.')
@@ -3534,23 +3663,23 @@
           ? t('dashboard.health.ok', 'The crop is viable and stable, but one or two field factors still need regular correction.')
           : t('dashboard.health.bad', 'The crop is under some pressure. Focus on water balance, salt control and timely intervention.');
       let priceChips = `
-        <div class="chip">Selected: ${state.selectedCrop}</div>
-        <div class="chip">Days left: ${nf(maturity.daysLeft)}</div>
+        <div class="chip">${t('label.selected_colon', 'Selected:')} ${cropDisplayName}</div>
+        <div class="chip">${t('label.days_left_colon', 'Days left:')} ${nf(maturity.daysLeft)}</div>
       `;
       if (crop.latestPrice) {
-        priceChips += `<div class="chip">Latest price: ₹${nf(crop.latestPrice)}/q</div>`;
+        priceChips += `<div class="chip">${t('label.latest_price_colon', 'Latest price:')} ₹${nf(crop.latestPrice)}/q</div>`;
       } else {
-        priceChips += `<div class="chip">No live price</div>`;
+        priceChips += `<div class="chip">${t('label.no_live_price', 'No live price')}</div>`;
       }
       el('dashboardHeroChips').innerHTML = priceChips;
 
       el('maturityRing').innerHTML = progressRingMarkup(maturity.percent, `${nf(maturity.daysLeft)}`, t('label.daysleft', 'days left'));
-      el('maturityText').textContent = t('maturity.detail.dyn', `${state.selectedCrop} dynamic maturity window: ${nf(maturity.total)} days total. Crop age tracked: ${nf(state.cropAgeDays)} days. Estimated harvest date: ${maturity.harvestDate}.`);
+      el('maturityText').textContent = `${cropDisplayName} ${t('maturity.detail.mid', 'dynamic maturity window:')} ${nf(maturity.total)} ${t('unit.days_total', 'days total.')} ${t('maturity.detail.age', 'Crop age tracked:')} ${nf(state.cropAgeDays)} ${t('unit.days', 'days.')} ${t('maturity.detail.harvest', 'Estimated harvest date:')} ${maturity.harvestDate}.`;
 
       // Care Dashboard: show Mandi data only for the selected crop
       const yieldQ = estimatedYieldQPerHa(state.selectedCrop, crop);
       const latestPrice = crop.latestPrice;
-      const marketName = crop.market_name || 'Mandi';
+      const marketName = crop.market_name || t('label.mandi_generic', 'Mandi');
       let priceListHtml = '';
       const mandiAll = state.backendData && state.backendData.live_mandi_data;
       const profEntry = state.backendData?.profitability_matrix?.find(
@@ -3567,74 +3696,74 @@
         priceListHtml = `
           <div class="list-item">
             <div>
-              <h4>${isLive ? t('label.live_mandi_price', 'Live Mandi Price') : t('label.govt_msp_price', 'Govt MSP Price')} — ${profEntry.market_name || 'Market'}</h4>
-              <p>${isLive ? 'Modal: ' : ''}<strong>₹${profEntry.mandi_price_rs_qtl.toLocaleString('en-IN')}/qtl</strong>
-              ${mandiRecord ? ` · Min ₹${mandiRecord.min_price.toLocaleString('en-IN')} · Max ₹${mandiRecord.max_price.toLocaleString('en-IN')}` : ''}
-              ${mandiRecord?.arrival_date ? ` · Arrival: ${mandiRecord.arrival_date}` : ''}</p>
+              <h4>${isLive ? t('label.live_mandi_price', 'Live Mandi Price') : t('label.govt_msp_price', 'Govt MSP Price')} — ${profEntry.market_name || t('label.market_generic', 'Market')}</h4>
+              <p>${isLive ? t('label.modal_colon', 'Modal:') + ' ' : ''}<strong>₹${profEntry.mandi_price_rs_qtl.toLocaleString('en-IN')}/qtl</strong>
+              ${mandiRecord ? ` · ${t('label.min_short', 'Min')} ₹${mandiRecord.min_price.toLocaleString('en-IN')} · ${t('label.max_short', 'Max')} ₹${mandiRecord.max_price.toLocaleString('en-IN')}` : ''}
+              ${mandiRecord?.arrival_date ? ` · ${t('label.arrival_colon', 'Arrival:')} ${mandiRecord.arrival_date}` : ''}</p>
             </div>
-            <span class="badge ${isLive ? 'ok' : 'warn'}">${isLive ? 'Live' : 'MSP'}</span>
+            <span class="badge ${isLive ? 'ok' : 'warn'}">${isLive ? t('badge.live', 'Live') : t('badge.msp', 'MSP')}</span>
           </div>
           <div class="list-item">
             <div>
-              <h4>Estimated Gross Value at Harvest</h4>
+              <h4>${t('dashboard.gross_estimate.title', 'Estimated Gross Value at Harvest')}</h4>
               <p>${nf(yieldQ)} q/ha × ${nf(state.fieldAreaHa, 1)} ha × ₹${profEntry.mandi_price_rs_qtl.toLocaleString('en-IN')}/qtl → <strong>₹${Math.round(grossLatest).toLocaleString('en-IN')}</strong></p>
             </div>
-            <span class="badge ok">Estimate</span>
+            <span class="badge ok">${t('badge.estimate', 'Estimate')}</span>
           </div>
         `;
       } else if (latestPrice) {
         const grossLatest = yieldQ * state.fieldAreaHa * latestPrice;
         priceListHtml = `
-          <div class="list-item"><div><h4>Market snapshot</h4><p>₹${nf(latestPrice)}/quintal from ${marketName}</p></div><span class="badge blue">Cached</span></div>
-          <div class="list-item"><div><h4>Estimated gross value</h4><p>${nf(yieldQ)} q/ha × ${nf(state.fieldAreaHa, 1)} ha → ₹${nf(grossLatest)} at latest price.</p></div><span class="badge ok">Estimate</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.market_snapshot.title', 'Market snapshot')}</h4><p>₹${nf(latestPrice)}/${t('unit.quintal', 'quintal')} ${t('label.from', 'from')} ${marketName}</p></div><span class="badge blue">${t('badge.cached', 'Cached')}</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.gross_estimate_lower.title', 'Estimated gross value')}</h4><p>${nf(yieldQ)} q/ha × ${nf(state.fieldAreaHa, 1)} ha → ₹${nf(grossLatest)} ${t('label.at_latest_price', 'at latest price.')}</p></div><span class="badge ok">${t('badge.estimate', 'Estimate')}</span></div>
         `;
       } else {
         priceListHtml = `
-          <div class="list-item"><div><h4>No Market Data</h4><p>${state.selectedCrop} is not trading and has no known MSP.</p></div><span class="badge bad">N/A</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.no_market_data.title', 'No Market Data')}</h4><p>${cropDisplayName} ${t('dashboard.no_market_data.body', 'is not trading and has no known MSP.')}</p></div><span class="badge bad">${t('badge.na', 'N/A')}</span></div>
         `;
       }
       el('priceList').innerHTML = priceListHtml;
 
-      let weatherHtml = `<div class="list-item"><div><h4>No Live Weather</h4><p>IMD data is not currently connected.</p></div><span class="badge warn">Offline</span></div>`;
+      let weatherHtml = `<div class="list-item"><div><h4>${t('dashboard.no_weather.title', 'No Live Weather')}</h4><p>${t('dashboard.no_weather.body', 'IMD data is not currently connected.')}</p></div><span class="badge warn">${t('badge.offline', 'Offline')}</span></div>`;
       if (state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
         const today = state.backendData.imd_5day_forecast.forecast_days[0];
         const isLiveImd = !!state.backendData.imd_5day_forecast.imd_data_is_live;
         weatherHtml = `
-          <div class="list-item"><div><h4>Today's IMD Forecast</h4><p>${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C, ${nf(today.rain_prob_percent)}% rain prob, ${nf(today.rain_volume_mm, 1)}mm.</p></div><span class="badge ${isLiveImd ? 'ok' : 'warn'}">${isLiveImd ? 'Live IMD data' : 'Estimated -- no IMD station match'}</span></div>
-          <div class="list-item"><div><h4>Soil Demand Impact</h4><p>Net moisture deficit: ${nf(today.net_water_deficit_mm, 1)}mm/day</p></div><span class="badge ${today.net_water_deficit_mm > 0 ? 'warn' : 'ok'}">Impact</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.today_imd.title', "Today's IMD Forecast")}</h4><p>${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C, ${nf(today.rain_prob_percent)}% ${t('label.rain_prob', 'rain prob')}, ${nf(today.rain_volume_mm, 1)}mm.</p></div><span class="badge ${isLiveImd ? 'ok' : 'warn'}">${isLiveImd ? t('label.live_imd_data', 'Live IMD data') : t('label.estimated_no_imd', 'Estimated -- no IMD station match')}</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.soil_demand.title', 'Soil Demand Impact')}</h4><p>${t('label.net_moisture_deficit', 'Net moisture deficit:')} ${nf(today.net_water_deficit_mm, 1)}mm/day</p></div><span class="badge ${today.net_water_deficit_mm > 0 ? 'warn' : 'ok'}">${t('badge.impact', 'Impact')}</span></div>
         `;
       }
       el('weatherList').innerHTML = weatherHtml;
 
       el('selectedCropSummary').innerHTML = `
-        <div class="list-item"><div><h4>Crop selected</h4><p>${state.selectedCrop} • ${crop.category}</p></div><span class="badge ok">Active</span></div>
-        <div class="list-item"><div><h4 data-i18n="label.suitability">Suitability from soil data</h4><p>${t('label.setup_score', 'Setup analysis score:')} ${nf(ranking.total)} / 100</p></div><span class="badge blue">Fit</span></div>
-        <div class="list-item"><div><h4>Field profile basis</h4><p>Moisture ${nf(analysisProfile.moisture, 1)}%, Soil Temp ${nf(analysisProfile.soilTemp, 1)}°C, TDS ${nf(analysisProfile.tds, 0)} ppm</p></div><span class="badge warn">Profile</span></div>
-        <div class="list-item"><div><h4>Land size used</h4><p>${nf(state.fieldAreaHa, 1)} hectare for water and price estimation.</p></div><span class="badge blue">Area</span></div>
+        <div class="list-item"><div><h4>${t('dashboard.crop_selected.title', 'Crop selected')}</h4><p>${cropDisplayName} • ${translatedCropCategory(crop.category)}</p></div><span class="badge ok">${t('badge.active', 'Active')}</span></div>
+        <div class="list-item"><div><h4 data-i18n="label.suitability">${t('label.suitability', 'Suitability from soil data')}</h4><p>${t('label.setup_score', 'Setup analysis score:')} ${nf(ranking.total)} / 100</p></div><span class="badge blue">${t('badge.fit', 'Fit')}</span></div>
+        <div class="list-item"><div><h4>${t('dashboard.field_profile.title', 'Field profile basis')}</h4><p>${t('label.moisture_short', 'Moisture')} ${nf(analysisProfile.moisture, 1)}%, ${t('label.soil_temp', 'Soil Temperature')} ${nf(analysisProfile.soilTemp, 1)}°C, ${t('badge.tds', 'TDS')} ${nf(analysisProfile.tds, 0)} ppm</p></div><span class="badge warn">${t('badge.profile', 'Profile')}</span></div>
+        <div class="list-item"><div><h4>${t('dashboard.land_size.title', 'Land size used')}</h4><p>${nf(state.fieldAreaHa, 1)} ${t('unit.hectare_for', 'hectare for water and price estimation.')}</p></div><span class="badge blue">${t('badge.area', 'Area')}</span></div>
       `;
 
-      el('selectedCropBadgeDash').textContent = `Crop: ${state.selectedCrop}`;
+      el('selectedCropBadgeDash').textContent = `${t('label.crop_colon', 'Crop:')} ${cropDisplayName}`;
 
       // Live "is irrigation actually needed right now" signal, derived from the CURRENT
       // moisture reading vs this crop's real target band -- not the old static per-crop
       // waterFactor constant, which never changed no matter what the sensors said and could
       // show "High" water need right next to a "Good water level" moisture tag.
-      let irrigationNeedLabel = 'Low', irrigationNeedCls = 'ok';
+      let irrigationNeedLabel = t('level.low', 'Low'), irrigationNeedCls = 'ok';
       if (state.backendData && state.backendData.primary_decision) {
         const gallonsNow = state.backendData.primary_decision.water_req_gallons;
         if (state.backendData.primary_decision.action_code === 'RAIN_OVERRIDE' || gallonsNow === 0) {
-          irrigationNeedLabel = 'None (Rain / Saturated)'; irrigationNeedCls = 'ok';
+          irrigationNeedLabel = t('level.none_rain_saturated', 'None (Rain / Saturated)'); irrigationNeedCls = 'ok';
         } else if (gallonsNow > 0) {
           const perHa = gallonsNow / Math.max(0.01, state.fieldAreaHa || 1);
-          irrigationNeedLabel = perHa > 4000 ? 'High' : perHa > 1500 ? 'Moderate' : 'Low';
+          irrigationNeedLabel = perHa > 4000 ? t('level.high', 'High') : perHa > 1500 ? t('level.moderate', 'Moderate') : t('level.low', 'Low');
           irrigationNeedCls = perHa > 4000 ? 'bad' : perHa > 1500 ? 'warn' : 'ok';
         }
       } else if (state.data.moisture < crop.moisture[0]) {
         const deficit = crop.moisture[0] - state.data.moisture;
-        irrigationNeedLabel = deficit > 15 ? 'High' : 'Moderate';
+        irrigationNeedLabel = deficit > 15 ? t('level.high', 'High') : t('level.moderate', 'Moderate');
         irrigationNeedCls = deficit > 15 ? 'bad' : 'warn';
       } else if (state.data.moisture > crop.moisture[1]) {
-        irrigationNeedLabel = 'None (Saturated)'; irrigationNeedCls = 'ok';
+        irrigationNeedLabel = t('level.none_saturated', 'None (Saturated)'); irrigationNeedCls = 'ok';
       }
 
       const sensorItems = [
@@ -3670,16 +3799,22 @@
       el('waterEstimateOutput').textContent = calculateWaterEstimate(state.fieldAreaHa, crop);
 
       const scheduleData = state.backendData?.temporal_schedule || [];
+      const scheduleStatusLabel = (status) => {
+        const key = { pending: 'schedule.status.pending', cancelled: 'schedule.status.cancelled', standby: 'schedule.status.standby' }[status];
+        return key ? t(key, status.toUpperCase()) : (status || '').toUpperCase();
+      };
+      // s.reason is backend-generated free text; localized via translatedScheduleReason() once
+      // the backend emits a reason_code (Phase 2 of the i18n rollout) -- falls back to raw text.
       if (scheduleData.length > 0) {
         el('temporalScheduleContainer').innerHTML = scheduleData.map(s => `
           <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(0,0,0,0.02); padding:10px; border-radius:8px; margin-top:8px; border:1px solid rgba(0,0,0,0.05);">
             <div>
-              <strong style="font-size:1.1em; color:#1e293b;">${s.time}</strong>
-              <p style="margin:2px 0 0; font-size:0.9em; color:#64748b;">${s.reason}</p>
+              <strong style="font-size:1.1em; color:#1e293b;">${translatedScheduleTime(s.time)}</strong>
+              <p style="margin:2px 0 0; font-size:0.9em; color:#64748b;">${translatedScheduleReason(s)}</p>
             </div>
             <div style="text-align:right;">
-              <div style="font-weight:600; color:#1e293b;">${s.duration_min} min</div>
-              <span class="badge ${s.status === 'pending' ? 'ok' : s.status === 'cancelled' ? 'bad' : 'blue'}" style="margin-top:4px;">${s.status.toUpperCase()}</span>
+              <div style="font-weight:600; color:#1e293b;">${s.duration_min} ${t('unit.min_short', 'min')}</div>
+              <span class="badge ${s.status === 'pending' ? 'ok' : s.status === 'cancelled' ? 'bad' : 'blue'}" style="margin-top:4px;">${scheduleStatusLabel(s.status)}</span>
             </div>
           </div>
         `).join('');
@@ -3713,11 +3848,11 @@
       populateRecommendations();
       renderDashboard();
       el('sidebarNoteText').textContent = state.onboardingComplete
-        ? `Active crop: ${state.selectedCrop}. The sidebar is now decluttered to main options only: Dashboard, Water Plan and Help.`
-        : `Start with setup, collect soil readings for ${state.analysisTargetDays} days, then choose one crop and confirm it.`;
+        ? `${t('sidebar.note.active_prefix', 'Active crop:')} ${translatedCropName(state.selectedCrop)}. ${t('sidebar.note.active_suffix', 'The sidebar is now decluttered to main options only: Dashboard, Water Plan and Help.')}`
+        : `${t('sidebar.note.start_prefix', 'Start with setup, collect soil readings for')} ${state.analysisTargetDays} ${t('sidebar.note.start_suffix', 'days, then choose one crop and confirm it.')}`;
       el('standardBtn').classList.toggle('active', state.mode === 'standard');
       el('advancedBtn').classList.toggle('active', state.mode === 'advanced');
-      el('openDashboardBtn').textContent = state.selectedCrop ? `Open Data Page (${state.selectedCrop})` : 'Open Data Page';
+      el('openDashboardBtn').textContent = state.selectedCrop ? `${t('btn.open_dashboard_named', 'Open Data Page')} (${translatedCropName(state.selectedCrop)})` : t('btn.open_dashboard', 'Open Data Page');
       document.querySelectorAll('.advanced-only').forEach(node => node.classList.toggle('hidden', state.mode !== 'advanced'));
     }
 
@@ -3767,7 +3902,7 @@
       state.region.district = el('regionDistrictSelect').value;
 
       if (!state.region.state || !state.region.district) {
-        openModal('Incomplete Selection', 'Please select both State and District to proceed.');
+        openModal(t('modal.incomplete_selection.title', 'Incomplete Selection'), t('modal.incomplete_selection.body', 'Please select both State and District to proceed.'));
         return;
       }
 
@@ -3797,7 +3932,7 @@
     el('toRecommendationsBtn').addEventListener('click', () => {
       const btn = el('toRecommendationsBtn');
       const oldText = btn.textContent;
-      btn.textContent = 'Syncing Backend APIs...';
+      btn.textContent = t('btn.syncing_backend', 'Syncing Backend APIs...');
       fetchBackendData().then(() => {
         btn.textContent = oldText;
         navigateTo('recommendations');
@@ -3823,16 +3958,16 @@
       // Reconnects the browser's OWN Web Bluetooth GATT link -- the backend has no
       // Bluetooth radio (it runs on Render), so this never touches the backend.
       if (!webBluetoothSupported()) {
-        openModal('Reconnect Device', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop.');
+        openModal(t('modal.reconnect_device.title', 'Reconnect Device'), t('modal.reconnect_device.no_ble_support', 'This browser cannot connect to BLE devices directly. Use Chrome or Edge on Android or desktop.'));
         return;
       }
-      openModal('Reconnect Device', 'Attempting a BLE reconnect to the ASTRA sensor node...');
+      openModal(t('modal.reconnect_device.title', 'Reconnect Device'), t('modal.reconnect_device.attempting', 'Attempting a BLE reconnect to the ASTRA sensor node...'));
       try {
         if (webBle.device && webBle.device.gatt) {
           await webBleConnectGatt(webBle.device);
           saveState();
           render();
-          openModal('Reconnect Device', 'Device reconnected over BLE.');
+          openModal(t('modal.reconnect_device.title', 'Reconnect Device'), t('modal.reconnect_device.reconnected', 'Device reconnected over BLE.'));
         } else {
           // No device paired yet in this browser session -- fall through to the normal
           // connect flow, which opens the browser's BLE device picker.
@@ -3840,7 +3975,7 @@
         }
       } catch (e) {
         console.warn('reconnect failed:', e);
-        openModal('Reconnect Device', (e && e.message) || 'No BLE device found. Ensure the ASTRA sensor node is powered on and nearby.');
+        openModal(t('modal.reconnect_device.title', 'Reconnect Device'), (e && e.message) || t('modal.reconnect_device.not_found', 'No BLE device found. Ensure the ASTRA sensor node is powered on and nearby.'));
       }
     });
     const btnCheckSignal = el('btnCheckSignal');
@@ -3848,10 +3983,10 @@
       // Reads the browser's OWN Web Bluetooth connection state directly -- there is no
       // backend round-trip involved, since the backend never holds the BLE link.
       if (webBle.connected) {
-        const ageText = deviceLive.ageSeconds != null ? `Last reading ${nf(deviceLive.ageSeconds, 0)}s ago.` : 'Live BLE link active.';
-        openModal('Signal Check', `Device connected over BLE (direct browser link).\n\n${ageText}`);
+        const ageText = deviceLive.ageSeconds != null ? `${t('setup.last_reading', 'Last reading')} ${nf(deviceLive.ageSeconds, 0)}${t('unit.seconds_short', 's')} ${t('setup.ago', 'ago')}.` : t('modal.signal_check.live_link', 'Live BLE link active.');
+        openModal(t('modal.signal_check.title', 'Signal Check'), `${t('modal.signal_check.connected', 'Device connected over BLE (direct browser link).')}\n\n${ageText}`);
       } else {
-        openModal('Signal Check', deviceLive.lastError || 'Device not connected. No BLE link established from this browser.');
+        openModal(t('modal.signal_check.title', 'Signal Check'), deviceLive.lastError || t('modal.signal_check.not_connected', 'Device not connected. No BLE link established from this browser.'));
       }
     });
 

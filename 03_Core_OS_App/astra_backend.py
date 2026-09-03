@@ -1493,17 +1493,34 @@ class CropPlanningSimplexSolver:
             SOIL_TEMP_HARD_MARGIN_C = 8.0
             AIR_TEMP_HARD_MARGIN_C = 12.0  # ambient air swings more than root-zone soil temp
 
+            # rejection_code / rejection_params are a structured, language-neutral companion to
+            # rejection_reason: the frontend's translatedRejectionReason() (REJECTION_TEMPLATES /
+            # REJECTION_DEFAULTS in Core_UI.html) uses these to build a natural-language sentence
+            # in the farmer's own language, with rejection_reason kept only as an English fallback
+            # for any client that hasn't picked up the structured fields yet.
             rejection = None
+            rejection_code = None
+            rejection_params = None
             if not (ph_min <= soil_ph <= ph_max):
                 rejection = f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})"
+                rejection_code = "ph_out_of_range"
+                rejection_params = {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key}
             elif soil_salinity > salinity_limit:
                 rejection = f"Soil salinity {soil_salinity} ppm exceeds crop tolerance ({salinity_limit} ppm)"
+                rejection_code = "salinity_exceeds_limit"
+                rejection_params = {"salinity": soil_salinity, "limit": salinity_limit, "crop": key}
             elif not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
                 rejection = f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)"
+                rejection_code = "moisture_out_of_range"
+                rejection_params = {"value": current_moisture, "min": m_min, "max": m_max, "crop": key}
             elif not (t_min - SOIL_TEMP_HARD_MARGIN_C <= resolved_soil_temp <= t_max + SOIL_TEMP_HARD_MARGIN_C):
                 rejection = f"Soil temperature {resolved_soil_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
+                rejection_code = "soil_temp_out_of_range"
+                rejection_params = {"value": resolved_soil_temp, "min": t_min, "max": t_max, "crop": key}
             elif not (t_min - AIR_TEMP_HARD_MARGIN_C <= current_temp <= t_max + AIR_TEMP_HARD_MARGIN_C):
                 rejection = f"Air temperature {current_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
+                rejection_code = "air_temp_out_of_range"
+                rejection_params = {"value": current_temp, "min": t_min, "max": t_max, "crop": key}
 
             if rejection:
                 results.append({
@@ -1521,7 +1538,9 @@ class CropPlanningSimplexSolver:
                     "soil_fitness": 0.0,
                     "price_fitness": 0.0,
                     "pareto_score": 0.0,
-                    "rejection_reason": rejection
+                    "rejection_reason": rejection,
+                    "rejection_code": rejection_code,
+                    "rejection_params": rejection_params
                 })
                 continue
                 
@@ -1615,7 +1634,9 @@ class CropPlanningSimplexSolver:
                 "price_fitness": 0.0,       # filled in below, needs max price across all viable crops
                 "pareto_score": 0.0,        # filled in below
                 "_raw_price_for_pareto": projected_price,
-                "rejection_reason": None
+                "rejection_reason": None,
+                "rejection_code": None,
+                "rejection_params": None
             })
             
         # ==========================================
@@ -2726,20 +2747,42 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
         rule_code = "NORMAL"
         action_title = f"Optimal Irrigation Prescribed for {crop.title()}"
+        # action_title_code / action_title_params let the frontend rebuild this heading in the
+        # farmer's own language (t('advisory.optimal_irrigation_prescribed.title', ...) etc. in
+        # Core_UI.html's translatedAdvisoryItem()); action_title itself stays as an English fallback.
+        action_title_code = "optimal_irrigation_prescribed"
+        action_title_params = {"crop": crop}
         status_class = "ok"
 
         # IMD Rain Override Logic
         if rain_prob_today > 60:
             rule_code = "RAIN_OVERRIDE"
             action_title = "Watering Disabled: Rain Expected"
+            action_title_code = "watering_disabled_rain"
+            action_title_params = {}
             status_class = "bad"
             req_liters = 0
             req_gallons = 0
 
+        # NOTE: VernacularTraceEngine's EXHAUSTIVE_22_LANG_TRANSLATION_TABLES only has entries for
+        # the R1_RAIN_POSTPONE/R2_HYPOXIA_GUARD-style rule codes, not "NORMAL" / "RAIN_OVERRIDE"
+        # (the only two rule_codes this call site ever produces) -- so generate_advisory_trace()
+        # silently fell through to its "Advisory Generated." placeholder for every real request,
+        # in every language. trace_code/trace_params below are the real, localizable replacement
+        # (advisory.trace.<code>.text in lang/*.json); `trace` is kept only as a fallback for any
+        # older client still reading the plain-English field.
         trace = VernacularTraceEngine.generate_advisory_trace(
             rule_code, lang, vwc=round(raw_moisture, 1), crop=crop.title(),
             liters=f"{req_liters:,}", area=str(land_size_ha), light=65000, rain_prob=rain_prob_today
         )
+        if rule_code == "RAIN_OVERRIDE":
+            trace_code = "trace.rain_override"
+            trace_params = {"rain_prob": rain_prob_today, "crop": crop.title()}
+            trace = f"Rain probability {rain_prob_today}% today -- irrigation for {crop.title()} is held back to avoid waterlogging."
+        else:
+            trace_code = "trace.normal"
+            trace_params = {"vwc": round(raw_moisture, 1), "crop": crop.title(), "liters": f"{req_liters:,}"}
+            trace = f"Soil moisture at {round(raw_moisture, 1)}% for {crop.title()}. {req_liters:,} liters prescribed for this cycle."
 
         # Generate Intelligent Advisories
         moisture_min, moisture_max = crop_targets.get('moisture', [30, 60])
@@ -2754,28 +2797,32 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             "risks": []
         }
 
-        # Instead of simple threshold, integrate ET0 and forecast
+        # Each advisory item carries a language-neutral `code` + `params` alongside its English
+        # title/text (kept as a fallback). The frontend's translatedAdvisoryItem() (Core_UI.html)
+        # looks up advisory.<code>.title / advisory.<code>.text in the active lang/*.json file and
+        # substitutes {param} tokens, so the whole decisions/risks/nutrients panel renders in the
+        # farmer's own language instead of raw backend English.
         moisture_deficit = moisture_min - raw_moisture
         if moisture_deficit > 0:
-            advisories["decisions"].append({"title": "Irrigate soon", "text": f"Moisture is {moisture_deficit:.1f}% below target. {req_gallons:,} gallons needed.", "cls": "ok", "tag": "Water"})
+            advisories["decisions"].append({"title": "Irrigate soon", "text": f"Moisture is {moisture_deficit:.1f}% below target. {req_gallons:,} gallons needed.", "cls": "ok", "tag": "Water", "code": "irrigate_soon", "params": {"deficit": round(moisture_deficit, 1), "gallons": req_gallons}})
         elif raw_moisture > moisture_max:
-            advisories["decisions"].append({"title": "Pause watering", "text": "Soil is supersaturated.", "cls": "bad", "tag": "Drain"})
+            advisories["decisions"].append({"title": "Pause watering", "text": "Soil is supersaturated.", "cls": "bad", "tag": "Drain", "code": "pause_watering_saturated", "params": {}})
         else:
-            advisories["decisions"].append({"title": "Moisture stable", "text": f"Current moisture matches ET0 consumption rate.", "cls": "blue", "tag": "Stable"})
+            advisories["decisions"].append({"title": "Moisture stable", "text": f"Current moisture matches ET0 consumption rate.", "cls": "blue", "tag": "Stable", "code": "moisture_stable", "params": {}})
 
         if tds_ppm > tds_max:
-            advisories["risks"].append({"title": "Salinity stress", "text": "High salt blocking nutrient uptake.", "cls": "warn", "tag": "Salt"})
-            advisories["nutrients"].append({"title": "Fertilizer pause", "text": "Do not add soluble fertilizer.", "cls": "bad", "tag": "Pause"})
+            advisories["risks"].append({"title": "Salinity stress", "text": "High salt blocking nutrient uptake.", "cls": "warn", "tag": "Salt", "code": "salinity_stress", "params": {}})
+            advisories["nutrients"].append({"title": "Fertilizer pause", "text": "Do not add soluble fertilizer.", "cls": "bad", "tag": "Pause", "code": "fertilizer_pause", "params": {}})
         elif tds_ppm < tds_min:
-            advisories["nutrients"].append({"title": "Feed soil", "text": "Nutrients depleted below baseline.", "cls": "ok", "tag": "Nutrition"})
-            
+            advisories["nutrients"].append({"title": "Feed soil", "text": "Nutrients depleted below baseline.", "cls": "ok", "tag": "Nutrition", "code": "feed_soil", "params": {}})
+
         if air_temp > 38:
-            advisories["risks"].append({"title": "Heat stress", "text": "High temp increases ET0 demand.", "cls": "warn", "tag": "Heat"})
+            advisories["risks"].append({"title": "Heat stress", "text": "High temp increases ET0 demand.", "cls": "warn", "tag": "Heat", "code": "heat_stress", "params": {}})
 
         if not advisories["risks"]:
-            advisories["risks"].append({"title": "No major alert", "text": "Current readings do not show a strong immediate risk.", "cls": "ok", "tag": "Clear"})
+            advisories["risks"].append({"title": "No major alert", "text": "Current readings do not show a strong immediate risk.", "cls": "ok", "tag": "Clear", "code": "no_major_alert", "params": {}})
         if not advisories["nutrients"]:
-            advisories["nutrients"].append({"title": "Nutrition is acceptable", "text": "Current nutrient concentration is within a useful range.", "cls": "ok", "tag": "Fit"})
+            advisories["nutrients"].append({"title": "Nutrition is acceptable", "text": "Current nutrient concentration is within a useful range.", "cls": "ok", "tag": "Fit", "code": "nutrition_acceptable", "params": {}})
 
         # Temporal Farm Scheduler
         pump_schedule = []
@@ -2784,16 +2831,20 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             total_minutes = int(req_liters / pump_capacity_lpm)
             
             # If a lot of water is needed, split between morning and evening
+            # reason_code / reason_params mirror the advisory pattern above -- the frontend's
+            # translatedScheduleReason() (Core_UI.html) localizes these via
+            # schedule.reason.<code> keys in lang/*.json, falling back to the raw English "reason"
+            # text for any older client.
             if total_minutes > 60:
-                pump_schedule.append({"time": "05:30", "duration_min": total_minutes // 2, "reason": "Morning cool period (ET0 min)", "status": "pending"})
-                pump_schedule.append({"time": "18:00", "duration_min": total_minutes - (total_minutes // 2), "reason": "Evening recovery period", "status": "pending"})
+                pump_schedule.append({"time": "05:30", "duration_min": total_minutes // 2, "reason": "Morning cool period (ET0 min)", "reason_code": "morning_cool_period", "reason_params": {}, "status": "pending"})
+                pump_schedule.append({"time": "18:00", "duration_min": total_minutes - (total_minutes // 2), "reason": "Evening recovery period", "reason_code": "evening_recovery_period", "reason_params": {}, "status": "pending"})
             else:
                 # If less than 60 mins, just do morning
-                pump_schedule.append({"time": "06:00", "duration_min": total_minutes, "reason": "Optimal morning window", "status": "pending"})
+                pump_schedule.append({"time": "06:00", "duration_min": total_minutes, "reason": "Optimal morning window", "reason_code": "optimal_morning_window", "reason_params": {}, "status": "pending"})
         elif rule_code == "RAIN_OVERRIDE":
-            pump_schedule.append({"time": "Any", "duration_min": 0, "reason": f"Cancelled due to {rain_prob_today}% rain probability", "status": "cancelled"})
+            pump_schedule.append({"time": "Any", "duration_min": 0, "reason": f"Cancelled due to {rain_prob_today}% rain probability", "reason_code": "cancelled_rain_probability", "reason_params": {"rain_prob": rain_prob_today}, "status": "cancelled"})
         else:
-            pump_schedule.append({"time": "Any", "duration_min": 0, "reason": "Soil moisture is optimal", "status": "standby"})
+            pump_schedule.append({"time": "Any", "duration_min": 0, "reason": "Soil moisture is optimal", "reason_code": "soil_moisture_optimal", "reason_params": {}, "status": "standby"})
 
         response_payload = {
             "status": "SUCCESS",
@@ -2810,9 +2861,13 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             "primary_decision": {
                 "action_code": rule_code,
                 "action_title": action_title,
+                "action_title_code": action_title_code,
+                "action_title_params": action_title_params,
                 "status_class": status_class,
                 "rule_triggered": rule_code,
                 "vernacular_trace": trace,
+                "trace_code": trace_code,
+                "trace_params": trace_params,
                 "water_req_liters": req_liters,
                 "water_req_gallons": req_gallons
             },
