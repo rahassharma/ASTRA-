@@ -3484,13 +3484,13 @@
       if (!areaHa || areaHa <= 0) return 'Enter a valid land size.';
 
       if (state.backendData && state.backendData.primary_decision && state.backendData.primary_decision.action_code === "RAIN_OVERRIDE") {
-        return `0 liters (IMD Rain Override Active) for ${nf(areaHa, 1)} hectare.`;
+        return `0 gallons (IMD Rain Override Active) for ${nf(areaHa, 1)} hectare.`;
       }
 
       if (state.backendData && state.backendData.agrometeorological_metrics && state.backendData.agrometeorological_metrics.water_req_liters !== undefined) {
         const totalLiters = state.backendData.agrometeorological_metrics.water_req_liters;
         const totalGallons = state.backendData.agrometeorological_metrics.water_req_gallons || (totalLiters / 3.785);
-        return `${nf(totalLiters)} liters today (~${nf(totalGallons)} gallons) for ${nf(areaHa, 1)} hectare (Engine Computed).`;
+        return `${nf(totalGallons)} gallons today (~${nf(totalLiters)} liters) for ${nf(areaHa, 1)} hectare (Engine Computed).`;
       }
 
       const d = state.data;
@@ -3502,7 +3502,7 @@
       if (d.light > 20000) litersPerSqM += 0.5;
       const totalLiters = areaHa * 10000 * litersPerSqM * crop.waterFactor;
       const totalGallons = totalLiters / 3.785;
-      return `${nf(totalLiters)} liters today (~${nf(totalGallons)} gallons) for ${nf(areaHa, 1)} hectare.`;
+      return `${nf(totalGallons)} gallons today (~${nf(totalLiters)} liters) for ${nf(areaHa, 1)} hectare.`;
     }
 
     function renderDashboard() {
@@ -3615,6 +3615,28 @@
 
       el('selectedCropBadgeDash').textContent = `Crop: ${state.selectedCrop}`;
 
+      // Live "is irrigation actually needed right now" signal, derived from the CURRENT
+      // moisture reading vs this crop's real target band -- not the old static per-crop
+      // waterFactor constant, which never changed no matter what the sensors said and could
+      // show "High" water need right next to a "Good water level" moisture tag.
+      let irrigationNeedLabel = 'Low', irrigationNeedCls = 'ok';
+      if (state.backendData && state.backendData.primary_decision) {
+        const gallonsNow = state.backendData.primary_decision.water_req_gallons;
+        if (state.backendData.primary_decision.action_code === 'RAIN_OVERRIDE' || gallonsNow === 0) {
+          irrigationNeedLabel = 'None (Rain / Saturated)'; irrigationNeedCls = 'ok';
+        } else if (gallonsNow > 0) {
+          const perHa = gallonsNow / Math.max(0.01, state.fieldAreaHa || 1);
+          irrigationNeedLabel = perHa > 4000 ? 'High' : perHa > 1500 ? 'Moderate' : 'Low';
+          irrigationNeedCls = perHa > 4000 ? 'bad' : perHa > 1500 ? 'warn' : 'ok';
+        }
+      } else if (state.data.moisture < crop.moisture[0]) {
+        const deficit = crop.moisture[0] - state.data.moisture;
+        irrigationNeedLabel = deficit > 15 ? 'High' : 'Moderate';
+        irrigationNeedCls = deficit > 15 ? 'bad' : 'warn';
+      } else if (state.data.moisture > crop.moisture[1]) {
+        irrigationNeedLabel = 'None (Saturated)'; irrigationNeedCls = 'ok';
+      }
+
       const sensorItems = [
         [t('label.air_temp', 'Air Temperature'), `${nf(state.data.airTemp, 1)}°C`, state.data.airTemp > 38 ? 'warn' : 'blue', state.data.airTemp > 38 ? t('tag.heat_stress', 'Heat stress') : t('tag.field_normal', 'Field normal')],
         [t('label.soil_temp', 'Soil Temperature'), `${nf(state.data.soilTemp, 1)}°C`, state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? 'warn' : 'ok', state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? t('tag.needs_attention', 'Needs attention') : t('tag.healthy_root', 'Healthy root zone')],
@@ -3622,7 +3644,7 @@
         [t('label.soil_moisture', 'Soil Moisture'), `${nf(state.data.moisture, 1)}%`, state.data.moisture < crop.moisture[0] ? 'warn' : state.data.moisture > crop.moisture[1] ? 'bad' : 'ok', state.data.moisture < crop.moisture[0] ? t('tag.dry_soil', 'Dry soil') : state.data.moisture > crop.moisture[1] ? t('tag.wet_soil', 'Wet soil') : t('tag.good_water', 'Good water level')],
         [t('badge.tds', 'TDS'), `${nf(state.data.tds, 0)} ppm`, state.data.tds > crop.tds[1] ? 'bad' : state.data.tds < crop.tds[0] ? 'blue' : 'ok', state.data.tds > crop.tds[1] ? t('tag.high_salt', 'High salt pressure') : state.data.tds < crop.tds[0] ? t('tag.low_nutrients', 'Low nutrients') : t('tag.acceptable', 'Acceptable')],
         [t('label.sunlight', 'Sunlight'), `${nf(state.data.light / 1000, 1)}k lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? t('tag.low_exposure', 'Low exposure') : t('tag.good_exposure', 'Good exposure')],
-        [t('label.water_need', 'Water Need'), `${crop.waterFactor >= 1.25 ? 'High' : crop.waterFactor >= 1 ? 'Moderate' : 'Low'}`, 'blue', t('tag.crop_load', 'Crop load')],
+        [t('label.water_need', 'Irrigation Need Now'), irrigationNeedLabel, irrigationNeedCls, t('tag.crop_load', 'Live vs crop target')],
         [t('label.maturity_progress', 'Maturity Progress'), `${nf((state.cropAgeDays / crop.maturityDays) * 100, 0)}%`, 'ok', t('tag.growth_tracking', 'Growth tracking')]
       ];
       el('sensorGrid').innerHTML = sensorItems.map(([label, value, cls, tag]) => `

@@ -1303,6 +1303,48 @@ class PenmanMonteithEngine:
         }
 
 # ==================================================================================================
+# MODULE 4B: REAL-TIME EVAPORATION-SPEED MODEL
+# ==================================================================================================
+
+def _evaporation_speed_multiplier(current_moisture: float, moisture_min: float, moisture_max: float,
+                                   humidity: float, soil_temp: float, air_temp: float,
+                                   light_lux: float) -> float:
+    """Internal-only composite factor that scales the ET0-based water requirement to real,
+    current field conditions instead of weather alone. Blends BOTH moisture readings (soil
+    moisture + air humidity), BOTH temperature readings (soil + air), and light intensity.
+    Deliberately NOT attached to any API response field and NOT shown in the UI -- callers
+    only ever see the final liters/gallons figure it produces, never this multiplier itself.
+    """
+    # 1) Soil moisture adequacy -- this is the fix for "why is water need high at good water
+    #    level": already-wet soil needs far less top-up than dry soil under identical weather.
+    #    At moisture_min (dry edge of the crop's target band) the factor is ~1.0 (full ET0
+    #    demand); at moisture_max (top of the band) it tapers down to a small top-up; above
+    #    the band (saturated/waterlogged) it bottoms out near-zero.
+    band = max(1.0, moisture_max - moisture_min)
+    moisture_adequacy = 1.0 - (current_moisture - moisture_min) / band
+    moisture_adequacy = max(0.15, min(1.3, moisture_adequacy))
+
+    # 2) Air humidity ("the other" moisture reading) -- drier air increases the vapor pressure
+    #    deficit and pulls moisture out of the soil faster.
+    humidity_factor = max(0.85, min(1.25, 1.25 - (humidity / 100.0) * 0.5))
+
+    # 3) Combined soil + air temperature -- a warmer field (root zone AND ambient) evaporates
+    #    faster; both readings are averaged rather than using either alone.
+    avg_temp = (soil_temp + air_temp) / 2.0
+    temp_factor = max(0.75, min(1.35, 1.0 + (avg_temp - 25.0) * 0.02))
+
+    # 4) Light intensity -- more direct sun drives faster evaporation. Treat 0/missing lux as
+    #    "no data" -> neutral (1.0), never as "zero sun", since the BH1750 sensor is currently
+    #    disabled on the firmware and always reports 0.
+    if light_lux and light_lux > 0:
+        light_factor = max(0.85, min(1.3, 0.85 + (light_lux / 100000.0) * 0.3))
+    else:
+        light_factor = 1.0
+
+    multiplier = moisture_adequacy * humidity_factor * temp_factor * light_factor
+    return max(0.2, min(2.0, multiplier))
+
+# ==================================================================================================
 # MODULE 5: ASTRAMANDIECONOMICS — 36 INDIAN STATES/UTS AGMARKNET TRADE ENGINE
 # ==================================================================================================
 
@@ -2452,6 +2494,11 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             # saw real soil temperature at all. Fixed as part of the hard-filter rework below.
             soil_temp = self._parse_bounded_float(payload, 'soil_temp', 21.0, -10.0, 55.0)
             humidity = self._parse_bounded_float(payload, 'humidity', 64.0, 0.0, 100.0)
+            # light_lux: BH1750 is currently disabled on the firmware (always reports 0) --
+            # 0/missing is treated as "no light data" (neutral), never as "zero sun", by the
+            # evaporation-speed model below. Once the sensor is re-enabled this starts adjusting
+            # the water requirement automatically, no other code changes needed.
+            light_lux = self._parse_bounded_float(payload, 'light_lux', 0.0, 0.0, 200000.0)
             land_size_ha = self._parse_bounded_float(payload, 'land_size_ha', 1.0, 0.01, 10000.0)
         except ValueError as e:
             self._send_json_error(400, str(e))
@@ -2526,8 +2573,19 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
         # Profitability matrix moved below IMD calculation
 
-        # Base water requirement from ET0
-        req_liters = int(pm_res["et0_mm_day"] * 10000 * land_size_ha * 0.75)
+        # Base water requirement from ET0, then scaled by a real-time evaporation-speed factor
+        # (soil moisture + air humidity + soil temp + air temp + light) so the figure actually
+        # drops when the field is already wet, instead of tracking weather/ET0 alone regardless
+        # of current moisture. The multiplier itself is intentionally never exposed via the API
+        # or shown in the UI -- only the resulting liters/gallons number is.
+        _moisture_min_for_water, _moisture_max_for_water = crop_targets.get('moisture', [30, 60])
+        _evap_speed_multiplier = _evaporation_speed_multiplier(
+            raw_moisture, _moisture_min_for_water, _moisture_max_for_water,
+            humidity, soil_temp, air_temp, light_lux
+        )
+        et0_base_liters = pm_res["et0_mm_day"] * 10000 * land_size_ha * 0.75
+        req_liters = int(max(0.0, et0_base_liters * _evap_speed_multiplier))
+        req_gallons = int(req_liters * 0.264172)
         
         # 3. IMD Weather & Actionable Insights
         imd_forecast_days = []
@@ -2676,6 +2734,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             action_title = "Watering Disabled: Rain Expected"
             status_class = "bad"
             req_liters = 0
+            req_gallons = 0
 
         trace = VernacularTraceEngine.generate_advisory_trace(
             rule_code, lang, vwc=round(raw_moisture, 1), crop=crop.title(),
@@ -2698,7 +2757,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         # Instead of simple threshold, integrate ET0 and forecast
         moisture_deficit = moisture_min - raw_moisture
         if moisture_deficit > 0:
-            advisories["decisions"].append({"title": "Irrigate soon", "text": f"Moisture is {moisture_deficit:.1f}% below target. {req_liters}L needed.", "cls": "ok", "tag": "Water"})
+            advisories["decisions"].append({"title": "Irrigate soon", "text": f"Moisture is {moisture_deficit:.1f}% below target. {req_gallons:,} gallons needed.", "cls": "ok", "tag": "Water"})
         elif raw_moisture > moisture_max:
             advisories["decisions"].append({"title": "Pause watering", "text": "Soil is supersaturated.", "cls": "bad", "tag": "Drain"})
         else:
@@ -2754,13 +2813,14 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 "status_class": status_class,
                 "rule_triggered": rule_code,
                 "vernacular_trace": trace,
-                "water_req_liters": req_liters
+                "water_req_liters": req_liters,
+                "water_req_gallons": req_gallons
             },
             "agrometeorological_metrics": {
                 "et0_mm_day": pm_res["et0_mm_day"],
                 "radiation_ra_mj": pm_res["extraterrestrial_ra_mj"],
                 "water_req_liters": req_liters,
-                "water_req_gallons": int(req_liters * 0.264172),
+                "water_req_gallons": req_gallons,
                 "vpd_kpa": pm_res["vapor_pressure_deficit_vpd_kpa"],
                 "cwsi_index": 0.28
             },
