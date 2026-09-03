@@ -7,7 +7,7 @@ All four imd_* scripts import from this file.
 # --- REPLACE THESE THREE VALUES ---
 IMD_EMAIL    = "rahas.sudan0@gmail.com"
 IMD_PASSWORD = "rahas452010"
-IMD_API_KEY  = "1f7098c3c499fd7bd69e0c6ce6b1dc88f0f93a24a2d70f33ae36a77a5ad639ab"   # from the IMD console
+IMD_API_KEY  = "33e1b17204cd7e2f3fb0191368372fbea09ac203f714a5173836cc2c01d666cc"   # from the IMD console
 
 # --- Leave the rest alone ---
 import os
