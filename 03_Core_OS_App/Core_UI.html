@@ -1013,16 +1013,12 @@
                 <option value="5" selected>5 days</option>
                 <option value="6">6 days</option>
                 <option value="7">7 days</option>
+                <option value="test">1 Reading (TESTING ONLY)</option>
               </select>
-              <div class="list-item" style="margin-top:10px; border:1px solid #f59e0b; border-radius:8px; background:#fffbeb;">
+              <div class="list-item" id="singleReadingTestModeWarning" hidden style="margin-top:10px; border:1px solid #f59e0b; border-radius:8px; background:#fffbeb;">
                 <div>
-                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
-                    <input type="checkbox" id="singleReadingTestModeCheckbox" style="margin-top:3px;">
-                    <span>
-                      <strong style="color:#b45309;">!! Only For Testing Purposes ONLY !!</strong><br>
-                      <span style="font-size:12px; color:#92400e;">Single Reading Mode -- unlocks sowing recommendations after just ONE real sensor reading instead of the full configured multi-day profiling window. Uses real device data, but skips the averaging that makes recommendations reliable. Never use this for an actual farmer's field.</span>
-                    </span>
-                  </label>
+                  <strong style="color:#b45309;">!! Only For Testing Purposes ONLY !!</strong><br>
+                  <span style="font-size:12px; color:#92400e;">Single Reading Mode unlocks sowing recommendations after just ONE real sensor reading instead of a full multi-day profiling window. Uses real device data, but skips the averaging that makes recommendations reliable. Never use this for an actual farmer's field.</span>
                 </div>
               </div>
               <div class="list-item">
@@ -3187,8 +3183,8 @@
     function renderSetup() {
       renderBackendStatus();
       el('deviceNameInput').value = state.deviceName;
-      el('analysisDaysSelect').value = String(state.analysisTargetDays);
-      if (el('singleReadingTestModeCheckbox')) el('singleReadingTestModeCheckbox').checked = !!state.singleReadingTestMode;
+      el('analysisDaysSelect').value = state.singleReadingTestMode ? 'test' : String(state.analysisTargetDays);
+      if (el('singleReadingTestModeWarning')) el('singleReadingTestModeWarning').hidden = !state.singleReadingTestMode;
       el('setupLandSizeInput').value = state.fieldAreaHa;
       el('supabaseUrlInput').value = state.integrations.supabaseUrl;
       el('supabaseKeyInput').value = state.integrations.supabaseKey;
@@ -3250,9 +3246,16 @@
         : state.analysisHistory.length;
       const currentDayNumber = Math.min(Math.floor(totalReadings / 25) + 1, Math.max(state.analysisTargetDays, 1));
       const readingInDay = totalReadings - Math.floor(totalReadings / 25) * 25;
-      el('analysisRing').innerHTML = progressRingMarkup(percent, `Day ${currentDayNumber} / ${state.analysisTargetDays}`, 'days analysed');
-      if (el('analysisReadingCountText')) {
-        el('analysisReadingCountText').textContent = `Reading ${readingInDay}/25 (Day ${currentDayNumber})`;
+      if (state.singleReadingTestMode) {
+        el('analysisRing').innerHTML = progressRingMarkup(Math.min(totalReadings, 1) * 100, 'TEST', 'single reading');
+        if (el('analysisReadingCountText')) {
+          el('analysisReadingCountText').textContent = `Reading ${Math.min(totalReadings, 1)}/1 (Single Reading Mode)`;
+        }
+      } else {
+        el('analysisRing').innerHTML = progressRingMarkup(percent, `Day ${currentDayNumber} / ${state.analysisTargetDays}`, 'days analysed');
+        if (el('analysisReadingCountText')) {
+          el('analysisReadingCountText').textContent = `Reading ${readingInDay}/25 (Day ${currentDayNumber})`;
+        }
       }
 
       if (analysisCountdownTimer) {
@@ -3655,8 +3658,16 @@
     el('openDashboardBtn').addEventListener('click', () => navigateTo('dashboard'));
     el('resetBtnTop').addEventListener('click', resetPrompt);
     el('connectSetupBtn').addEventListener('click', connectDevice);
-    el('analysisDaysSelect').addEventListener('change', e => { state.analysisTargetDays = parseInt(e.target.value, 10); saveState(); render(); });
-    if (el('singleReadingTestModeCheckbox')) el('singleReadingTestModeCheckbox').addEventListener('change', e => { state.singleReadingTestMode = e.target.checked; saveState(); render(); });
+    el('analysisDaysSelect').addEventListener('change', e => {
+      if (e.target.value === 'test') {
+        state.singleReadingTestMode = true;
+      } else {
+        state.singleReadingTestMode = false;
+        state.analysisTargetDays = parseInt(e.target.value, 10);
+      }
+      saveState();
+      render();
+    });
     el('setupLandSizeInput').addEventListener('input', e => { const v = parseFloat(e.target.value); state.fieldAreaHa = isNaN(v) ? state.fieldAreaHa : v; saveState(); });
     el('connectSupabaseBtn').addEventListener('click', connectSupabase);
     el('syncSupabaseBtn').addEventListener('click', () => saveWorkflowToSupabase(true));
