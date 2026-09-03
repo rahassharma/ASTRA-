@@ -1006,10 +1006,25 @@
                 </div>
               </div>
               <select id="analysisDaysSelect">
+                <option value="1">1 day</option>
+                <option value="2">2 days</option>
                 <option value="3">3 days</option>
+                <option value="4">4 days</option>
                 <option value="5" selected>5 days</option>
+                <option value="6">6 days</option>
                 <option value="7">7 days</option>
               </select>
+              <div class="list-item" style="margin-top:10px; border:1px solid #f59e0b; border-radius:8px; background:#fffbeb;">
+                <div>
+                  <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
+                    <input type="checkbox" id="singleReadingTestModeCheckbox" style="margin-top:3px;">
+                    <span>
+                      <strong style="color:#b45309;">!! Only For Testing Purposes ONLY !!</strong><br>
+                      <span style="font-size:12px; color:#92400e;">Single Reading Mode -- unlocks sowing recommendations after just ONE real sensor reading instead of the full configured multi-day profiling window. Uses real device data, but skips the averaging that makes recommendations reliable. Never use this for an actual farmer's field.</span>
+                    </span>
+                  </label>
+                </div>
+              </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.analysis.land.label">Land size for prediction</h4>
@@ -1824,6 +1839,7 @@
       deviceName: '',
       analysisTargetDays: 5,
       analysisDaysDone: 0,
+      singleReadingTestMode: false,
       analysisHistory: [],
       liveHistory: [],
       selectedCrop: '',
@@ -1881,6 +1897,11 @@
       queueSupabaseSync();
     }
 
+    function isAnalysisReady() {
+      // Single Reading Mode (TESTING ONLY) needs just 1 real reading; normal mode needs
+      // the farmer-configured number of full profiling days.
+      return state.singleReadingTestMode ? state.analysisDaysDone >= 1 : state.analysisDaysDone >= state.analysisTargetDays;
+    }
     function el(id) { return document.getElementById(id); }
     function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
     function nf(v, digits = 0) { return new Intl.NumberFormat('en-IN', { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v); }
@@ -2167,7 +2188,7 @@
           openModal('Setup incomplete', 'Connect the device and confirm setup before starting initial soil mode.');
           return;
         }
-        if (page === 'recommendations' && state.analysisDaysDone < state.analysisTargetDays) {
+        if (page === 'recommendations' && !isAnalysisReady()) {
           openModal('Analysis still running', 'Collect the required number of setup days before opening sowing recommendations.');
           return;
         }
@@ -2524,7 +2545,7 @@
         openModal('Device not connected', 'Connect the live BLE device before initial soil mode can collect data.');
         return;
       }
-      if (state.analysisDaysDone >= state.analysisTargetDays) {
+      if (isAnalysisReady()) {
         openModal('Analysis complete', 'The initial soil analysis already has enough readings. Open the crop selection page next.');
         return;
       }
@@ -3144,6 +3165,7 @@
       renderBackendStatus();
       el('deviceNameInput').value = state.deviceName;
       el('analysisDaysSelect').value = String(state.analysisTargetDays);
+      if (el('singleReadingTestModeCheckbox')) el('singleReadingTestModeCheckbox').checked = !!state.singleReadingTestMode;
       el('setupLandSizeInput').value = state.fieldAreaHa;
       el('supabaseUrlInput').value = state.integrations.supabaseUrl;
       el('supabaseKeyInput').value = state.integrations.supabaseKey;
@@ -3203,7 +3225,7 @@
       el('analysisRing').innerHTML = progressRingMarkup(percent, `${state.analysisDaysDone}/${state.analysisTargetDays}`, 'days analysed');
 
       const profile = getAnalysisProfile();
-      const ready = state.analysisDaysDone >= state.analysisTargetDays;
+      const ready = isAnalysisReady();
       const autoOn = !!analysisSampleTimer;
       if (el('autoSampleStatusText')) {
         el('autoSampleStatusText').textContent = autoOn
@@ -3213,6 +3235,7 @@
       if (el('analysisStartCollectionBtn')) el('analysisStartCollectionBtn').disabled = autoOn;
       if (el('analysisStopCollectionBtn')) el('analysisStopCollectionBtn').disabled = !autoOn;
       el('analysisSummaryList').innerHTML = `
+        ${state.singleReadingTestMode ? `<div class="list-item" style="border:1px solid #f59e0b; background:#fffbeb;"><div><h4 style="color:#b45309;">!! Only For Testing Purposes ONLY !!</h4><p style="color:#92400e;">Single Reading Mode is ON -- recommendations below are based on one reading, not the full profiling window. Turn this off on the Setup page for a real session.</p></div><span class="badge warn">TEST MODE</span></div>` : ''}
         <div class="list-item"><div><h4>Status</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? 'Ready' : t('badge.running', 'Running')}</span></div>
         <div class="list-item"><div><h4>Average moisture</h4><p>${nf(profile.moisture, 1)}% during setup window.</p></div><span class="badge blue">Baseline</span></div>
         <div class="list-item"><div><h4>Average salinity load</h4><p>${nf(profile.tds, 0)} ppm across current samples.</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">TDS</span></div>
@@ -3584,6 +3607,7 @@
     el('resetBtnTop').addEventListener('click', resetPrompt);
     el('connectSetupBtn').addEventListener('click', connectDevice);
     el('analysisDaysSelect').addEventListener('change', e => { state.analysisTargetDays = parseInt(e.target.value, 10); saveState(); render(); });
+    if (el('singleReadingTestModeCheckbox')) el('singleReadingTestModeCheckbox').addEventListener('change', e => { state.singleReadingTestMode = e.target.checked; saveState(); render(); });
     el('setupLandSizeInput').addEventListener('input', e => { const v = parseFloat(e.target.value); state.fieldAreaHa = isNaN(v) ? state.fieldAreaHa : v; saveState(); });
     el('connectSupabaseBtn').addEventListener('click', connectSupabase);
     el('syncSupabaseBtn').addEventListener('click', () => saveWorkflowToSupabase(true));
