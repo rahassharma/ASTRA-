@@ -2456,9 +2456,32 @@
     const BLE_CHAR_HUMIDITY = '12345678-1234-5678-1234-56781234567c';
     const BLE_CHAR_AIR_TEMP = '12345678-1234-5678-1234-56781234567d';
     const BLE_CHAR_LIGHT = '12345678-1234-5678-1234-56781234567e';
+    // Relay control -- WRITABLE. This browser is the only thing that can reach BOTH the
+    // Arduino (over BLE, no field internet needed) and the Render backend (over this
+    // phone's own cellular/WiFi data), so it's the bridge that turns WATERING_ENGINE's
+    // decision into an actual GATT write. Never touched by the backend itself.
+    const BLE_CHAR_RELAY = '12345678-1234-5678-1234-56781234567f';
     const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
 
-    const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null };
+    const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null, relayState: null };
+
+    async function writeRelayIfNeeded(desiredOn) {
+      // desiredOn is null when the backend hasn't made a decision yet -- leave the
+      // relay alone rather than guessing. Only ever writes when connected AND the
+      // desired state actually differs from what we last successfully wrote, so this
+      // never spams the GATT link.
+      if (desiredOn === null || desiredOn === undefined) return;
+      if (!webBle.connected || !webBle.chars.relay) return;
+      if (webBle.relayState === desiredOn) return;
+      try {
+        await webBle.chars.relay.writeValue(new Uint8Array([desiredOn ? 1 : 0]));
+        webBle.relayState = desiredOn;
+      } catch (e) {
+        console.warn('Relay BLE write failed:', e);
+        // Leave webBle.relayState untouched -- we don't know if it actually applied,
+        // so the next poll will simply try again rather than assuming success.
+      }
+    }
 
     function webBluetoothSupported() {
       return !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
@@ -2479,6 +2502,7 @@
       webBle.connected = false;
       webBle.server = null;
       webBle.chars = {};
+      webBle.relayState = null;  // unknown -- firmware itself fails safe to OFF on its own too
       if (webBle.readTimer) { clearInterval(webBle.readTimer); webBle.readTimer = null; }
       deviceLive.connected = false;
       deviceLive.stale = false;
@@ -2521,6 +2545,15 @@
       webBle.chars.humidity = await service.getCharacteristic(BLE_CHAR_HUMIDITY);
       webBle.chars.airTemp = await service.getCharacteristic(BLE_CHAR_AIR_TEMP);
       webBle.chars.light = await service.getCharacteristic(BLE_CHAR_LIGHT);
+      try {
+        webBle.chars.relay = await service.getCharacteristic(BLE_CHAR_RELAY);
+      } catch (e) {
+        // Older firmware without the relay characteristic yet -- degrade gracefully,
+        // sensor reading still works, relay control just won't be available.
+        console.warn('Relay characteristic not found on this device:', e);
+        webBle.chars.relay = null;
+      }
+      webBle.relayState = null;  // unknown again on every fresh connect
       webBle.connected = true;
       await webBleReadLoop();
       if (webBle.readTimer) clearInterval(webBle.readTimer);
@@ -2680,6 +2713,13 @@
         if (res.ok) wateringStatus = await res.json();
       } catch (e) {
         console.warn('watering decision poll failed:', e);
+      }
+      // Mirror the engine's decision onto the physical relay over BLE. This is the one
+      // place an irrigation decision actually becomes a hardware signal -- see the
+      // BLE_CHAR_RELAY comment above for why the browser, not the backend, has to be
+      // the one doing this write.
+      if (wateringStatus && wateringStatus.last_decision) {
+        writeRelayIfNeeded(wateringStatus.last_decision.should_water);
       }
       renderWatering();
     }
