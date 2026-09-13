@@ -869,6 +869,24 @@
 
 <body>
 
+  <div id="loginScreen" class="hidden" style="min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;">
+    <div class="card" style="max-width:420px; width:100%;">
+      <div class="brand" style="margin-bottom:18px;">
+        <div class="logo">S</div>
+        <div>
+          <h1 style="margin:0;" data-i18n="header.title">SoilSense</h1>
+          <p class="muted" style="margin:4px 0 0;" data-i18n="auth.tagline">Sign in to access your field data</p>
+        </div>
+      </div>
+      <div class="list">
+        <input id="authEmailInput" type="email" autocomplete="username" placeholder="Email" />
+        <input id="authPasswordInput" type="password" autocomplete="current-password" placeholder="Password" />
+        <p id="authStatusText" class="muted" style="min-height:20px;"></p>
+        <button class="btn" id="authSignInBtn" data-i18n="auth.btn.sign_in">Sign In</button>
+        <button class="ghost-btn" id="authSignUpBtn" data-i18n="auth.btn.sign_up">Create Account</button>
+      </div>
+    </div>
+  </div>
 
   <div class="app">
     <aside class="sidebar glass">
@@ -1045,18 +1063,8 @@
 
         <div class="grid-2">
           <div class="card">
-            <h3 data-i18n="setup.supabase.conn">Supabase connection</h3>
+            <h3 data-i18n="setup.supabase.cloud">Cloud sync</h3>
             <div class="list" style="margin-top:14px;">
-              <input id="supabaseUrlInput" placeholder="Supabase project URL" />
-              <input id="supabaseKeyInput" placeholder="Supabase anon/public key" />
-              <div class="list-item">
-                <div>
-                  <h4 data-i18n="setup.supabase.cloud">Supabase Cloud DB</h4>
-                  <p id="supabaseStatusText">Not connected. Enter your Supabase Project URL and Anon/Public Key below to
-                    sync field data to the cloud for research.</p>
-                </div>
-                <span class="badge warn" id="supabaseStatusBadge">Pending</span>
-              </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.workflow.sync">Workflow sync status</h4>
@@ -1064,8 +1072,8 @@
                 </div>
                 <span class="badge blue" id="supabaseSyncBadge">Local</span>
               </div>
-              <button class="btn" id="connectSupabaseBtn">Connect Supabase</button>
               <button class="ghost-btn" id="syncSupabaseBtn">Sync Workflow Now</button>
+              <button class="ghost-btn" id="logoutBtn" data-i18n="auth.btn.log_out">Log Out</button>
             </div>
           </div>
 
@@ -1931,6 +1939,7 @@
 
     const defaultState = {
       version: 1,
+      loggedIn: false,
       page: 'startup',
       onboardingComplete: false,
       connected: false,
@@ -2178,22 +2187,94 @@
     }
 
 
-    async function connectSupabase() {
-      const url = el('supabaseUrlInput').value.trim();
-      const key = el('supabaseKeyInput').value.trim();
-      if (!url || !key) {
-        openModal(t('modal.supabase_missing.title', 'Supabase details missing'), t('modal.supabase_missing.body', 'Enter the Supabase project URL and anon/public key first.'));
-        return;
+    // ---- Real login (email/password against Supabase Auth) ----
+    // The farmer never sees Supabase mentioned anywhere -- URL and the publishable
+    // (anon-equivalent) key are hardcoded here, not typed in by the user. This key is
+    // designed by Supabase to be safe in client-side code: it can't bypass the Row
+    // Level Security policies set up on the soilsense_workflows table, so exposing it
+    // here is the intended, standard way to use it -- not a shortcut or a risk.
+    const SUPABASE_URL = 'https://bwempleyqjylhkcxjqfv.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_4LQ44yN5qMORxVc6T97_iw_c2qGLc-u';
+
+    function setAuthStatus(msg) {
+      const node = el('authStatusText');
+      if (node) node.textContent = msg || '';
+    }
+
+    async function supabaseAuthRequest(path, body) {
+      const res = await fetch(`${SUPABASE_URL}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY },
+        body: JSON.stringify(body)
+      });
+      let data = null;
+      try { data = await res.json(); } catch (e) { /* non-JSON error body, data stays null */ }
+      if (!res.ok) {
+        const msg = (data && (data.error_description || data.msg || data.error)) || `Request failed (HTTP ${res.status})`;
+        throw new Error(msg);
       }
-      try {
-        await fetch(`${url.replace(/\/$/, '')}/auth/v1/health`, { headers: { apikey: key } });
-      } catch (error) {
-        openModal(t('modal.supabase_test_note.title', 'Supabase test note'), t('modal.supabase_test_note.body', 'The connection test could not complete in this environment. The credentials were still saved so you can open the file in a normal browser and test again.'));
-      }
-      state.integrations.supabaseUrl = url;
-      state.integrations.supabaseKey = key;
+      return data;
+    }
+
+    async function applySupabaseSession(session) {
+      state.integrations.supabaseUrl = SUPABASE_URL;
+      state.integrations.supabaseKey = SUPABASE_ANON_KEY;
       state.integrations.supabaseConnected = true;
+      state.integrations.supabaseUserId = session.user.id;
+      state.integrations.supabaseAccessToken = session.access_token;
       state.integrations.supabaseSyncState = 'Ready';
+      state.loggedIn = true;
+      try {
+        await loadWorkflowFromSupabase();
+      } catch (e) {
+        // No prior cloud data for this account yet, or the load failed -- not fatal,
+        // the farmer just starts fresh locally and the next save creates their row.
+        console.warn('loadWorkflowFromSupabase failed (continuing with local state):', e);
+      }
+      saveState();
+      render();
+    }
+
+    async function handleSignIn() {
+      const email = (el('authEmailInput').value || '').trim();
+      const password = el('authPasswordInput').value || '';
+      if (!email || !password) { setAuthStatus(t('auth.error.missing', 'Enter your email and password.')); return; }
+      setAuthStatus(t('auth.status.signing_in', 'Signing in...'));
+      try {
+        const session = await supabaseAuthRequest('/auth/v1/token?grant_type=password', { email, password });
+        await applySupabaseSession(session);
+      } catch (e) {
+        setAuthStatus(e.message || t('auth.error.sign_in_failed', 'Sign in failed.'));
+      }
+    }
+
+    async function handleSignUp() {
+      const email = (el('authEmailInput').value || '').trim();
+      const password = el('authPasswordInput').value || '';
+      if (!email || !password) { setAuthStatus(t('auth.error.missing', 'Enter your email and password.')); return; }
+      if (password.length < 6) { setAuthStatus(t('auth.error.password_short', 'Password must be at least 6 characters.')); return; }
+      setAuthStatus(t('auth.status.creating_account', 'Creating account...'));
+      try {
+        const result = await supabaseAuthRequest('/auth/v1/signup', { email, password });
+        if (result && result.access_token) {
+          // "Confirm email" is off -- Supabase hands back a live session immediately.
+          await applySupabaseSession(result);
+        } else {
+          // "Confirm email" is on (or Supabase otherwise withheld a session) -- account
+          // exists but needs the confirmation link clicked before it can sign in.
+          setAuthStatus(t('auth.status.check_email', 'Account created. Check your email to confirm it, then sign in.'));
+        }
+      } catch (e) {
+        setAuthStatus(e.message || t('auth.error.sign_up_failed', 'Sign up failed.'));
+      }
+    }
+
+    function logout() {
+      state.loggedIn = false;
+      state.integrations.supabaseUserId = '';
+      state.integrations.supabaseAccessToken = '';
+      state.integrations.supabaseConnected = false;
+      state.integrations.supabaseSyncState = 'Local';
       saveState();
       render();
     }
@@ -3382,8 +3463,6 @@
       el('analysisDaysSelect').value = state.singleReadingTestMode ? 'test' : String(state.analysisTargetDays);
       if (el('singleReadingTestModeWarning')) el('singleReadingTestModeWarning').hidden = !state.singleReadingTestMode;
       el('setupLandSizeInput').value = state.fieldAreaHa;
-      el('supabaseUrlInput').value = state.integrations.supabaseUrl;
-      el('supabaseKeyInput').value = state.integrations.supabaseKey;
 
       el('setupConnectionText').textContent = state.connected
         ? `${state.deviceName || t('device.default_name', 'Field Sensor Unit')} ${t('setup.connected_ble', 'is connected over BLE')}${deviceLive.ageSeconds != null ? ` -- ${t('setup.last_reading', 'last reading')} ${nf(deviceLive.ageSeconds, 0)}${t('unit.seconds_short', 's')} ${t('setup.ago', 'ago')}` : ''}.`
@@ -3391,11 +3470,6 @@
       el('setupConnectionBadge').textContent = state.connected ? (deviceLive.stale ? t('badge.stale', 'Stale') : t('badge.connected', 'Connected')) : t('badge.offline', 'Offline');
       el('setupConnectionBadge').className = `badge ${state.connected ? (deviceLive.stale ? 'warn' : 'ok') : 'warn'}`;
 
-      el('supabaseStatusText').textContent = state.integrations.supabaseConnected
-        ? t('setup.supabase.connected', 'Supabase credentials saved and cloud mode is enabled.')
-        : t('setup.supabase.not_connected', 'Supabase is not connected yet.');
-      el('supabaseStatusBadge').textContent = state.integrations.supabaseConnected ? t('badge.connected', 'Connected') : t('badge.pending', 'Pending');
-      el('supabaseStatusBadge').className = `badge ${state.integrations.supabaseConnected ? 'ok' : 'warn'}`;
       // supabaseSyncState is an internal enum stored in English ('Local'/'Ready'/'Loaded'/'Synced'/
       // 'Sync failed'); translatedSyncState() maps it to a display label without touching the stored value.
       const translatedSyncState = (v) => ({
@@ -3873,6 +3947,16 @@
 
     function render() {
       saveState();
+      const loginScreenEl = el('loginScreen');
+      const appEl = document.querySelector('.app');
+      if (!state.loggedIn) {
+        if (loginScreenEl) loginScreenEl.classList.remove('hidden');
+        if (appEl) appEl.classList.add('hidden');
+        return;
+      } else {
+        if (loginScreenEl) loginScreenEl.classList.add('hidden');
+        if (appEl) appEl.classList.remove('hidden');
+      }
       applyLanguageMeta();
       renderPages();
       buildSidebarNav();
@@ -3915,11 +3999,10 @@
       render();
     });
     el('setupLandSizeInput').addEventListener('input', e => { const v = parseFloat(e.target.value); state.fieldAreaHa = isNaN(v) ? state.fieldAreaHa : v; saveState(); });
-    el('connectSupabaseBtn').addEventListener('click', connectSupabase);
     el('syncSupabaseBtn').addEventListener('click', () => saveWorkflowToSupabase(true));
-    // Persist Supabase credentials as user types so render() doesn't wipe them
-    el('supabaseUrlInput').addEventListener('input', e => { state.integrations.supabaseUrl = e.target.value; saveState(); });
-    el('supabaseKeyInput').addEventListener('input', e => { state.integrations.supabaseKey = e.target.value; saveState(); });
+    el('logoutBtn').addEventListener('click', logout);
+    el('authSignInBtn').addEventListener('click', handleSignIn);
+    el('authSignUpBtn').addEventListener('click', handleSignUp);
 
     el('toPlacementBtn').addEventListener('click', () => navigateTo('placement'));
     el('backToSetupBtn').addEventListener('click', () => navigateTo('setup', true));
