@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">ASTRA - Soil Sense</string>
+
+    <!-- ══════════════════════════════════════════════════════════════════════
+         EDIT THESE TWO LINES ONLY -- everything else in this project is ready
+         to build as-is. Put your real Render URL below (the same one that
+         already serves Core_UI.html and /manifest.json).
+         ══════════════════════════════════════════════════════════════════════ -->
+    <string name="launch_url">https://REPLACE-WITH-YOUR-RENDER-URL.onrender.com/</string>
+    <string name="host_name">REPLACE-WITH-YOUR-RENDER-URL.onrender.com</string>
+</resources>

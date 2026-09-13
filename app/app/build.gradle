@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.astra.soilsense'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.astra.soilsense"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    // Google's official Trusted Web Activity helper library -- wraps Core_UI.html
+    // (served by astra_backend.py on Render) inside real Chrome with no address bar,
+    // so navigator.bluetooth keeps working exactly as it does in the browser today.
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

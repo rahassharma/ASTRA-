@@ -2255,6 +2255,35 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
+        # ── PWA/TWA static assets (manifest, icons, Digital Asset Links) ───────
+        # Served here (not through KNOWN_GET_API_ROUTES, which is JSON-only) so the
+        # Android Trusted Web Activity export can find them at the paths it expects.
+        PWA_STATIC_FILES = {
+            '/manifest.json': ('application/json', 'manifest.json'),
+            '/icon-192.png': ('image/png', 'icon-192.png'),
+            '/icon-512.png': ('image/png', 'icon-512.png'),
+            '/icon-512-maskable.png': ('image/png', 'icon-512-maskable.png'),
+            '/.well-known/assetlinks.json': ('application/json', 'assetlinks.json'),
+        }
+        if path in PWA_STATIC_FILES:
+            import os
+            content_type, filename = PWA_STATIC_FILES[path]
+            filepath = os.path.join(os.path.dirname(__file__), filename)
+            if os.path.exists(filepath):
+                self.send_response(200)
+                self.send_header('Content-Type', content_type)
+                self._set_cors_headers()
+                self.end_headers()
+                mode = 'rb' if content_type.startswith('image/') else 'r'
+                with open(filepath, mode) as f:
+                    data = f.read()
+                self.wfile.write(data if 'b' in mode else data.encode('utf-8'))
+                return
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+
         # Explicit route allowlist -- match BEFORE committing any response headers, so an
         # unrecognized path (random scanner probes for /.env, /.git/HEAD, etc. included)
         # gets a real 404 instead of the old behavior, which sent 200 + a generic "ONLINE"
