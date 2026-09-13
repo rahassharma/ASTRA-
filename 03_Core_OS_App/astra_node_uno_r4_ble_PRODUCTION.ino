@@ -340,20 +340,17 @@ void setup() {
   // Initialize sensors
   soilTempSensor.begin();
   dht.begin();
-  // BH1750 light sensor DISABLED for now (not wired up yet) -- skip touching the I2C bus
-  // entirely so it doesn't spam "[BH1750] ERROR" at boot. lightMeterInitialized stays
-  // false, which already makes every other part of this sketch report light = 0.
-  // To re-enable: uncomment the block below once the sensor is actually wired (SDA/SCL).
-  // Wire.begin();
-  // if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE)) {
-  //   lightMeterInitialized = true;
-  //   Serial.println("[SENSORS] BH1750 light sensor OK");
-  // } else {
-  //   lightMeterInitialized = false;
-  //   Serial.println("[SENSORS] WARNING: BH1750 light sensor not found on I2C bus -- check SDA/SCL wiring");
-  // }
-  lightMeterInitialized = false;
-  Serial.println("[SENSORS] BH1750 disabled -- light will report 0");
+  // BH1750 ambient light sensor -- ENABLED. ADDR pin must be left floating (selects
+  // I2C address 0x23, which is what BH1750::begin() defaults to below); if ADDR is
+  // tied high on your breakout, pass 0x5C explicitly instead.
+  Wire.begin();
+  if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE)) {
+    lightMeterInitialized = true;
+    Serial.println("[SENSORS] BH1750 light sensor OK");
+  } else {
+    lightMeterInitialized = false;
+    Serial.println("[SENSORS] WARNING: BH1750 light sensor not found on I2C bus -- check SDA/SCL wiring");
+  }
   Serial.println("[SENSORS] Initialized");
 
   // Initialize BLE
