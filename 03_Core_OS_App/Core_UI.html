@@ -920,6 +920,14 @@
             aria-label="Language"></select>
           <button class="ghost-btn" id="resetBtnTop" data-i18n="btn.reset">Reset Full</button>
           <button class="ghost-btn" id="openDashboardBtn" data-i18n="btn.open_dashboard">Open Data Page</button>
+          <div class="dropdown-wrap" id="accountMenuWrap" style="position:relative;">
+            <button id="accountCircleBtn" aria-label="Account"
+              style="width:40px; height:40px; border-radius:50%; border:none; cursor:pointer; background:var(--dark, #16232f); color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center;">?</button>
+            <div class="dropdown-menu hidden" id="accountDropdown" style="right:0; left:auto; min-width:220px;">
+              <div style="padding:8px 10px 4px; font-weight:700; word-break:break-all;" id="accountEmailText">-</div>
+              <button class="dropdown-item" id="accountLogoutBtn" data-i18n="auth.btn.log_out">Log Out</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1961,6 +1969,7 @@
         supabaseKey: '',
         supabaseConnected: false,
         supabaseUserId: '',
+        supabaseUserEmail: '',
         supabaseAccessToken: '',
         supabaseLastSync: '',
         supabaseSyncState: 'Local',
@@ -2221,6 +2230,7 @@
       state.integrations.supabaseKey = SUPABASE_ANON_KEY;
       state.integrations.supabaseConnected = true;
       state.integrations.supabaseUserId = session.user.id;
+      state.integrations.supabaseUserEmail = session.user.email || '';
       state.integrations.supabaseAccessToken = session.access_token;
       state.integrations.supabaseSyncState = 'Ready';
       state.loggedIn = true;
@@ -2272,11 +2282,30 @@
     function logout() {
       state.loggedIn = false;
       state.integrations.supabaseUserId = '';
+      state.integrations.supabaseUserEmail = '';
       state.integrations.supabaseAccessToken = '';
       state.integrations.supabaseConnected = false;
       state.integrations.supabaseSyncState = 'Local';
       saveState();
       render();
+    }
+
+    function closeAccountMenu() {
+      const menu = el('accountDropdown');
+      if (menu) menu.classList.add('hidden');
+    }
+
+    function toggleAccountMenu() {
+      const menu = el('accountDropdown');
+      if (menu) menu.classList.toggle('hidden');
+    }
+
+    function renderAccountCircle() {
+      const btn = el('accountCircleBtn');
+      const emailText = el('accountEmailText');
+      const email = state.integrations.supabaseUserEmail || '';
+      if (btn) btn.textContent = email ? email.trim()[0].toUpperCase() : '?';
+      if (emailText) emailText.textContent = email || t('auth.not_signed_in', 'Not signed in');
     }
 
     async function loadWorkflowFromSupabase() {
@@ -3958,6 +3987,7 @@
         if (appEl) appEl.classList.remove('hidden');
       }
       applyLanguageMeta();
+      renderAccountCircle();
       renderPages();
       buildSidebarNav();
       buildStepper('stepperSetup');
@@ -4003,6 +4033,9 @@
     el('logoutBtn').addEventListener('click', logout);
     el('authSignInBtn').addEventListener('click', handleSignIn);
     el('authSignUpBtn').addEventListener('click', handleSignUp);
+    el('accountCircleBtn').addEventListener('click', e => { e.stopPropagation(); toggleAccountMenu(); });
+    el('accountLogoutBtn').addEventListener('click', () => { closeAccountMenu(); logout(); });
+    document.addEventListener('click', e => { if (!e.target.closest('#accountMenuWrap')) closeAccountMenu(); });
 
     el('toPlacementBtn').addEventListener('click', () => navigateTo('placement'));
     el('backToSetupBtn').addEventListener('click', () => navigateTo('setup', true));
