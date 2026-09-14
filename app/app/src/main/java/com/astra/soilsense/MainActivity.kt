@@ -90,6 +90,19 @@ class MainActivity : ComponentActivity() {
             settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
 
+            // Without these two, WebView ignores Core_UI.html's own
+            // <meta name="viewport" content="width=device-width, ...">  entirely and renders
+            // the page as if it were an ~980px-wide desktop layout, then shrinks the whole
+            // thing to fit the screen -- which is what made every phone-width CSS media query
+            // in Core_UI.html look like it was doing nothing, even after fixing them, since the
+            // WebView was never actually treating the viewport as phone-width to begin with.
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+
+            // While iterating on Core_UI.html/Render quickly, never let the WebView serve a
+            // stale disk-cached copy of the page after a redeploy.
+            settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(

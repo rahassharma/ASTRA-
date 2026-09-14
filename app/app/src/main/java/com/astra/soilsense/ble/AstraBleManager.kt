@@ -7,7 +7,8 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.os.ParcelUuid
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.astra.soilsense.data.SensorReading
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,25 +105,54 @@ class AstraBleManager(private val context: Context) {
         processGattOpQueueIfIdle()
     }
 
-    fun startScanAndConnect() {
-        val scanner = adapter?.bluetoothLeScanner
-        if (adapter == null || scanner == null) {
-            Log.e(TAG, "Bluetooth adapter unavailable (is Bluetooth on?)")
-            return
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var scanTimeoutRunnable: Runnable? = null
+
+    /** Returns false immediately if the scan could not even be started (Bluetooth off/missing),
+     *  so callers (see AstraWebBleBridge.gattConnect()) can reject right away instead of hanging
+     *  forever with the connectionState stuck wherever it was before this call. */
+    fun startScanAndConnect(): Boolean {
+        val scanner = adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
+        if (scanner == null) {
+            Log.e(TAG, "Bluetooth adapter unavailable or Bluetooth is turned off")
+            _connectionState.value = BleConnectionState.DISCONNECTED
+            return false
         }
         _connectionState.value = BleConnectionState.SCANNING
 
-        val filters = listOf(
-            ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE_UUID)).build()
-        )
+        // Deliberately scanning WITHOUT a ScanFilter here (matching is done by device name in
+        // scanCallback below instead). A ScanFilter.setServiceUuid() filter only matches
+        // against whatever's in the primary advertising packet, and a 128-bit service UUID
+        // plus the "ASTRA-UNO-R4" device name together don't reliably fit in legacy BLE's
+        // 31-byte advertising payload -- ArduinoBLE commonly ends up putting the service UUID
+        // in the scan-response packet instead, which some Android/OEM BLE stacks then filter
+        // out before this app ever sees the result. This was the actual cause of the app never
+        // getting past "scanning": the OS-level filter was silently discarding every result.
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        scanner.startScan(filters, settings, scanCallback)
+        scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable {
+            if (_connectionState.value == BleConnectionState.SCANNING) {
+                Log.e(TAG, "BLE scan timed out after 20s -- $DEVICE_NAME not found nearby")
+                scanner.stopScan(scanCallback)
+                _connectionState.value = BleConnectionState.DISCONNECTED
+            }
+        }
+        scanTimeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, 20_000)
+
+        scanner.startScan(emptyList(), settings, scanCallback)
+        return true
     }
 
     fun disconnect() {
+        scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        scanTimeoutRunnable = null
+        adapter?.bluetoothLeScanner?.let {
+            try { it.stopScan(scanCallback) } catch (e: Exception) { /* already stopped */ }
+        }
         gatt?.disconnect()
         gatt?.close()
         gatt = null
@@ -151,7 +181,8 @@ class AstraBleManager(private val context: Context) {
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
-            if (device.name != DEVICE_NAME) return // belt-and-braces on top of the service filter
+            if (device.name != DEVICE_NAME) return // the actual filter now happens here, not in ScanFilter
+            scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
             adapter?.bluetoothLeScanner?.stopScan(this)
             _connectionState.value = BleConnectionState.CONNECTING
             gatt = device.connectGatt(context, false, gattCallback)
@@ -159,6 +190,7 @@ class AstraBleManager(private val context: Context) {
 
         override fun onScanFailed(errorCode: Int) {
             Log.e(TAG, "BLE scan failed: $errorCode")
+            scanTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
             _connectionState.value = BleConnectionState.DISCONNECTED
         }
     }

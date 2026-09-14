@@ -86,7 +86,10 @@ class AstraWebBleBridge(
                 reject(callId, "Bluetooth permission was not granted.")
                 return@ensurePermissionThenConnect
             }
-            bleManager.startScanAndConnect()
+            if (!bleManager.startScanAndConnect()) {
+                reject(callId, "Bluetooth is off or unavailable on this phone.")
+                return@ensurePermissionThenConnect
+            }
             watchJob?.cancel()
             watchJob = scope.launch {
                 var wasReady = false

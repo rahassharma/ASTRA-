@@ -879,19 +879,22 @@
       right: 0;
       bottom: 0;
       z-index: 60;
-      gap: 4px;
-      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+      gap: 2px;
+      padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
       background: rgba(255, 255, 255, 0.96);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       border-top: 1px solid var(--border);
       box-shadow: 0 -8px 24px rgba(16, 24, 40, 0.08);
-      overflow-x: auto;
+      /* No overflow-x/scrolling here on purpose: every button below uses flex:1 1 0 with
+         min-width:0, so however many items there are, they always share the bar's full width
+         and shrink to fit instead of overflowing it -- the bar itself is never sliddable, a
+         label that doesn't fit just truncates (see .bottom-nav-label). */
     }
 
     .bottom-nav button {
-      flex: 1 0 auto;
-      min-width: 64px;
+      flex: 1 1 0;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -901,13 +904,12 @@
       background: transparent;
       color: var(--muted);
       font: inherit;
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 700;
-      line-height: 1.2;
-      padding: 8px 6px;
-      border-radius: 14px;
+      line-height: 1.15;
+      padding: 6px 2px;
+      border-radius: 12px;
       cursor: pointer;
-      white-space: nowrap;
     }
 
     .bottom-nav button.active {
@@ -915,9 +917,19 @@
       color: #fff;
     }
 
-    .bottom-nav-icon {
-      font-size: 18px;
-      line-height: 1;
+    .bottom-nav-icon svg {
+      width: 19px;
+      height: 19px;
+      display: block;
+      margin: 0 auto;
+    }
+
+    .bottom-nav-label {
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     /* Phone-width layout: the sidebar becomes the bottom toolbar above instead of a stacked
@@ -2216,11 +2228,21 @@
       });
     }
 
-    // Small icon per nav id, shown above the label in the phone bottom bar (see .bottom-nav
-    // CSS). Purely cosmetic -- falls back to no icon for any id not listed here.
-    const NAV_ICONS = {
-      startup: '🏁', setup: '⚙️', placement: '📍', region: '🗺️', analysis: '🧪',
-      recommendations: '🌾', dashboard: '📊', device: '📡', help: '❓'
+    // Small line-icon per nav id, shown above the label in the phone bottom bar (see
+    // .bottom-nav CSS). Plain inline SVG (stroke="currentColor") instead of emoji, so it
+    // matches the button's own text color (muted/active) and renders identically on every
+    // phone instead of depending on the OS's emoji font. Falls back to no icon for any id not
+    // listed here.
+    const NAV_ICON_SVG = {
+      startup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5 12 4l8 7.5"/><path d="M6 10v9h12v-9"/></svg>',
+      setup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.9-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.6h-4l-.4 2.4a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4L4.6 10.5a7.6 7.6 0 0 0 0 3L2.7 15l2 3.4 2.3-.9c.76.66 1.64 1.17 2.6 1.5l.4 2.4h4l.4-2.4a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4-1.9-1.5Z"/></svg>',
+      placement: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.1-7-11.5A7 7 0 0 1 19 9.5C19 14.9 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+      region: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>',
+      analysis: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v6.2L4.6 18a2 2 0 0 0 1.8 3h11.2a2 2 0 0 0 1.8-3L14 8.2V2"/><path d="M8.5 2h7M7 15h10"/></svg>',
+      recommendations: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c-4-1-8-4.5-8-10 0-3 2-6 5-7 1 3 1 5 1 7 3-2 4.5-5 4.5-8 3 1 5.5 4 5.5 8 0 5.5-4 9-8 10Z"/></svg>',
+      dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="13" width="4" height="7" rx="1"/><rect x="10" y="9" width="4" height="11" rx="1"/><rect x="16" y="4" width="4" height="16" rx="1"/></svg>',
+      device: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/><path d="M8.5 15.8a5 5 0 0 1 7 0"/><path d="M5.3 12.6a9.5 9.5 0 0 1 13.4 0"/><path d="M2.5 9.4a13.5 13.5 0 0 1 19 0"/></svg>',
+      help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><path d="M9.3 9.3a2.7 2.7 0 1 1 3.9 2.4c-.9.5-1.2 1-1.2 1.9"/><circle cx="12" cy="17" r="0.15" fill="currentColor"/></svg>'
     };
 
     /** Mirrors buildSidebarNav() but renders into the fixed bottom toolbar shown on phone-width
@@ -2228,18 +2250,24 @@
      *  navigateTo()/handleMainNav() click handlers, so every function reachable from the
      *  desktop sidebar is also reachable from the phone bottom bar. Kept as a second render
      *  target (rather than just CSS-repositioning #sidebarNav) so the sidebar's own note card
-     *  and larger buttons don't have to be squeezed into a bottom bar's shape. */
+     *  and larger buttons don't have to be squeezed into a bottom bar's shape.
+     *
+     *  Every button uses flex:1 1 0 (see CSS) so however many items there are, they always
+     *  share the bar's full width and shrink to fit -- the bar itself never needs to be
+     *  scrolled/slid to reach an option; a label that doesn't fit its button truncates with an
+     *  ellipsis instead of pushing the bar wider than the screen. */
     function buildBottomNav() {
       const bar = el('bottomNav');
       if (!bar) return;
       const current = state.page;
-      const icon = id => NAV_ICONS[id] ? `<span class="bottom-nav-icon">${NAV_ICONS[id]}</span>` : '';
+      const icon = id => NAV_ICON_SVG[id] ? `<span class="bottom-nav-icon">${NAV_ICON_SVG[id]}</span>` : '';
+      const label = text => `<span class="bottom-nav-label">${text}</span>`;
 
       if (!state.onboardingComplete) {
         bar.innerHTML = workflowPages.map((p, i) => {
           const completed = pageIndex(current) > i || (p.id === 'dashboard' && !!state.selectedCrop);
           const active = p.id === current;
-          return `<button class="${active ? 'active' : ''}" data-page="${p.id}">${icon(p.id)}<span>${completed ? '✓ ' : ''}${t('nav.' + p.id, p.label)}</span></button>`;
+          return `<button class="${active ? 'active' : ''}" data-page="${p.id}">${icon(p.id)}${label((completed ? '✓ ' : '') + t('nav.' + p.id, p.label))}</button>`;
         }).join('');
         bar.querySelectorAll('button').forEach(btn => {
           btn.addEventListener('click', () => navigateTo(btn.dataset.page, true));
@@ -2249,7 +2277,7 @@
 
       bar.innerHTML = mainNav.map(item => {
         const active = (item.id === current);
-        return `<button class="${active ? 'active' : ''}" data-main="${item.id}" data-type="${item.type}">${icon(item.id)}<span>${t('nav.' + item.id, item.label)}</span></button>`;
+        return `<button class="${active ? 'active' : ''}" data-main="${item.id}" data-type="${item.type}">${icon(item.id)}${label(t('nav.' + item.id, item.label))}</button>`;
       }).join('');
       bar.querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => handleMainNav(btn.dataset.main, btn.dataset.type));
