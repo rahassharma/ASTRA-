@@ -867,6 +867,98 @@
         grid-template-columns: 1fr;
       }
     }
+
+    /* Bottom toolbar: hidden by default (desktop/tablet keep the sidebar), shown in its place
+       on phone-width screens below. Mirrors the sidebar's own nav buttons -- see
+       buildBottomNav() -- so every function reachable from the sidebar is also one tap away
+       here, instead of scrolling past a full-width sidebar block stacked above the page. */
+    .bottom-nav {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 60;
+      gap: 4px;
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-top: 1px solid var(--border);
+      box-shadow: 0 -8px 24px rgba(16, 24, 40, 0.08);
+      overflow-x: auto;
+    }
+
+    .bottom-nav button {
+      flex: 1 0 auto;
+      min-width: 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.2;
+      padding: 8px 6px;
+      border-radius: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .bottom-nav button.active {
+      background: rgba(16, 24, 40, 0.95);
+      color: #fff;
+    }
+
+    .bottom-nav-icon {
+      font-size: 18px;
+      line-height: 1;
+    }
+
+    /* Phone-width layout: the sidebar becomes the bottom toolbar above instead of a stacked
+       full-width block, the topbar's controls wrap onto their own lines instead of
+       overflowing horizontally, and page content gets bottom padding so the fixed bar never
+       covers the last card. */
+    @media (max-width: 760px) {
+      .app {
+        padding: 12px 12px calc(84px + env(safe-area-inset-bottom, 0px));
+        gap: 14px;
+      }
+
+      .sidebar {
+        display: none;
+      }
+
+      .bottom-nav {
+        display: flex;
+      }
+
+      .topbar {
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .toolbar {
+        flex-wrap: wrap;
+        row-gap: 8px;
+      }
+
+      .logo {
+        width: 44px;
+        height: 44px;
+        border-radius: 15px;
+      }
+
+      .card,
+      .glass {
+        border-radius: 22px;
+      }
+    }
   </style>
 </head>
 
@@ -910,6 +1002,8 @@
           sowing options, then manage the chosen crop with maturity and price guidance.</div>
       </div>
     </aside>
+
+    <nav class="bottom-nav" id="bottomNav"></nav>
 
     <main class="main">
       <div class="topbar">
@@ -2122,6 +2216,46 @@
       });
     }
 
+    // Small icon per nav id, shown above the label in the phone bottom bar (see .bottom-nav
+    // CSS). Purely cosmetic -- falls back to no icon for any id not listed here.
+    const NAV_ICONS = {
+      startup: '🏁', setup: '⚙️', placement: '📍', region: '🗺️', analysis: '🧪',
+      recommendations: '🌾', dashboard: '📊', device: '📡', help: '❓'
+    };
+
+    /** Mirrors buildSidebarNav() but renders into the fixed bottom toolbar shown on phone-width
+     *  screens (see the max-width:760px media query) -- same workflowPages/mainNav data, same
+     *  navigateTo()/handleMainNav() click handlers, so every function reachable from the
+     *  desktop sidebar is also reachable from the phone bottom bar. Kept as a second render
+     *  target (rather than just CSS-repositioning #sidebarNav) so the sidebar's own note card
+     *  and larger buttons don't have to be squeezed into a bottom bar's shape. */
+    function buildBottomNav() {
+      const bar = el('bottomNav');
+      if (!bar) return;
+      const current = state.page;
+      const icon = id => NAV_ICONS[id] ? `<span class="bottom-nav-icon">${NAV_ICONS[id]}</span>` : '';
+
+      if (!state.onboardingComplete) {
+        bar.innerHTML = workflowPages.map((p, i) => {
+          const completed = pageIndex(current) > i || (p.id === 'dashboard' && !!state.selectedCrop);
+          const active = p.id === current;
+          return `<button class="${active ? 'active' : ''}" data-page="${p.id}">${icon(p.id)}<span>${completed ? '✓ ' : ''}${t('nav.' + p.id, p.label)}</span></button>`;
+        }).join('');
+        bar.querySelectorAll('button').forEach(btn => {
+          btn.addEventListener('click', () => navigateTo(btn.dataset.page, true));
+        });
+        return;
+      }
+
+      bar.innerHTML = mainNav.map(item => {
+        const active = (item.id === current);
+        return `<button class="${active ? 'active' : ''}" data-main="${item.id}" data-type="${item.type}">${icon(item.id)}<span>${t('nav.' + item.id, item.label)}</span></button>`;
+      }).join('');
+      bar.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => handleMainNav(btn.dataset.main, btn.dataset.type));
+      });
+    }
+
     function handleMainNav(id, type) {
       if (type === 'page') {
         navigateTo(id, true);
@@ -2161,6 +2295,7 @@
       }
       applyTranslations();
       buildSidebarNav();
+      buildBottomNav();
       render();
     }
 
@@ -3993,6 +4128,7 @@
       renderAccountCircle();
       renderPages();
       buildSidebarNav();
+      buildBottomNav();
       buildStepper('stepperSetup');
       buildStepper('stepperPlacement');
       buildStepper('stepperRegion');

@@ -1,11 +1,8 @@
 <resources>
-    <string name="app_name">ASTRA - Soil Sense</string>
+    <string name="app_name">ASTRA Soil Sense</string>
 
-    <!-- ══════════════════════════════════════════════════════════════════════
-         EDIT THESE TWO LINES ONLY -- everything else in this project is ready
-         to build as-is. Put your real Render URL below (the same one that
-         already serves Core_UI.html and /manifest.json).
-         ══════════════════════════════════════════════════════════════════════ -->
-    <string name="launch_url">https://REPLACE-WITH-YOUR-RENDER-URL.onrender.com/</string>
-    <string name="host_name">REPLACE-WITH-YOUR-RENDER-URL.onrender.com</string>
+    <!-- The Render backend base URL the native screens call for market data, analysis,
+         recommendations, and watering decisions (see BackendApiClient.kt). Replace this
+         with the actual deployed Render URL for astra_backend.py before shipping. -->
+    <string name="backend_base_url">https://astra-1-uf7q.onrender.com</string>
 </resources>
