@@ -19,10 +19,14 @@
     }
 
     :root {
+      --panel: rgba(255, 255, 255, 0.72);
       --panel-strong: rgba(255, 255, 255, 0.94);
       --border: rgba(255, 255, 255, 0.92);
       --text: #0f172a;
+      --text-main: #0f172a;
+      --text-strong: #1e293b;
       --muted: #64748b;
+      --muted-2: #94a3b8;
       --green: #1f9d63;
       --green-2: #38c172;
       --blue: #2f76ff;
@@ -33,6 +37,75 @@
       --radius-xl: 34px;
       --radius-lg: 26px;
       --radius-md: 20px;
+      --bg-mid: #f1f5f9;
+      --input-border: #e2e8f0;
+      --card-bg-1: rgba(255, 255, 255, 0.96);
+      --card-bg-2: rgba(255, 255, 255, 0.78);
+      --list-item-bg: rgba(255, 255, 255, 0.72);
+      --list-item-border: rgba(255, 255, 255, 0.84);
+      --body-bg: radial-gradient(circle at top left, rgba(47, 118, 255, 0.14), transparent 28%),
+        radial-gradient(circle at top right, rgba(31, 157, 99, 0.12), transparent 22%),
+        linear-gradient(180deg, #f9fbff 0%, #edf2f8 100%);
+    }
+
+    /* Dark mode -- an explicit choice (data-theme="dark") always wins; with no explicit
+       choice this also follows the OS/browser's own prefers-color-scheme, so a visitor who
+       already reads everything in dark mode gets it here too without doing anything. */
+    /* Standard @media form (not nested CSS) for broad WebView/older-browser compatibility. */
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --panel: rgba(30, 41, 59, 0.55);
+        --panel-strong: rgba(30, 41, 59, 0.85);
+        --border: rgba(255, 255, 255, 0.08);
+        --text: #e2e8f0;
+        --text-main: #e2e8f0;
+        --text-strong: #f1f5f9;
+        --muted: #94a3b8;
+        --muted-2: #cbd5e1;
+        --green: #34d399;
+        --green-2: #4ade80;
+        --blue: #60a5fa;
+        --amber: #fbbf24;
+        --red: #f87171;
+        --dark: #0b1220;
+        --shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+        --bg-mid: #1e293b;
+        --input-border: #334155;
+        --card-bg-1: rgba(30, 41, 59, 0.9);
+        --card-bg-2: rgba(15, 23, 42, 0.85);
+        --list-item-bg: rgba(255, 255, 255, 0.04);
+        --list-item-border: rgba(255, 255, 255, 0.08);
+        --body-bg: radial-gradient(circle at top left, rgba(47, 118, 255, 0.10), transparent 28%),
+          radial-gradient(circle at top right, rgba(31, 157, 99, 0.08), transparent 22%),
+          linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --panel: rgba(30, 41, 59, 0.55);
+      --panel-strong: rgba(30, 41, 59, 0.85);
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #e2e8f0;
+      --text-main: #e2e8f0;
+      --text-strong: #f1f5f9;
+      --muted: #94a3b8;
+      --muted-2: #cbd5e1;
+      --green: #34d399;
+      --green-2: #4ade80;
+      --blue: #60a5fa;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --dark: #0b1220;
+      --shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+      --bg-mid: #1e293b;
+      --input-border: #334155;
+      --card-bg-1: rgba(30, 41, 59, 0.9);
+      --card-bg-2: rgba(15, 23, 42, 0.85);
+      --list-item-bg: rgba(255, 255, 255, 0.04);
+      --list-item-border: rgba(255, 255, 255, 0.08);
+      --body-bg: radial-gradient(circle at top left, rgba(47, 118, 255, 0.10), transparent 28%),
+        radial-gradient(circle at top right, rgba(31, 157, 99, 0.08), transparent 22%),
+        linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
     }
 
     * {
@@ -48,10 +121,8 @@
       margin: 0;
       color: var(--text);
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background:
-        radial-gradient(circle at top left, rgba(47, 118, 255, 0.14), transparent 28%),
-        radial-gradient(circle at top right, rgba(31, 157, 99, 0.12), transparent 22%),
-        linear-gradient(180deg, #f9fbff 0%, #edf2f8 100%);
+      background: var(--body-bg);
+      transition: background 0.2s ease, color 0.2s ease;
     }
 
     .app {
@@ -390,6 +461,41 @@
       color: #245fea;
     }
 
+    :root[data-theme="dark"] .badge.ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    :root[data-theme="dark"] .badge.warn { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    :root[data-theme="dark"] .badge.bad { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    :root[data-theme="dark"] .badge.blue { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) .badge.ok { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+      :root:not([data-theme="light"]) .badge.warn { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+      :root:not([data-theme="light"]) .badge.bad { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+      :root:not([data-theme="light"]) .badge.blue { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+    }
+
+    /* Safety net for the many hand-built dashboard cards that set literal inline colors
+       (JS template strings, not CSS classes) -- rather than rewrite every one, catch the
+       handful of literal hex values actually reused across them and repaint just those. */
+    :root[data-theme="dark"] [style*="color:#0f172a"],
+    :root[data-theme="dark"] [style*="color: #0f172a"],
+    :root[data-theme="dark"] [style*="color:#1e293b"],
+    :root[data-theme="dark"] [style*="color: #1e293b"] { color: #e2e8f0 !important; }
+    :root[data-theme="dark"] [style*="color:#64748b"],
+    :root[data-theme="dark"] [style*="color: #64748b"] { color: #94a3b8 !important; }
+    :root[data-theme="dark"] [style*="color:#475569"] { color: #cbd5e1 !important; }
+    :root[data-theme="dark"] [style*="background:#e2e8f0"],
+    :root[data-theme="dark"] [style*="background: #e2e8f0"] { background: #334155 !important; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) [style*="color:#0f172a"],
+      :root:not([data-theme="light"]) [style*="color: #0f172a"],
+      :root:not([data-theme="light"]) [style*="color:#1e293b"],
+      :root:not([data-theme="light"]) [style*="color: #1e293b"] { color: #e2e8f0 !important; }
+      :root:not([data-theme="light"]) [style*="color:#64748b"],
+      :root:not([data-theme="light"]) [style*="color: #64748b"] { color: #94a3b8 !important; }
+      :root:not([data-theme="light"]) [style*="color:#475569"] { color: #cbd5e1 !important; }
+      :root:not([data-theme="light"]) [style*="background:#e2e8f0"],
+      :root:not([data-theme="light"]) [style*="background: #e2e8f0"] { background: #334155 !important; }
+    }
+
     .grid-2,
     .grid-3,
     .grid-4 {
@@ -412,8 +518,8 @@
     .card {
       border-radius: var(--radius-lg);
       padding: 22px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78));
-      border: 1px solid rgba(255, 255, 255, 0.94);
+      background: linear-gradient(180deg, var(--card-bg-1), var(--card-bg-2));
+      border: 1px solid var(--border);
       box-shadow: 0 18px 44px rgba(17, 24, 39, 0.06);
     }
 
@@ -463,8 +569,8 @@
     .list-item {
       padding: 16px 18px;
       border-radius: 20px;
-      background: rgba(255, 255, 255, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.84);
+      background: var(--list-item-bg);
+      border: 1px solid var(--list-item-border);
       display: flex;
       justify-content: space-between;
       gap: 14px;
@@ -1030,6 +1136,7 @@
         </div>
 
         <div class="toolbar">
+          <button class="ghost-btn icon-btn" id="themeToggleBtn" title="Toggle dark mode" aria-label="Toggle dark mode"><svg id="themeToggleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
           <label for="langSelect" data-i18n="label.language">Language</label><select id="langSelect"
             aria-label="Language"></select>
           <button class="ghost-btn" id="resetBtnTop" data-i18n="btn.reset">Reset Full</button>
@@ -2062,6 +2169,7 @@
     const defaultState = {
       version: 1,
       loggedIn: false,
+      theme: 'system', // 'system' | 'light' | 'dark' -- explicit choice always wins over prefers-color-scheme
       page: 'startup',
       onboardingComplete: false,
       connected: false,
@@ -2363,6 +2471,36 @@
         return _i18nStrings[key];
       }
       return defaultText || key;
+    }
+
+    // ---- Dark mode ----
+    // 'system' (the default) means "whatever the OS/browser prefers" via the
+    // prefers-color-scheme CSS media query -- applyTheme() only needs to set an explicit
+    // data-theme attribute when the farmer has actually picked light or dark themselves.
+    function effectiveTheme() {
+      if (state.theme === 'dark' || state.theme === 'light') return state.theme;
+      return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    }
+    function applyTheme() {
+      if (state.theme === 'dark' || state.theme === 'light') {
+        document.documentElement.setAttribute('data-theme', state.theme);
+      } else {
+        document.documentElement.removeAttribute('data-theme');
+      }
+      const eff = effectiveTheme();
+      const btn = el('themeToggleBtn');
+      if (btn) btn.title = eff === 'dark' ? t('btn.theme_switch_light', 'Switch to light mode') : t('btn.theme_switch_dark', 'Switch to dark mode');
+      const icon = el('themeToggleIcon');
+      if (icon) {
+        icon.innerHTML = eff === 'dark'
+          ? '<circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>'
+          : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+      }
+    }
+    function toggleTheme() {
+      state.theme = effectiveTheme() === 'dark' ? 'light' : 'dark';
+      saveState();
+      applyTheme();
     }
 
     async function fetchJson(url, options = {}) {
@@ -3805,11 +3943,13 @@
       const keepMode = state.mode;
       const keepPhone = state.phone;
       const keepLogin = state.loggedIn;
+      const keepTheme = state.theme;
       state = structuredClone(defaultState);
       state.language = keepLanguage;
       state.mode = keepMode;
       state.phone = keepPhone;
       state.loggedIn = keepLogin;
+      state.theme = keepTheme;
       state.page = keepLogin ? 'startup' : 'login';
       state.resumePage = state.page;
       saveState();
@@ -4347,6 +4487,7 @@
         if (appEl) appEl.classList.remove('hidden');
       }
       applyLanguageMeta();
+      applyTheme();
       renderAccountCircle();
       renderPages();
       buildSidebarNav();
@@ -4373,6 +4514,7 @@
 
     el('startWorkflowBtn').addEventListener('click', () => navigateTo('setup', true));
     el('continueWorkflowBtn').addEventListener('click', () => navigateTo(state.page, true));
+    el('themeToggleBtn').addEventListener('click', toggleTheme);
     el('standardBtn').addEventListener('click', () => { state.mode = 'standard'; saveState(); render(); });
     el('advancedBtn').addEventListener('click', () => { state.mode = 'advanced'; saveState(); render(); });
     el('langSelect').addEventListener('change', e => { state.language = e.target.value; saveState(); render(); });
@@ -4516,6 +4658,7 @@
       if (deviceStatusPollTimer) clearInterval(deviceStatusPollTimer);
     });
 
+    applyTheme();
     populateLanguages();
     render();
   </script>
