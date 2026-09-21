@@ -1932,30 +1932,30 @@
     ];
 
     const crops = {
-      Wheat: { category: 'Cereal', soilTemp: [10, 30], moisture: [40, 60], tds: [500, 1500], profit: 72, waterFactor: 1.0, maturityDays: 120, note: 'Reliable grain crop with moderate water need.' },
-      Rice: { category: 'Cereal', soilTemp: [20, 35], moisture: [60, 95], tds: [200, 700], profit: 78, waterFactor: 1.45, maturityDays: 135, note: 'Suitable where water is secure and salts are lower.' },
-      Maize: { category: 'Cereal', soilTemp: [18, 32], moisture: [45, 65], tds: [400, 1200], profit: 76, waterFactor: 1.05, maturityDays: 105, note: 'Balanced choice for moderate water and decent returns.' },
-      Cotton: { category: 'Fiber', soilTemp: [24, 35], moisture: [35, 55], tds: [700, 1700], profit: 74, waterFactor: 0.85, maturityDays: 170, note: 'Fits warmer and drier patterns when salinity is managed.' },
-      Potato: { category: 'Vegetable', soilTemp: [15, 24], moisture: [55, 75], tds: [700, 1600], profit: 81, waterFactor: 1.12, maturityDays: 110, note: 'High-value crop if moisture remains stable.' },
-      Tomato: { category: 'Vegetable', soilTemp: [18, 28], moisture: [55, 75], tds: [900, 2200], profit: 84, waterFactor: 1.18, maturityDays: 95, note: 'High return crop with stronger management requirement.' },
-      Sugarcane: { category: 'Cash Crop', soilTemp: [24, 34], moisture: [60, 85], tds: [800, 2000], profit: 73, waterFactor: 1.55, maturityDays: 320, note: 'Long-duration crop with heavy water demand.' },
-      Bajra: { category: 'Millet', soilTemp: [24, 35], moisture: [25, 45], tds: [400, 1500], profit: 70, waterFactor: 0.65, maturityDays: 85, note: 'Strong drought-fit option for dry zones.' },
-      Jowar: { category: 'Millet', soilTemp: [22, 34], moisture: [30, 50], tds: [400, 1500], profit: 69, waterFactor: 0.72, maturityDays: 100, note: 'Useful in warm zones with moderate salinity.' },
-      Mustard: { category: 'Oilseed', soilTemp: [12, 28], moisture: [35, 55], tds: [500, 1500], profit: 77, waterFactor: 0.82, maturityDays: 120, note: 'Good return oilseed when moisture is controlled.' },
-      Chickpea: { category: 'Pulse', soilTemp: [15, 28], moisture: [30, 50], tds: [450, 1300], profit: 75, waterFactor: 0.74, maturityDays: 115, note: 'Pulse crop that prefers moderate moisture and lower input load.' },
-      PigeonPea: { category: 'Pulse', soilTemp: [20, 34], moisture: [35, 55], tds: [400, 1300], profit: 74, waterFactor: 0.78, maturityDays: 160, note: 'Longer pulse crop with stable demand.' },
-      Groundnut: { category: 'Oilseed', soilTemp: [20, 33], moisture: [40, 60], tds: [450, 1400], profit: 76, waterFactor: 0.92, maturityDays: 120, note: 'Good market crop with moderate water need.' },
-      Soybean: { category: 'Oilseed', soilTemp: [20, 32], moisture: [45, 65], tds: [450, 1300], profit: 73, waterFactor: 0.94, maturityDays: 105, note: 'Balanced oilseed crop with broad suitability.' },
-      Onion: { category: 'Vegetable', soilTemp: [15, 30], moisture: [50, 70], tds: [700, 1800], profit: 85, waterFactor: 1.08, maturityDays: 135, note: 'Profitable but market-sensitive crop.' },
-      Garlic: { category: 'Vegetable', soilTemp: [14, 28], moisture: [50, 70], tds: [650, 1700], profit: 86, waterFactor: 1.0, maturityDays: 150, note: 'High-value crop where disease pressure is controlled.' },
-      Chilli: { category: 'Spice', soilTemp: [20, 32], moisture: [45, 65], tds: [700, 1700], profit: 88, waterFactor: 1.02, maturityDays: 155, note: 'Premium spice crop with strong return potential.' },
-      Turmeric: { category: 'Spice', soilTemp: [22, 32], moisture: [55, 75], tds: [700, 1600], profit: 83, waterFactor: 1.18, maturityDays: 240, note: 'Long-duration spice crop with strong upside.' },
-      Cumin: { category: 'Spice', soilTemp: [15, 28], moisture: [30, 45], tds: [500, 1400], profit: 82, waterFactor: 0.7, maturityDays: 115, note: 'High-value low-water spice for suitable dry conditions.' },
-      Coriander: { category: 'Spice', soilTemp: [16, 28], moisture: [35, 55], tds: [450, 1300], profit: 77, waterFactor: 0.82, maturityDays: 100, note: 'Good value spice with moderate duration.' },
-      Banana: { category: 'Fruit', soilTemp: [22, 34], moisture: [60, 85], tds: [700, 1800], profit: 80, waterFactor: 1.5, maturityDays: 330, note: 'High biomass crop needing good water security.' },
-      Barley: { category: 'Cereal', soilTemp: [10, 28], moisture: [35, 55], tds: [600, 1800], profit: 68, waterFactor: 0.82, maturityDays: 110, note: 'Salt-tolerant cereal compared with many others.' },
-      Moong: { category: 'Pulse', soilTemp: [20, 32], moisture: [35, 55], tds: [400, 1200], profit: 79, waterFactor: 0.76, maturityDays: 75, note: 'Short-duration pulse with useful cash turnover.' },
-      Urad: { category: 'Pulse', soilTemp: [20, 32], moisture: [35, 55], tds: [400, 1200], profit: 78, waterFactor: 0.78, maturityDays: 90, note: 'Short pulse crop with moderate water need.' }
+      Wheat: { category: 'Cereal', soilTemp: [10, 25], moisture: [60, 85], tds: [200, 3840], profit: 72, waterFactor: 1.0, maturityDays: 120, note: 'Reliable grain crop with moderate water need.' },
+      Rice: { category: 'Cereal', soilTemp: [20, 35], moisture: [80, 100], tds: [200, 1920], profit: 78, waterFactor: 1.45, maturityDays: 135, note: 'Suitable where water is secure and salts are lower.' },
+      Maize: { category: 'Cereal', soilTemp: [15, 30], moisture: [60, 80], tds: [200, 1088], profit: 76, waterFactor: 1.05, maturityDays: 105, note: 'Balanced choice for moderate water and decent returns.' },
+      Cotton: { category: 'Fiber', soilTemp: [18, 32], moisture: [50, 70], tds: [200, 4928], profit: 74, waterFactor: 0.85, maturityDays: 170, note: 'Fits warmer and drier patterns when salinity is managed.' },
+      Potato: { category: 'Vegetable', soilTemp: [15, 24], moisture: [65, 85], tds: [200, 1088], profit: 81, waterFactor: 1.12, maturityDays: 110, note: 'High-value crop if moisture remains stable.' },
+      Tomato: { category: 'Vegetable', soilTemp: [18, 29], moisture: [60, 80], tds: [200, 1600], profit: 84, waterFactor: 1.18, maturityDays: 95, note: 'High return crop with stronger management requirement.' },
+      Sugarcane: { category: 'Cash Crop', soilTemp: [20, 32], moisture: [70, 90], tds: [200, 1088], profit: 73, waterFactor: 1.55, maturityDays: 320, note: 'Long-duration crop with heavy water demand.' },
+      Bajra: { category: 'Millet', soilTemp: [20, 35], moisture: [40, 60], tds: [200, 4352], profit: 70, waterFactor: 0.65, maturityDays: 85, note: 'Strong drought-fit option for dry zones.' },
+      Jowar: { category: 'Millet', soilTemp: [20, 35], moisture: [45, 65], tds: [200, 4352], profit: 69, waterFactor: 0.72, maturityDays: 100, note: 'Useful in warm zones with moderate salinity.' },
+      Mustard: { category: 'Oilseed', soilTemp: [10, 25], moisture: [50, 70], tds: [200, 6400], profit: 77, waterFactor: 0.82, maturityDays: 120, note: 'Good return oilseed when moisture is controlled.' },
+      Chickpea: { category: 'Pulse', soilTemp: [10, 25], moisture: [40, 60], tds: [200, 1024], profit: 75, waterFactor: 0.74, maturityDays: 115, note: 'Pulse crop that prefers moderate moisture and lower input load.' },
+      PigeonPea: { category: 'Pulse', soilTemp: [18, 30], moisture: [40, 60], tds: [200, 3200], profit: 74, waterFactor: 0.78, maturityDays: 160, note: 'Longer pulse crop with stable demand.' },
+      Groundnut: { category: 'Oilseed', soilTemp: [18, 30], moisture: [50, 70], tds: [200, 2048], profit: 76, waterFactor: 0.92, maturityDays: 120, note: 'Good market crop with moderate water need.' },
+      Soybean: { category: 'Oilseed', soilTemp: [15, 30], moisture: [55, 75], tds: [200, 3200], profit: 73, waterFactor: 0.94, maturityDays: 105, note: 'Balanced oilseed crop with broad suitability.' },
+      Onion: { category: 'Vegetable', soilTemp: [13, 24], moisture: [55, 75], tds: [200, 768], profit: 85, waterFactor: 1.08, maturityDays: 135, note: 'Profitable but market-sensitive crop.' },
+      Garlic: { category: 'Vegetable', soilTemp: [12, 24], moisture: [55, 75], tds: [200, 2496], profit: 86, waterFactor: 1.0, maturityDays: 150, note: 'High-value crop where disease pressure is controlled.' },
+      Chilli: { category: 'Spice', soilTemp: [18, 30], moisture: [55, 75], tds: [200, 960], profit: 88, waterFactor: 1.02, maturityDays: 155, note: 'Premium spice crop with strong return potential.' },
+      Turmeric: { category: 'Spice', soilTemp: [20, 32], moisture: [60, 80], tds: [200, 1088], profit: 83, waterFactor: 1.18, maturityDays: 240, note: 'Long-duration spice crop with strong upside.' },
+      Cumin: { category: 'Spice', soilTemp: [15, 28], moisture: [35, 55], tds: [200, 640], profit: 82, waterFactor: 0.7, maturityDays: 115, note: 'High-value low-water spice for suitable dry conditions.' },
+      Coriander: { category: 'Spice', soilTemp: [15, 28], moisture: [40, 60], tds: [200, 640], profit: 77, waterFactor: 0.82, maturityDays: 100, note: 'Good value spice with moderate duration.' },
+      Banana: { category: 'Fruit', soilTemp: [18, 30], moisture: [65, 85], tds: [200, 960], profit: 80, waterFactor: 1.5, maturityDays: 330, note: 'High biomass crop needing good water security.' },
+      Barley: { category: 'Cereal', soilTemp: [8, 25], moisture: [55, 75], tds: [200, 5120], profit: 68, waterFactor: 0.82, maturityDays: 110, note: 'Salt-tolerant cereal compared with many others.' },
+      Moong: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], tds: [200, 1152], profit: 79, waterFactor: 0.76, maturityDays: 75, note: 'Short-duration pulse with useful cash turnover.' },
+      Urad: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], tds: [200, 1152], profit: 78, waterFactor: 0.78, maturityDays: 90, note: 'Short pulse crop with moderate water need.' }
     };
 
     // Crop identifiers (object keys above, e.g. "Wheat") stay in English everywhere internally --
@@ -2072,6 +2072,8 @@
       liveHistory: [],
       selectedCrop: '',
       cropAgeDays: 0,
+      manualDayOffset: 0, // extra demo/testing days added via the manual advance button, on top of real elapsed days
+      lastLocalSaveAt: 0, // ms epoch of this device's own last local save, used to avoid clobbering newer local progress with an older cloud snapshot on login
       deviceBattery: 100,
       cropStartDate: '',
       lastProfileSyncAt: null, // ms epoch of the last UP1/UP2 crop-profile push to the board
@@ -2123,6 +2125,7 @@
     }
 
     function saveState() {
+      state.lastLocalSaveAt = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       queueSupabaseSync();
     }
@@ -2156,6 +2159,7 @@
         liveHistory: state.liveHistory,
         selectedCrop: state.selectedCrop,
         cropAgeDays: state.cropAgeDays,
+        manualDayOffset: state.manualDayOffset,
         cropStartDate: state.cropStartDate,
         fieldAreaHa: state.fieldAreaHa,
         data: state.data,
@@ -2492,6 +2496,21 @@
       });
       if (!Array.isArray(rows) || !rows.length || !rows[0].payload) return false;
       const payload = rows[0].payload;
+
+      // If this device's own local workflow was saved more recently than the cloud
+      // row, the cloud copy is just stale (e.g. the app was closed before the queued
+      // sync got a chance to fire) -- overwriting local state with it would look like
+      // the dashboard "reset" on login. Keep the local progress and push it up instead.
+      const cloudUpdatedAtMs = rows[0].updated_at ? new Date(rows[0].updated_at).getTime() : 0;
+      const localIsAhead = state.lastLocalSaveAt && state.lastLocalSaveAt > cloudUpdatedAtMs
+        && (state.onboardingComplete || state.selectedCrop || state.connected);
+      if (localIsAhead) {
+        state.integrations.supabaseLastSync = rows[0].updated_at || new Date().toISOString();
+        state.integrations.supabaseSyncState = 'Local ahead -- pushing update';
+        saveWorkflowToSupabase().catch(() => { });
+        return true;
+      }
+
       const preserved = {
         loggedIn: true,
         phone: state.phone,
@@ -2644,6 +2663,14 @@
     // comment above for the bug this closes. Throttled (not on every 5s BLE tick) so it doesn't
     // spam the backend; errors are swallowed the same way the rest of this file treats a failed
     // background sync -- log and let the next tick retry, never block the live UI on it.
+    function currentCropMoistureThreshold() {
+      // The backend's WateringDecisionEngine used to run one fixed global moisture
+      // cutoff for every crop; this pushes the selected crop's own moisture[0] floor
+      // (see the `crops` table) up to the backend so its watering decision matches
+      // the same per-crop threshold the offline firmware and on-screen cards use.
+      return (state.selectedCrop && crops[state.selectedCrop]) ? crops[state.selectedCrop].moisture[0] : null;
+    }
+
     async function maybeSyncLiveDataToBackend() {
       const now = Date.now();
       if (now - lastBackendSyncAt >= BACKEND_LIVE_SYNC_MS) {
@@ -2656,7 +2683,8 @@
               moisture_pct: state.data.moisture,
               soil_temp_c: state.data.soilTemp,
               air_temp_c: state.data.airTemp,
-              humidity_pct: state.data.humidity
+              humidity_pct: state.data.humidity,
+              moisture_threshold_pct: currentCropMoistureThreshold()
             })
           });
         } catch (e) {
@@ -3121,7 +3149,11 @@
         // changed whenever something else (fetchBackendData(), previously on its own much
         // slower cadence) happened to force a tick. POSTing here makes this poll the real,
         // fast, dedicated trigger for a fresh watering decision every cycle.
-        const res = await fetchWithFallback('/api/watering/decision', { method: 'POST' });
+        const res = await fetchWithFallback('/api/watering/decision', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ moisture_threshold_pct: currentCropMoistureThreshold() })
+        });
         if (res.ok) wateringStatus = await res.json();
       } catch (e) {
         console.warn('watering decision poll failed:', e);
@@ -3403,6 +3435,7 @@
       }
       state.onboardingComplete = true;
       state.cropAgeDays = 0;
+      state.manualDayOffset = 0;
       state.cropStartDate = new Date().toISOString();
       state.liveHistory = [{ ...state.data }];
       saveState();
@@ -3580,6 +3613,21 @@
       }).join('');
     }
 
+    function updateCropAgeFromCalendar() {
+      // Crop age is tracked from the real calendar date the crop was confirmed, not
+      // from manual clicks -- so the maturity ring and every card that reads
+      // state.cropAgeDays keep advancing on their own, day by day, even if nobody
+      // opens the app. manualDayOffset (from the demo "advance day" button) is added
+      // on top, so testing can still fast-forward without fighting the real date.
+      if (!state.selectedCrop || !state.cropStartDate) return;
+      const start = new Date(state.cropStartDate);
+      if (isNaN(start.getTime())) return;
+      const elapsedDays = Math.max(0, Math.floor((Date.now() - start.getTime()) / 86400000));
+      const cropMaturity = crops[state.selectedCrop] ? crops[state.selectedCrop].maturityDays : elapsedDays;
+      const cap = Math.round(cropMaturity * 1.3);
+      state.cropAgeDays = Math.min(elapsedDays + (state.manualDayOffset || 0), cap);
+    }
+
     function dynamicMaturityDays(crop) {
       let total = crop.maturityDays;
       if (state.data.moisture < crop.moisture[0]) total += 6;
@@ -3738,7 +3786,10 @@
         openModal(t('modal.no_crop_selected.title', 'No crop selected'), t('modal.no_crop_selected.body', 'Choose a crop first so SoilSense can track maturity days.'));
         return;
       }
-      state.cropAgeDays = Math.min(state.cropAgeDays + 1, crops[state.selectedCrop].maturityDays);
+      // Demo/testing fast-forward: real elapsed days are still tracked automatically
+      // from cropStartDate every render, this just adds extra simulated days on top.
+      state.manualDayOffset = (state.manualDayOffset || 0) + 1;
+      updateCropAgeFromCalendar();
       state.data = acquireTelemetry(0);
       pushLiveHistory(state.data);
       saveState();
@@ -4308,6 +4359,7 @@
       renderRegion();
       renderAnalysis();
       populateRecommendations();
+      updateCropAgeFromCalendar();
       renderDashboard();
       // sidebarNoteText / the "Farmer-first workflow" note card was removed from the sidebar
       // (per the dashboard decluttering pass) -- this used to update its text on every render.

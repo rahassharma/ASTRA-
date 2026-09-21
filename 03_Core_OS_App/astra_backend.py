@@ -2002,6 +2002,10 @@ class WateringDecisionEngine:
         self.temp_baseline = None
         self.history = []
         self.last_decision = None
+        # Per-crop moisture floor (Core_UI.html's crops[cropName].moisture[0]), pushed in by
+        # the frontend on every live sync / decision poll once a crop is selected. Falls back
+        # to the generic MOISTURE_THRESHOLD constant before any crop is confirmed.
+        self.moisture_threshold = self.MOISTURE_THRESHOLD
         self._lock = threading.Lock()
 
     def _record_decision(self, should_water, reason, confidence):
@@ -2033,6 +2037,18 @@ class WateringDecisionEngine:
             else:
                 self._record_decision(False, "Override cleared back to AUTO.", 0.5)
             return self.last_decision
+
+    def set_moisture_threshold(self, value):
+        """Update the moisture-below-this-triggers-watering floor to match the currently
+        selected crop (called from the /api/sensor-reading and /api/watering/decision routes).
+        Ignored if out of a sane range so a bad/garbled payload can't wedge the engine."""
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return
+        if 5.0 <= value <= 90.0:
+            with self._lock:
+                self.moisture_threshold = value
 
     def farmer_response(self, answer_bool):
         with self._lock:
@@ -2107,10 +2123,10 @@ class WateringDecisionEngine:
                     temp_drop = self.temp_baseline - air_temp_c
                     self.temp_baseline = 0.9 * self.temp_baseline + 0.1 * air_temp_c
 
-            if moisture_pct >= self.MOISTURE_THRESHOLD:
+            if moisture_pct >= self.moisture_threshold:
                 self.state = "idle"
                 self.pending_deadline = None
-                self._record_decision(False, f"Soil moisture {moisture_pct:.1f}% is at/above the {self.MOISTURE_THRESHOLD:.0f}% threshold.", 0.9)
+                self._record_decision(False, f"Soil moisture {moisture_pct:.1f}% is at/above the {self.moisture_threshold:.0f}% threshold.", 0.9)
                 return self.last_decision
 
             rain_expected = bool(rain_prob_today is not None and rain_prob_today > 50)
@@ -2156,6 +2172,7 @@ class WateringDecisionEngine:
                 "pending_deadline": self.pending_deadline,
                 "last_decision": self.last_decision,
                 "temp_baseline": round(self.temp_baseline, 2) if self.temp_baseline is not None else None,
+                "moisture_threshold": self.moisture_threshold,
                 "history": self.history[-10:],
             }
 
@@ -2414,6 +2431,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             READINGS_30MIN.append({'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'timestamp': time.time()})
             if ACTIVE_SESSION:
                 ACTIVE_SESSION.add_reading(moisture, soil_temp, air_temp, humidity)
+            if payload.get('moisture_threshold_pct') is not None:
+                WATERING_ENGINE.set_moisture_threshold(payload.get('moisture_threshold_pct'))
             WATERING_ENGINE.tick(moisture_pct=moisture, air_temp_c=air_temp)
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -2480,6 +2499,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             rain_prob_today = payload.get('rain_prob_today', LATEST_IMD_SNAPSHOT.get('rain_prob_today'))
             imd_data_is_live = payload.get('imd_data_is_live', LATEST_IMD_SNAPSHOT.get('imd_data_is_live'))
             hours_to_rain = payload.get('hours_to_rain', LATEST_IMD_SNAPSHOT.get('hours_to_rain'))
+
+            if payload.get('moisture_threshold_pct') is not None:
+                WATERING_ENGINE.set_moisture_threshold(payload.get('moisture_threshold_pct'))
 
             decision = WATERING_ENGINE.tick(
                 moisture_pct=moisture_pct, air_temp_c=air_temp_c,
