@@ -236,6 +236,17 @@
       display: inline-block;
     }
 
+    .icon-btn {
+      min-height: 36px;
+      width: 36px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+    .icon-btn svg { width: 18px; height: 18px; }
+
     .btn {
       background: linear-gradient(180deg, var(--green), #168553);
       color: white;
@@ -1007,12 +1018,6 @@
 
       <div class="sidebar-nav" id="sidebarNav"></div>
 
-      <div class="sidebar-note">
-        <strong data-i18n="sidebar.note.title">Farmer-first workflow</strong>
-        <div class="muted" id="sidebarNoteText" data-i18n="sidebar.note.body">Start with device setup, collect soil
-          readings for a few days, get best
-          sowing options, then manage the chosen crop with maturity and price guidance.</div>
-      </div>
     </aside>
 
     <nav class="bottom-nav" id="bottomNav"></nav>
@@ -1422,13 +1427,6 @@
                 keeps tracking that crop using
                 the setup data, daily readings, maturity timing and market context.</p>
             </div>
-            <div class="toolbar">
-              <button class="ghost-btn" id="advanceDayBtn" data-i18n="btn.advance_time">Advance Time (1 Day)</button>
-              <button class="ghost-btn" id="refreshWeatherBtn" data-i18n="btn.refresh_weather">Refresh Weather
-                Data</button>
-              <button class="ghost-btn" id="refreshDataBtn" data-i18n="btn.refresh">Refresh Live Telemetry</button>
-              <button class="ghost-btn" id="resetBtnPage" data-i18n="btn.reset_full">Reset Full</button>
-            </div>
           </div>
         </div>
 
@@ -1454,15 +1452,21 @@
           </div>
         </div>
 
-        <div style="display:flex; align-items:center; justify-content:space-between; margin:6px 2px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin:6px 2px; gap:10px;">
           <span style="font-size:13px; opacity:0.75;" data-i18n="label.sensor_link">Live sensor link (BLE)</span>
-          <span class="badge warn" id="deviceLiveBadge">Device offline</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="badge warn" id="deviceLiveBadge">Device offline</span>
+            <button class="btn icon-btn" id="sensorRefreshBtn" title="Refresh live telemetry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg></button>
+          </div>
         </div>
         <div class="grid-4" id="sensorGrid"></div>
 
         <div class="grid-3">
           <div class="card ring-block">
-            <h3 data-i18n="dashboard.maturity.title">Estimated maturity</h3>
+            <div class="section-head" style="margin-bottom:0;">
+              <h3 data-i18n="dashboard.maturity.title" style="margin:0;">Estimated maturity</h3>
+              <button class="btn icon-btn" id="maturityAdvanceBtn" title="Advance time by 1 day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 4 15 12 5 20"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
+            </div>
             <div class="ring-wrap" id="maturityRing"></div>
             <div class="soft" id="maturityText" style="text-align:center; margin-top:14px;"></div>
           </div>
@@ -1470,8 +1474,8 @@
           <div class="card">
             <div class="section-head" style="margin-bottom:0;">
               <h3 data-i18n="dashboard.weather.title" style="margin:0;">Live Weather & Environment</h3>
-              <button class="btn icon-btn" id="weatherRefreshBtn" title="Refresh Data"
-                onclick="fetchBackendData().then(()=>render())">🔄</button>
+              <button class="btn icon-btn" id="weatherRefreshBtn" title="Refresh weather data"
+                onclick="refreshLiveData()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg></button>
             </div>
             <div class="list" id="weatherList" style="margin-top:14px;"></div>
           </div>
@@ -1480,14 +1484,14 @@
             <h3 data-i18n="dashboard.price.title">Crop price outlook</h3>
             <div class="list" id="priceList" style="margin-top:14px;"></div>
           </div>
+        </div>
 
+        <div class="grid-2">
           <div class="card">
             <h3 data-i18n="dashboard.summary.title">Selected crop summary</h3>
             <div class="list" id="selectedCropSummary" style="margin-top:14px;"></div>
           </div>
-        </div>
 
-        <div class="grid-2">
           <div class="card">
             <div class="section-head">
               <div>
@@ -1499,8 +1503,9 @@
             </div>
             <div class="stack" id="decisionListDashboard"></div>
           </div>
+        </div>
 
-          <div class="card" id="waterPlanSection">
+        <div class="card" id="waterPlanSection">
             <div class="section-head">
               <div>
                 <h3 data-i18n="dashboard.water.title">Water plan</h3>
@@ -1576,7 +1581,6 @@
               </div>
             </div>
           </div>
-        </div>
 
         <div class="grid-3">
           <div class="card">
@@ -4402,10 +4406,8 @@
       });
     });
     el('confirmCropBtn').addEventListener('click', confirmSelectedCrop);
-    el('advanceDayBtn').addEventListener('click', advanceCropDay);
-    el('refreshDataBtn').addEventListener('click', refreshLiveData);
-    el('refreshWeatherBtn').addEventListener('click', refreshLiveData);
-    el('resetBtnPage').addEventListener('click', resetPrompt);
+    el('maturityAdvanceBtn').addEventListener('click', advanceCropDay);
+    el('sensorRefreshBtn').addEventListener('click', refreshLiveData);
     el('inlineWaterBtn').addEventListener('click', handleWaterEstimate);
     el('resetBtnLarge').addEventListener('click', resetPrompt);
     el('modalCancelBtn').addEventListener('click', closeModal);
