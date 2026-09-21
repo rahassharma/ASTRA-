@@ -2635,6 +2635,41 @@
       pushLiveHistory(state.data);
     }
 
+    // Keeps the backend's watering engine seeing the SAME live readings the on-screen tiles
+    // show, for as long as this tab holds the direct BLE connection -- see the BACKEND_LIVE_SYNC_MS
+    // comment above for the bug this closes. Throttled (not on every 5s BLE tick) so it doesn't
+    // spam the backend; errors are swallowed the same way the rest of this file treats a failed
+    // background sync -- log and let the next tick retry, never block the live UI on it.
+    async function maybeSyncLiveDataToBackend() {
+      const now = Date.now();
+      if (now - lastBackendSyncAt >= BACKEND_LIVE_SYNC_MS) {
+        lastBackendSyncAt = now;
+        try {
+          await fetchWithFallback('/api/sensor-reading', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              moisture_pct: state.data.moisture,
+              soil_temp_c: state.data.soilTemp,
+              air_temp_c: state.data.airTemp,
+              humidity_pct: state.data.humidity
+            })
+          });
+        } catch (e) {
+          console.warn('Live sensor-reading sync failed:', e);
+        }
+      }
+      if (now - lastBackendRefreshAt >= BACKEND_REFRESH_MS) {
+        lastBackendRefreshAt = now;
+        try {
+          await fetchBackendData();
+          render();
+        } catch (e) {
+          console.warn('Live backend-data refresh failed:', e);
+        }
+      }
+    }
+
     function renderDeviceLiveIndicator() {
       const badge = el('deviceLiveBadge');
       if (!badge) return;
@@ -2743,6 +2778,18 @@
     // must match, and packCropProfile()/pushCropProfileToDevice() below for how it's sent.
     const BLE_CHAR_CROP_PROFILE = '12345678-1234-5678-1234-567812345680';
     const PROFILE_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // UP2 cadence: once a day
+    // BUG THIS FIXES: after crop confirmation, live BLE readings only ever updated this
+    // tab's own screen -- /api/sensor-reading was only ever POSTed during the initial
+    // multi-day analysis phase (see autoSampleTick()). So the backend's watering engine
+    // (primary_decision, advisories, the ask-farmer prompt) kept reasoning from whatever
+    // moisture value was last posted at setup time, forever, while the live tiles moved on
+    // -- exactly the '73% here, 0% there' + 'why is it asking, moisture is obviously fine'
+    // symptom. Fix: keep pushing live readings to the backend, and keep re-pulling its
+    // advisories, on a modest cadence for as long as this tab holds the live BLE link.
+    const BACKEND_LIVE_SYNC_MS = 60 * 1000;      // how often to POST a fresh reading
+    const BACKEND_REFRESH_MS = 2 * 60 * 1000;    // how often to re-pull advisories/decision
+    let lastBackendSyncAt = 0;
+    let lastBackendRefreshAt = 0;
     const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
 
     const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null, relayState: null };
@@ -2860,6 +2907,7 @@
         renderDeviceLiveIndicator();
         saveState();
         render();
+        maybeSyncLiveDataToBackend();
       } catch (e) {
         // A single failed read doesn't necessarily mean disconnected -- the
         // gattserverdisconnected event (onWebBleDisconnected) handles that case. Just
