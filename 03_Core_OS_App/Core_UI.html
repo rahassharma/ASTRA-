@@ -3963,7 +3963,7 @@
         [t('label.humidity', 'Humidity'), noData ? '--' : `${nf(profile.humidity, 1)}%`],
         [t('label.soil_moisture', 'Soil Moisture'), noData ? '--' : `${nf(profile.moisture, 1)}%`],
         [t('badge.tds', 'TDS'), noData ? '--' : `${nf(profile.tds, 0)} ppm`],
-        [t('label.sunlight', 'Sunlight'), noData ? '--' : `${nf(profile.light / 1000, 1)}k lux`],
+        [t('label.sunlight', 'Sunlight'), noData ? '--' : `${nf(profile.light, 0)} lux`],
         [t('analysis.days_collected', 'Days Collected'), `${nf(state.analysisDaysDone)}`],
         [t('analysis.configured_target', 'Configured Target'), `${nf(state.analysisTargetDays)} ${t('analysis.days_suffix', 'days')}`]
       ].map(([label, value]) => `<div class="metric"><div class="label">${label}</div><div class="value">${value}</div></div>`).join('');
@@ -4273,7 +4273,7 @@
         [t('label.humidity', 'Humidity'), `${nf(state.data.humidity, 1)}%`, state.data.humidity > 80 ? 'warn' : 'blue', state.data.humidity > 80 ? t('tag.high_humidity', 'High humidity') : t('tag.balanced', 'Balanced')],
         [t('label.soil_moisture', 'Soil Moisture'), `${nf(state.data.moisture, 1)}%`, state.data.moisture < crop.moisture[0] ? 'warn' : state.data.moisture > crop.moisture[1] ? 'bad' : 'ok', state.data.moisture < crop.moisture[0] ? t('tag.dry_soil', 'Dry soil') : state.data.moisture > crop.moisture[1] ? t('tag.wet_soil', 'Wet soil') : t('tag.good_water', 'Good water level')],
         [t('badge.tds', 'TDS'), `${nf(state.data.tds, 0)} ppm`, state.data.tds > crop.tds[1] ? 'bad' : state.data.tds < crop.tds[0] ? 'blue' : 'ok', state.data.tds > crop.tds[1] ? t('tag.high_salt', 'High salt pressure') : state.data.tds < crop.tds[0] ? t('tag.low_nutrients', 'Low nutrients') : t('tag.acceptable', 'Acceptable')],
-        [t('label.sunlight', 'Sunlight'), `${nf(state.data.light / 1000, 1)}k lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? t('tag.low_exposure', 'Low exposure') : t('tag.good_exposure', 'Good exposure')],
+        [t('label.sunlight', 'Sunlight'), `${nf(state.data.light, 0)} lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? t('tag.low_exposure', 'Low exposure') : t('tag.good_exposure', 'Good exposure')],
         [t('label.water_need', 'Irrigation Need Now'), irrigationNeedLabel, irrigationNeedCls, t('tag.crop_load', 'Live vs crop target')],
         [t('label.maturity_progress', 'Maturity Progress'), `${nf((state.cropAgeDays / crop.maturityDays) * 100, 0)}%`, 'ok', t('tag.growth_tracking', 'Growth tracking')]
       ];
