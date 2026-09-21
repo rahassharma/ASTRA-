@@ -2136,7 +2136,7 @@ class WateringDecisionEngine:
                 self.state = "idle"
                 self.pending_deadline = None
                 conf = max(0.3, min(0.95, 0.75 + live_conf_bonus))
-                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below threshold and no rain is expected today.", conf)
+                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold and no rain is expected today.", conf)
                 return self.last_decision
 
             if hours_to_rain is not None and hours_to_rain <= 3.0:
