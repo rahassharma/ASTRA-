@@ -2490,15 +2490,12 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'application/json')
             self._set_cors_headers()
             self.end_headers()
-            status = WATERING_ENGINE.get_status()
-            response = {
-                "should_water": decision.get("should_water") if decision else None,
-                "reason": decision.get("reason") if decision else "No decision yet -- no telemetry available.",
-                "state": status["state"],
-                "confidence": decision.get("confidence") if decision else None,
-                "pending_deadline": status["pending_deadline"],
-            }
-            self.wfile.write(json.dumps(response).encode('utf-8'))
+            # Same shape as the GET handler's WATERING_ENGINE.get_status() (override_mode,
+            # state, pending_deadline, last_decision, temp_baseline, history) -- Core_UI.html's
+            # pollWateringStatus() now POSTs here (to force this real tick instead of getting a
+            # passive cached read) and renderWatering() reads wateringStatus.override_mode /
+            # wateringStatus.last_decision.* either way, so both verbs must return one shape.
+            self.wfile.write(json.dumps(WATERING_ENGINE.get_status()).encode('utf-8'))
             return
 
         # ── Route: /api/watering/override ───────────────────────────────────────

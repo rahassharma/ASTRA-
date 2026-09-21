@@ -2786,8 +2786,13 @@
     // -- exactly the '73% here, 0% there' + 'why is it asking, moisture is obviously fine'
     // symptom. Fix: keep pushing live readings to the backend, and keep re-pulling its
     // advisories, on a modest cadence for as long as this tab holds the live BLE link.
-    const BACKEND_LIVE_SYNC_MS = 60 * 1000;      // how often to POST a fresh reading
-    const BACKEND_REFRESH_MS = 2 * 60 * 1000;    // how often to re-pull advisories/decision
+    // 60s was too slow in practice: pollWateringStatus() (below) re-checks the decision
+    // every WATERING_POLL_MS (8s), but that endpoint only ever sees whatever moisture was
+    // last stored by /api/sensor-reading -- so a 60s sync meant up to ~68s before a real
+    // moisture change reached the watering decision at all. Match it to the poll cadence
+    // instead so a fresh reading is available essentially every poll cycle.
+    const BACKEND_LIVE_SYNC_MS = 8 * 1000;       // how often to POST a fresh reading
+    const BACKEND_REFRESH_MS = 30 * 1000;        // how often to re-pull advisories/decision
     let lastBackendSyncAt = 0;
     let lastBackendRefreshAt = 0;
     const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
@@ -3105,7 +3110,14 @@
 
     async function pollWateringStatus() {
       try {
-        const res = await fetchWithFallback('/api/watering/decision');
+        // POST (not GET) here on purpose: astra_backend.py's GET handler for this path is a
+        // passive "read whatever the engine last decided" -- it does NOT re-run the decision
+        // tree. Only the POST handler force-ticks the engine with fresh telemetry. A bare GET
+        // meant this "every 8 seconds" poll was actually cosmetic -- the decision only ever
+        // changed whenever something else (fetchBackendData(), previously on its own much
+        // slower cadence) happened to force a tick. POSTing here makes this poll the real,
+        // fast, dedicated trigger for a fresh watering decision every cycle.
+        const res = await fetchWithFallback('/api/watering/decision', { method: 'POST' });
         if (res.ok) wateringStatus = await res.json();
       } catch (e) {
         console.warn('watering decision poll failed:', e);
