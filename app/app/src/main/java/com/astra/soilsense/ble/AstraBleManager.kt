@@ -47,6 +47,9 @@ class AstraBleManager(private val context: Context) {
         val CHAR_AIR_TEMP: UUID = UUID.fromString("12345678-1234-5678-1234-56781234567d")  // airTemp
         val CHAR_LIGHT: UUID = UUID.fromString("12345678-1234-5678-1234-56781234567e")     // light
         val CHAR_RELAY: UUID = UUID.fromString("12345678-1234-5678-1234-56781234567f")     // relay
+        // UP1 (crop confirmed in setup) / UP2 (daily reconnect sync) write here -- see the
+        // CropProfile struct in astra_node_uno_r4_ble_PRODUCTION.ino for the exact byte layout.
+        val CHAR_CROP_PROFILE: UUID = UUID.fromString("12345678-1234-5678-1234-567812345680")
 
         // Standard BLE "Client Characteristic Configuration Descriptor" -- writing this
         // is what actually turns notifications on at the GATT-server (Arduino) side.
@@ -58,6 +61,7 @@ class AstraBleManager(private val context: Context) {
 
     private var gatt: BluetoothGatt? = null
     private var relayCharacteristic: BluetoothGattCharacteristic? = null
+    private var cropProfileCharacteristic: BluetoothGattCharacteristic? = null
 
     private val _connectionState = MutableStateFlow(BleConnectionState.DISCONNECTED)
     val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
@@ -157,6 +161,7 @@ class AstraBleManager(private val context: Context) {
         gatt?.close()
         gatt = null
         relayCharacteristic = null
+        cropProfileCharacteristic = null
         gattOpQueue.clear()
         gattOpInFlight = false
         lastMoisture = null
@@ -175,6 +180,17 @@ class AstraBleManager(private val context: Context) {
         val value = byteArrayOf(if (on) 1 else 0)
         @Suppress("DEPRECATION")
         characteristic.value = value
+        gatt?.writeCharacteristic(characteristic)
+    }
+
+    /** UP1/UP2 crop-intelligence sync -- pushes the packed CropProfile struct built in
+     *  Core_UI.html (confirmSelectedCrop() / pushCropProfileToDevice()) straight through
+     *  to the board's write-only characteristic. Silently no-ops if this firmware/connection
+     *  doesn't have the characteristic (older board, or not connected yet). */
+    fun writeCropProfile(bytes: ByteArray) {
+        val characteristic = cropProfileCharacteristic ?: return
+        @Suppress("DEPRECATION")
+        characteristic.value = bytes
         gatt?.writeCharacteristic(characteristic)
     }
 
@@ -205,6 +221,7 @@ class AstraBleManager(private val context: Context) {
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     _connectionState.value = BleConnectionState.DISCONNECTED
                     relayCharacteristic = null
+                    cropProfileCharacteristic = null
                 }
             }
         }
@@ -226,6 +243,7 @@ class AstraBleManager(private val context: Context) {
             )
             val characteristics = notifyUuids.mapNotNull { service.getCharacteristic(it) }
             relayCharacteristic = service.getCharacteristic(CHAR_RELAY)
+            cropProfileCharacteristic = service.getCharacteristic(CHAR_CROP_PROFILE)
 
             // Enable notifications one characteristic at a time -- see gattOpQueue's doc
             // comment for why this can't just be a plain loop.

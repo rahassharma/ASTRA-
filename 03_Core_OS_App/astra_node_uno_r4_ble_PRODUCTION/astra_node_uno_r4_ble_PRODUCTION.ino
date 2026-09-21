@@ -25,6 +25,7 @@
 #include <time.h>
 #include <Wire.h>
 #include <BH1750.h>
+#include <EEPROM.h>
 
 // ============================================================================
 // DATA BUFFER
@@ -39,6 +40,27 @@ struct SoilReading {
   float humidity_percent;
   float light_lux;
 };
+
+// Crop-profile struct type -- declared here (rather than down by the CROP PROFILE section
+// near the relay logic that actually uses it) because Arduino's IDE auto-generates function
+// prototypes and inserts them as one block right before this sketch's first function
+// definition (addToBuffer(), right below). Any type used in a later function's signature
+// must already be defined by that insertion point, or the auto-prototype fails to compile.
+// See the "CROP PROFILE" section further down for the actual load/save/autonomy logic.
+#pragma pack(push, 1)
+struct CropProfile {
+  uint8_t  magic;         // PROFILE_MAGIC when this block holds real data
+  uint8_t  version;       // struct layout version -- bump if fields ever change
+  uint8_t  cropId;        // numeric id the app assigns to the selected crop (advisory)
+  float    moistureLow;   // % VWC -- pump turns ON at/below this
+  float    moistureHigh;  // % VWC -- pump turns OFF at/above this
+  float    ecThreshold;   // ppm  -- advisory ceiling (not auto-actuated yet)
+  float    tempLow;       // deg C -- advisory band (not auto-actuated yet)
+  float    tempHigh;      // deg C
+  uint16_t checksum;      // guards against a torn/corrupt flash write
+};
+#pragma pack(pop)
+static_assert(sizeof(CropProfile) == 25, "CropProfile size drifted -- update the BLECharacteristic length above too");
 
 const int MAX_BUFFER_SIZE = 100;
 SoilReading readingBuffer[MAX_BUFFER_SIZE];
@@ -101,6 +123,13 @@ BLEFloatCharacteristic lightCharacteristic("12345678-1234-5678-1234-56781234567e
 // way joining a WiFi AP would.
 BLEByteCharacteristic relayCharacteristic("12345678-1234-5678-1234-56781234567f",
                                            BLERead | BLEWrite | BLENotify);
+
+// Crop profile -- WRITABLE from the phone only, at two moments: UP1 (crop confirmed in
+// setup) and UP2 (once-a-day reconnect sync). See the CropProfile struct + comment block
+// below for the full design. Fixed-length raw byte characteristic (not a float/byte helper
+// type) because this carries a whole packed struct, not a single number.
+BLECharacteristic cropProfileCharacteristic("12345678-1234-5678-1234-567812345680",
+                                             BLERead | BLEWrite, 25 /* sizeof(CropProfile) -- static_assert below verifies this */);
 
 bool bleInitialized = false;
 
@@ -177,6 +206,101 @@ void setRelay(bool on) {
   }
   Serial.print("[RELAY] Pump -> ");
   Serial.println(on ? "ON" : "OFF");
+}
+
+
+// ============================================================================
+// CROP PROFILE  --  reserved flash block for offline crop intelligence
+// ============================================================================
+// This is what lets the board keep caring for the correct crop even when the phone is
+// nowhere near it for hours or days at a stretch. The phone pushes this same struct over
+// BLE at two moments only:
+//   UP1 -- once, right when the farmer confirms a crop in the app's setup flow.
+//   UP2 -- once a day, the next time the phone reconnects, refreshed for the crop's
+//          current growth stage / any region-weather-driven threshold nudge.
+// Between those syncs the board never phones home -- it just keeps using whatever was
+// last written here, reserved in flash (EEPROM-emulated on the UNO R4 via EEPROM.h),
+// surviving power loss and reboots. If the phone misses a sync day entirely, the board
+// simply keeps running on the last known-good profile rather than guessing or stopping
+// care -- see applyAutonomousIrrigation() below. The CropProfile struct type itself is
+// declared up near the top of the sketch (right after struct SoilReading) -- NOT here --
+// because Arduino's auto-generated function-prototype block gets inserted right before
+// this sketch's very first function (addToBuffer()), and a prototype referencing an
+// undeclared type at that point fails to compile even though the struct is defined "later"
+// in normal top-to-bottom reading order.
+const uint8_t PROFILE_MAGIC = 0xA5;
+const int EEPROM_PROFILE_ADDR = 0;
+
+CropProfile activeProfile;
+bool profileValid = false;  // true once a real crop (UP1) has actually been synced
+
+uint16_t computeProfileChecksum(const CropProfile &p) {
+  const uint8_t *bytes = (const uint8_t*)&p;
+  uint16_t sum = 0;
+  size_t n = sizeof(CropProfile) - sizeof(p.checksum);
+  for (size_t i = 0; i < n; i++) sum += bytes[i];
+  return sum;
+}
+
+// Reads whatever is in the reserved flash block at boot. On a brand-new board (or if the
+// block is corrupt) there's no valid crop yet, so profileValid stays false and
+// applyAutonomousIrrigation() below deliberately does nothing rather than guessing at
+// thresholds for a crop nobody selected.
+void loadCropProfile() {
+  EEPROM.get(EEPROM_PROFILE_ADDR, activeProfile);
+  if (activeProfile.magic == PROFILE_MAGIC &&
+      activeProfile.checksum == computeProfileChecksum(activeProfile)) {
+    profileValid = true;
+    Serial.println("[PROFILE] Loaded crop profile from flash -- offline autonomy active");
+  } else {
+    memset(&activeProfile, 0, sizeof(activeProfile));
+    profileValid = false;
+    Serial.println("[PROFILE] No valid crop profile in flash yet -- waiting for first sync (UP1)");
+  }
+}
+
+// Called on every UP1/UP2 write. Only actually writes to flash when the incoming profile
+// differs from what's already stored -- flash has a finite (though generous, ~10k+ cycle)
+// write-cycle budget, and most UP2 daily syncs won't actually change the thresholds.
+void saveCropProfileIfChanged(CropProfile incoming) {
+  if (incoming.magic != PROFILE_MAGIC) {
+    Serial.println("[PROFILE] WARN: rejected write with bad magic byte");
+    return;
+  }
+  incoming.checksum = computeProfileChecksum(incoming);
+
+  bool unchanged = profileValid &&
+    memcmp(&incoming, &activeProfile, sizeof(CropProfile) - sizeof(incoming.checksum)) == 0;
+
+  activeProfile = incoming;
+  profileValid = true;
+
+  if (unchanged) {
+    Serial.println("[PROFILE] Crop profile unchanged -- skipping flash write");
+  } else {
+    EEPROM.put(EEPROM_PROFILE_ADDR, activeProfile);
+    Serial.print("[PROFILE] Crop profile saved -- cropId=");
+    Serial.print(activeProfile.cropId);
+    Serial.print(" moisture[");
+    Serial.print(activeProfile.moistureLow, 1);
+    Serial.print(",");
+    Serial.print(activeProfile.moistureHigh, 1);
+    Serial.println("]");
+  }
+}
+
+// The offline brain: runs only while no phone is connected (see loop()). Simple
+// on-below-low / off-above-high hysteresis against the crop's own moisture band, so the
+// relay doesn't chatter right at the threshold edge.
+void applyAutonomousIrrigation() {
+  if (!profileValid) return; // no crop synced yet -- do nothing rather than guess
+  if (currentVWC <= activeProfile.moistureLow && !relayState) {
+    Serial.println("[AUTO] Soil below crop's moisture threshold -- pump ON (offline autonomy)");
+    setRelay(true);
+  } else if (currentVWC >= activeProfile.moistureHigh && relayState) {
+    Serial.println("[AUTO] Soil at/above crop's moisture threshold -- pump OFF (offline autonomy)");
+    setRelay(false);
+  }
 }
 
 OneWire oneWire(PIN_DS18B20);
@@ -267,6 +391,7 @@ void setupBLE() {
   sensorService.addCharacteristic(airTempCharacteristic);
   sensorService.addCharacteristic(lightCharacteristic);
   sensorService.addCharacteristic(relayCharacteristic);
+  sensorService.addCharacteristic(cropProfileCharacteristic);
 
   BLE.addService(sensorService);
 
@@ -278,6 +403,7 @@ void setupBLE() {
   airTempCharacteristic.writeValue(0.0);
   lightCharacteristic.writeValue(0.0);
   relayCharacteristic.writeValue(0);
+  cropProfileCharacteristic.writeValue((const uint8_t*)&activeProfile, sizeof(activeProfile));
 
   BLE.advertise();
 
@@ -353,6 +479,11 @@ void setup() {
   }
   Serial.println("[SENSORS] Initialized");
 
+  // Load whatever crop profile is already reserved in flash (or safe empty defaults on
+  // a brand-new board) BEFORE BLE comes up, so the very first GATT read already reflects
+  // the real stored state instead of zeros.
+  loadCropProfile();
+
   // Initialize BLE
   setupBLE();
   setRelay(false);  // sync the relay characteristic + Serial log now that BLE is up
@@ -381,6 +512,14 @@ void loop() {
   // the fix for that exact symptom.
   BLE.poll();
 
+  // Whether the phone is here right now. When it is, its WATERING_ENGINE decision (which
+  // also sees weather/forecast data this board can't reach on its own) drives the relay
+  // via the write-from-phone block below. When it isn't, applyAutonomousIrrigation() takes
+  // over using whatever crop profile was last synced (UP1/UP2) -- see loadCropProfile()/
+  // saveCropProfileIfChanged() above for how that profile gets here and survives reboots.
+  BLEDevice central = BLE.central();
+  bool phoneConnected = (bool)central;
+
   unsigned long currentMillis = millis();
 
   // ======== RELAY: apply any pending write from the phone's browser ========
@@ -394,6 +533,20 @@ void loop() {
     }
   }
 
+  // ======== CROP PROFILE: apply UP1 (crop just selected) or UP2 (daily sync) writes ========
+  if (cropProfileCharacteristic.written()) {
+    int len = cropProfileCharacteristic.valueLength();
+    if (len == (int)sizeof(CropProfile)) {
+      CropProfile incoming;
+      memcpy(&incoming, cropProfileCharacteristic.value(), sizeof(CropProfile));
+      saveCropProfileIfChanged(incoming);
+    } else {
+      Serial.print("[PROFILE] WARN: crop profile write had wrong length (");
+      Serial.print(len);
+      Serial.println(") -- ignored");
+    }
+  }
+
   // ======== RELAY: hardware failsafe -- auto-off if left ON too long ========
   // Independent of whatever the phone intends: if the relay has been ON continuously
   // for longer than RELAY_MAX_ON_MS (e.g. because the farmer walked out of BLE range
@@ -402,6 +555,11 @@ void loop() {
   if (relayState && relayOnSince != 0 && (currentMillis - relayOnSince >= RELAY_MAX_ON_MS)) {
     Serial.println("[RELAY] WARN: max continuous runtime exceeded -- forcing OFF (failsafe)");
     setRelay(false);
+  }
+
+  // ======== OFFLINE AUTONOMY: no phone connected -- fall back to the last synced crop profile ========
+  if (!phoneConnected) {
+    applyAutonomousIrrigation();
   }
 
   // ======== LIVE BLE PUSH (every 1-2 seconds) ========

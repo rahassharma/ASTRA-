@@ -2070,6 +2070,7 @@
       cropAgeDays: 0,
       deviceBattery: 100,
       cropStartDate: '',
+      lastProfileSyncAt: null, // ms epoch of the last UP1/UP2 crop-profile push to the board
       fieldAreaHa: 2.5,
       region: { state: '', district: '' },
       backendData: null,
@@ -2737,6 +2738,11 @@
     // phone's own cellular/WiFi data), so it's the bridge that turns WATERING_ENGINE's
     // decision into an actual GATT write. Never touched by the backend itself.
     const BLE_CHAR_RELAY = '12345678-1234-5678-1234-56781234567f';
+    // UP1 (crop confirmed in setup) / UP2 (once-a-day reconnect sync) write here -- see
+    // CropProfile in astra_node_uno_r4_ble_PRODUCTION.ino for the exact byte layout this
+    // must match, and packCropProfile()/pushCropProfileToDevice() below for how it's sent.
+    const BLE_CHAR_CROP_PROFILE = '12345678-1234-5678-1234-567812345680';
+    const PROFILE_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // UP2 cadence: once a day
     const BLE_READ_INTERVAL_MS = 5000; // live display refresh cadence while connected
 
     const webBle = { device: null, server: null, chars: {}, connected: false, readTimer: null, relayState: null };
@@ -2756,6 +2762,59 @@
         console.warn('Relay BLE write failed:', e);
         // Leave webBle.relayState untouched -- we don't know if it actually applied,
         // so the next poll will simply try again rather than assuming success.
+      }
+    }
+
+    // Stable numeric id per crop (order of the `crops` table below), sent in the profile
+    // struct purely for the firmware's own Serial logging -- not used for any control logic.
+    function cropNumericId(cropName) {
+      const idx = Object.keys(crops).indexOf(cropName);
+      return idx >= 0 ? (idx + 1) & 0xff : 0;
+    }
+
+    // Packs one CropProfile struct exactly as astra_node_uno_r4_ble_PRODUCTION.ino defines
+    // it: uint8 magic, uint8 version, uint8 cropId, 5x float32 (little-endian), uint16
+    // checksum (little-endian) -- 25 bytes total. The checksum is a plain byte-sum over
+    // everything before it, matching computeProfileChecksum() in the firmware exactly.
+    function packCropProfile(cropName) {
+      const crop = crops[cropName];
+      if (!crop) return null;
+      const buf = new ArrayBuffer(25);
+      const view = new DataView(buf);
+      view.setUint8(0, 0xA5);                    // magic
+      view.setUint8(1, 1);                       // version
+      view.setUint8(2, cropNumericId(cropName));  // cropId (advisory)
+      view.setFloat32(3, crop.moisture[0], true);  // moistureLow
+      view.setFloat32(7, crop.moisture[1], true);  // moistureHigh
+      view.setFloat32(11, crop.tds[1], true);      // ecThreshold -- advisory ceiling
+      view.setFloat32(15, crop.soilTemp[0], true); // tempLow
+      view.setFloat32(19, crop.soilTemp[1], true); // tempHigh
+      const bytes = new Uint8Array(buf, 0, 23);
+      let sum = 0;
+      for (let i = 0; i < bytes.length; i++) sum = (sum + bytes[i]) & 0xffff;
+      view.setUint16(23, sum, true);              // checksum
+      return new Uint8Array(buf);
+    }
+
+    // UP1 (force=true, crop just confirmed in setup) / UP2 (force=false, daily reconnect
+    // check) entry point. force=false only actually writes -- and so only actually costs the
+    // board a flash write -- once PROFILE_SYNC_INTERVAL_MS has elapsed since the last sync,
+    // so a normal multiple-times-a-day BLE reconnect doesn't spam it.
+    async function pushCropProfileToDevice(force) {
+      if (!state.selectedCrop) return;
+      if (!webBle.connected || !webBle.chars.cropProfile) return;
+      const last = state.lastProfileSyncAt || 0;
+      if (!force && (Date.now() - last) < PROFILE_SYNC_INTERVAL_MS) return;
+      try {
+        const bytes = packCropProfile(state.selectedCrop);
+        if (!bytes) return;
+        await webBle.chars.cropProfile.writeValue(bytes);
+        state.lastProfileSyncAt = Date.now();
+        saveState();
+        console.log('[CROP PROFILE] synced to device -- ' + (force ? 'UP1 (crop selected)' : 'UP2 (daily sync)'));
+      } catch (e) {
+        console.warn('Crop profile BLE write failed:', e);
+        // Leave lastProfileSyncAt untouched -- next connect attempt will simply retry.
       }
     }
 
@@ -2829,11 +2888,24 @@
         console.warn('Relay characteristic not found on this device:', e);
         webBle.chars.relay = null;
       }
+      try {
+        webBle.chars.cropProfile = await service.getCharacteristic(BLE_CHAR_CROP_PROFILE);
+      } catch (e) {
+        console.warn('Crop profile characteristic not found on this device:', e);
+        webBle.chars.cropProfile = null;
+      }
       webBle.relayState = null;  // unknown again on every fresh connect
       webBle.connected = true;
       await webBleReadLoop();
       if (webBle.readTimer) clearInterval(webBle.readTimer);
       webBle.readTimer = setInterval(webBleReadLoop, BLE_READ_INTERVAL_MS);
+
+      // UP2 -- once-a-day crop-intelligence sync. This is "once the phone connects" from
+      // the farmer's side: every reconnect checks the clock, and only actually writes (and
+      // only actually costs a flash write on the board) if a full day has passed since the
+      // last successful sync. If a day is missed entirely, the board just keeps running on
+      // whatever it already has -- see applyAutonomousIrrigation() in the firmware.
+      pushCropProfileToDevice(false);
     }
 
     async function connectDevice() {
@@ -3270,6 +3342,11 @@
       state.cropStartDate = new Date().toISOString();
       state.liveHistory = [{ ...state.data }];
       saveState();
+
+      // UP1 -- the board gets its first-ever crop profile the moment it's chosen, so it can
+      // start caring for the right crop offline immediately, not just after the next
+      // reconnect. force=true: this is a brand-new selection, always worth a flash write.
+      pushCropProfileToDevice(true);
 
       fetchBackendData().then(() => {
         render();

@@ -1,5 +1,6 @@
 package com.astra.soilsense.ble
 
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +46,8 @@ class AstraWebBleBridge(
             AstraBleManager.CHAR_HUMIDITY.toString() to "humidity",
             AstraBleManager.CHAR_AIR_TEMP.toString() to "airTemp",
             AstraBleManager.CHAR_LIGHT.toString() to "light",
-            AstraBleManager.CHAR_RELAY.toString() to "relay"
+            AstraBleManager.CHAR_RELAY.toString() to "relay",
+            AstraBleManager.CHAR_CROP_PROFILE.toString() to "cropProfile"
         )
     }
 
@@ -139,22 +141,39 @@ class AstraWebBleBridge(
         }
     }
 
-    /** characteristic.writeValue(bytes) -- `arg` is "<uuid>:<firstByte>"; only the relay
-     *  characteristic is ever written by Core_UI.html (see writeRelayIfNeeded()). */
+    /** characteristic.writeValue(bytes) -- `arg` is "<uuid>:<base64 of the full byte array>".
+     *  Two characteristics are ever written by Core_UI.html: the single-byte relay toggle
+     *  (see writeRelayIfNeeded()) and the multi-byte crop profile struct (UP1 crop selection /
+     *  UP2 daily sync -- see pushCropProfileToDevice()). Base64 keeps this one bridge method
+     *  general-purpose instead of needing a second call for "long" writes. */
     @JavascriptInterface
     fun writeCharacteristic(callId: Int, arg: String) {
-        val sep = arg.lastIndexOf(':')
+        val sep = arg.indexOf(':')
         if (sep < 0) {
             reject(callId, "Malformed write argument.")
             return
         }
         val uuid = arg.substring(0, sep).lowercase()
-        val firstByte = arg.substring(sep + 1).toIntOrNull() ?: 0
-        if (charUuidLookup[uuid] == "relay") {
-            bleManager.writeRelay(firstByte != 0)
-            resolve(callId, true)
-        } else {
-            reject(callId, "Writing to $uuid is not supported.")
+        val bytes = try {
+            Base64.decode(arg.substring(sep + 1), Base64.NO_WRAP)
+        } catch (e: IllegalArgumentException) {
+            reject(callId, "Malformed write payload.")
+            return
+        }
+        when (charUuidLookup[uuid]) {
+            "relay" -> {
+                if (bytes.isEmpty()) {
+                    reject(callId, "Empty relay write.")
+                    return
+                }
+                bleManager.writeRelay(bytes[0].toInt() != 0)
+                resolve(callId, true)
+            }
+            "cropProfile" -> {
+                bleManager.writeCropProfile(bytes)
+                resolve(callId, true)
+            }
+            else -> reject(callId, "Writing to $uuid is not supported.")
         }
     }
 

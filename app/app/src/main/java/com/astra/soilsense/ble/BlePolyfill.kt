@@ -62,8 +62,14 @@ const val BLE_POLYFILL_JS = """
         });
       },
       writeValue: function (arr) {
-        var bytes = (arr instanceof Uint8Array) ? arr : new Uint8Array(arr);
-        return callNative('writeCharacteristic', [uuid + ':' + bytes[0]]).then(function () {});
+        // Base64-encode the FULL byte array (not just the first byte) so this one bridge
+        // call works for both the 1-byte relay toggle and the multi-byte crop-profile
+        // struct (UP1/UP2 sync) Core_UI.html writes -- see AstraWebBleBridge.writeCharacteristic().
+        var bytes = (arr instanceof Uint8Array) ? arr : new Uint8Array(arr.buffer ? arr.buffer : arr);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        var b64 = btoa(binary);
+        return callNative('writeCharacteristic', [uuid + ':' + b64]).then(function () {});
       }
     };
   }
