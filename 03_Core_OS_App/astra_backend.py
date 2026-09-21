@@ -2875,7 +2875,12 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         # Temporal Farm Scheduler
         pump_schedule = []
         if req_liters > 0 and rule_code != "RAIN_OVERRIDE":
-            pump_capacity_lpm = 50 # Assume 50 liters per minute for a standard farm pump
+            # 50 L/min (a garden-hose-scale trickle) made the schedule assume a whole
+            # field's daily ET0 demand was being pushed through a tiny pump -- that's what
+            # produced 1200+ minute (20+ hour) "pending" slots. 500 L/min matches a common
+            # 5HP submersible/diesel pump used on a mid-size (1-3 ha) Indian farm and brings
+            # the schedule down to a realistic couple of hours per session.
+            pump_capacity_lpm = 500
             total_minutes = int(req_liters / pump_capacity_lpm)
             
             # If a lot of water is needed, split between morning and evening

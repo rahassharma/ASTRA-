@@ -1549,9 +1549,10 @@
               </div>
               <div class="list-item">
                 <div style="width: 100%;">
-                  <h4 data-i18n="dashboard.temporal.title">Temporal Farm Schedule (Minute-by-Minute)</h4>
-                  <p data-i18n="dashboard.temporal.hint" style="margin-bottom: 8px;">Pump timing calculated based on
-                    weather and ET0.</p>
+                  <h4 data-i18n="dashboard.temporal.title">Recommended Pump Windows</h4>
+                  <p data-i18n="dashboard.temporal.hint" style="margin-bottom: 8px;">Suggested timing based on
+                    weather and ET0 -- not automated. Actual watering is controlled live by the moisture-threshold
+                    decision above.</p>
                   <div id="temporalScheduleContainer" style="width: 100%;">
                     <!-- Populated by JS -->
                   </div>
@@ -4302,7 +4303,8 @@
       const scheduleData = state.backendData?.temporal_schedule || [];
       const scheduleStatusLabel = (status) => {
         const key = { pending: 'schedule.status.pending', cancelled: 'schedule.status.cancelled', standby: 'schedule.status.standby' }[status];
-        return key ? t(key, status.toUpperCase()) : (status || '').toUpperCase();
+        const fallback = status === 'pending' ? 'Suggested' : status.toUpperCase();
+        return key ? t(key, fallback) : (status || '').toUpperCase();
       };
       // s.reason is backend-generated free text; localized via translatedScheduleReason() once
       // the backend emits a reason_code (Phase 2 of the i18n rollout) -- falls back to raw text.
