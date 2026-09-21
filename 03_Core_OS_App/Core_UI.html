@@ -4309,9 +4309,8 @@
       renderAnalysis();
       populateRecommendations();
       renderDashboard();
-      el('sidebarNoteText').textContent = state.onboardingComplete
-        ? `${t('sidebar.note.active_prefix', 'Active crop:')} ${translatedCropName(state.selectedCrop)}. ${t('sidebar.note.active_suffix', 'The sidebar is now decluttered to main options only: Dashboard, Water Plan and Help.')}`
-        : `${t('sidebar.note.start_prefix', 'Start with setup, collect soil readings for')} ${state.analysisTargetDays} ${t('sidebar.note.start_suffix', 'days, then choose one crop and confirm it.')}`;
+      // sidebarNoteText / the "Farmer-first workflow" note card was removed from the sidebar
+      // (per the dashboard decluttering pass) -- this used to update its text on every render.
       el('standardBtn').classList.toggle('active', state.mode === 'standard');
       el('advancedBtn').classList.toggle('active', state.mode === 'advanced');
       el('openDashboardBtn').textContent = state.selectedCrop ? `${t('btn.open_dashboard_named', 'Open Data Page')} (${translatedCropName(state.selectedCrop)})` : t('btn.open_dashboard', 'Open Data Page');
