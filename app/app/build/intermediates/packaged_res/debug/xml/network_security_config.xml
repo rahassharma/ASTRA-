@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <!-- The primary backend is now Render (HTTPS), which needs no cleartext exception at
-         all. cleartextTrafficPermitted stays true only as a harmless fallback for local
-         testing against a backend run on your own machine's LAN IP during development;
-         Supabase Auth always goes over HTTPS regardless (hardcoded in
-         SupabaseAuthClient.kt), so this only ever affects traffic to backend_base_url. -->
-    <base-config cleartextTrafficPermitted="true" />
-</network-security-config>
