@@ -2280,6 +2280,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/icon-192.png': ('image/png', 'icon-192.png'),
             '/icon-512.png': ('image/png', 'icon-512.png'),
             '/icon-512-maskable.png': ('image/png', 'icon-512-maskable.png'),
+            '/astra_logo.png': ('image/png', 'astra_logo.png'),
             '/.well-known/assetlinks.json': ('application/json', 'assetlinks.json'),
         }
         if path in PWA_STATIC_FILES:
