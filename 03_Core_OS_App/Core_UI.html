@@ -1759,7 +1759,7 @@
       <section class="page" id="page-help">
         <header>
           <h2 data-i18n="help.title">Help & Support</h2>
-          <p data-i18n="help.subtitle">Get answers to common questions and support.</p>
+          <p data-i18n="help.subtitle">A dedicated help page with a proper visual manual, frequently asked questions and support contact.</p>
         </header>
         <div class="grid">
           <div class="card">
@@ -1767,26 +1767,45 @@
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
-                  <h4 data-i18n="help.q1">How often does the sensor sync?</h4>
-                  <p>Readings are updated every 15 minutes via Bluetooth or LoRa depending on setup.</p>
+                  <h4 data-i18n="help.q1">What does ASTRA do?</h4>
+                  <p data-i18n="help.a1">ASTRA connects a soil sensor to your field, studies moisture, temperature, pH and salinity for a few days, then recommends the best crops to sow. Once you confirm a crop, it switches to a daily care dashboard for irrigation, growth and market tracking.</p>
                 </div><span class="badge ok">FAQ</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q2">When should I reset?</h4>
-                  <p>Reset only when you want to start again from device setup and fresh soil analysis.</p>
+                  <p data-i18n="help.a2">Reset only when you want to start completely fresh -- a new field, a new crop cycle, or if the sensor pairing becomes unreliable. Resetting clears the on-device soil-analysis history and crop profile, so for day-to-day adjustments use Water Plan overrides instead.</p>
                 </div><span class="badge warn">FAQ</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q3">Why is crop selection after analysis?</h4>
-                  <p>The system needs baseline soil behaviour before giving reliable sowing suggestions.</p>
+                  <p data-i18n="help.a3">ASTRA needs a real baseline of your soil's moisture, temperature and salinity behaviour over several days before it can recommend a crop responsibly. Skipping this step would mean guessing instead of measuring.</p>
                 </div><span class="badge blue">FAQ</span>
+              </div>
+              <div class="list-item">
+                <div>
+                  <h4 data-i18n="help.q4">How does Water Plan work?</h4>
+                  <p data-i18n="help.a4">Water Plan compares your crop's ideal moisture range against live sensor readings and today's weather to estimate how much and when to irrigate. It automatically holds back watering when rain is expected, and you can override its suggestion for a single day.</p>
+                </div><span class="badge blue">FAQ</span>
+              </div>
+              <div class="list-item">
+                <div>
+                  <h4 data-i18n="help.q5">What happens if my phone loses connection to the sensor?</h4>
+                  <p data-i18n="help.a5">ASTRA keeps working without your phone. Your crop and irrigation settings are synced to the sensor once at setup and again once every day; the sensor uses that saved profile to keep making watering decisions on its own until the connection returns.</p>
+                </div><span class="badge ok">FAQ</span>
+              </div>
+              <div class="list-item">
+                <div>
+                  <h4 data-i18n="help.q6">Can I use ASTRA in my own language?</h4>
+                  <p data-i18n="help.a6">Yes. Open Settings and choose your language -- ASTRA supports English plus 22 Indian languages, and the whole interface updates immediately without losing any of your saved data.</p>
+                </div><span class="badge ok">FAQ</span>
               </div>
             </div>
           </div>
           <div class="card">
             <h3 data-i18n="help.support">Contact Support</h3>
+            <p class="muted" data-i18n="help.quick" style="margin-top:-6px;">Quick help</p>
             <div class="list" style="margin-top:14px;">
               <div class="list-item">
                 <div>
@@ -1796,8 +1815,14 @@
               </div>
               <div class="list-item">
                 <div>
-                  <p>Use support contact for sensor setup problems, dashboard errors, price issues, or help
-                    understanding crop care actions.</p>
+                  <h4 data-i18n="help.s2">What to include</h4>
+                  <p data-i18n="help.s2_desc">Share your ASTRA device name, the page you were on, and a short description of what went wrong -- this helps us reply faster.</p>
+                </div><span class="badge blue">Support</span>
+              </div>
+              <div class="list-item">
+                <div>
+                  <h4 data-i18n="help.s3">Response use</h4>
+                  <p data-i18n="help.s3_desc">We reply by email, usually within 1-2 working days, only about the issue you raised.</p>
                 </div><span class="badge blue">Support</span>
               </div>
             </div>
@@ -1858,27 +1883,33 @@
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m1">Step 1 — Setup</h4>
-                  <p>Connect the device and name the field sensor clearly.</p>
+                  <p data-i18n="help.m1_desc">Connect the device and name the field sensor clearly.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m2">Step 2 — Soil analysis</h4>
-                  <p>Let ASTRA run for a few days before sowing so the recommendation is based on actual soil
+                  <p data-i18n="help.m2_desc">Let ASTRA run for a few days before sowing so the recommendation is based on actual soil
                     behaviour.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m3">Step 3 — Confirm crop</h4>
-                  <p>Pick one crop from the recommendation list and confirm it to enter the main dashboard.</p>
+                  <p data-i18n="help.m3_desc">Pick one crop from the recommendation list and confirm it to enter the main dashboard.</p>
                 </div><span class="badge blue">Manual</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m4">Step 4 — Daily use</h4>
-                  <p>Use Dashboard for status, Water Plan for irrigation estimate, and Help whenever the farmer needs
+                  <p data-i18n="help.m4_desc">Use Dashboard for status, Water Plan for irrigation estimate, and Help whenever you need
                     support.</p>
+                </div><span class="badge ok">Manual</span>
+              </div>
+              <div class="list-item">
+                <div>
+                  <h4 data-i18n="help.m5">Step 5 — Offline &amp; language</h4>
+                  <p data-i18n="help.m5_desc">ASTRA keeps irrigating from its last saved profile even without a phone connected, and you can switch between English and 21 other languages any time from Settings.</p>
                 </div><span class="badge ok">Manual</span>
               </div>
             </div>
