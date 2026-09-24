@@ -35,7 +35,7 @@ struct SoilReading {
   uint32_t timestamp_unix;
   float vwc_percent;
   float soil_temp_c;
-  float ec_ppm;
+  float ec_uscm;  // raw EC in microSiemens/cm, not a ppm/TDS estimate
   float air_temp_c;
   float humidity_percent;
   float light_lux;
@@ -54,7 +54,7 @@ struct CropProfile {
   uint8_t  cropId;        // numeric id the app assigns to the selected crop (advisory)
   float    moistureLow;   // % VWC -- pump turns ON at/below this
   float    moistureHigh;  // % VWC -- pump turns OFF at/above this
-  float    ecThreshold;   // ppm  -- advisory ceiling (not auto-actuated yet)
+  float    ecThreshold;   // uS/cm -- advisory ceiling (not auto-actuated yet)
   float    tempLow;       // deg C -- advisory band (not auto-actuated yet)
   float    tempHigh;      // deg C
   uint16_t checksum;      // guards against a torn/corrupt flash write
@@ -323,6 +323,15 @@ const int MOISTURE_WATER_RAW = 4800;  // 14-bit scale (300 << 4): fully-wet raw 
 const float ADC_REF_VOLTAGE = 5.0f;
 const float ADC_MAX_VALUE = 16383.0f;  // 2^14 - 1
 
+// TEMP PLACEHOLDER (2026-09): simple linear EC conversion factor, hand-tune this single
+// number to bring readEC()'s output into a plausible range while the probe-to-board
+// connection fault (see EC-DEBUG diagnostic session) is still being tracked down. This does
+// NOT make the sensor measure real conductivity again -- the underlying signal is currently
+// frozen regardless of what's at the probe tip, so this only rescales that frozen number.
+// Replace this whole approach with the DFRobot polynomial (or a real bench-calibrated curve)
+// once the hardware fault is fixed and the sensor actually responds to soil/air/short again.
+const float EC_CONVERSION_FACTOR = 1.5f;
+
 // ============================================================================
 // EXTENDED KALMAN FILTER
 // ============================================================================
@@ -361,14 +370,22 @@ float readRawMoisturePercent() {
 // ppm-per-EC ratio that only holds for the specific ionic mix a probe was factory-calibrated
 // against (usually a KCl or 442/1382 NaCl standard), which does not carry over reliably to
 // soil solution chemistry. EC is what the probe actually measures; use it as-is.
+// TEMP DIAGNOSTIC (2026-09 EC hardware debugging): prints the raw ADC count and the
+// voltage computed from it BEFORE the polynomial touches it, so we can tell whether the
+// pin itself is actually moving with real conductivity changes (soil vs air vs a direct
+// short across the probe leads) or is stuck/floating regardless of what's at the probe
+// tip. Remove this print once the EC hardware path is confirmed working end to end.
 float readEC(float currentSoilTemp) {
   int rawADC = analogRead(PIN_EC);
   float voltage = (float)rawADC * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
+  Serial.print("[EC-DEBUG] rawADC=");
+  Serial.print(rawADC);
+  Serial.print(" voltage=");
+  Serial.print(voltage, 4);
+  Serial.println("V");
   float compensationCoefficient = 1.0f + 0.02f * (currentSoilTemp - 25.0f);
   float compensationVoltage = voltage / compensationCoefficient;
-  float ecValue = 133.42f * compensationVoltage * compensationVoltage * compensationVoltage -
-                  255.86f * compensationVoltage * compensationVoltage +
-                  857.39f * compensationVoltage;
+  float ecValue = compensationVoltage * EC_CONVERSION_FACTOR * 1000.0f;
   return max(0.0f, ecValue);
 }
 
@@ -456,7 +473,7 @@ void pushLiveDataToBLE() {
   Serial.print(lightMeterInitialized ? "lux " : "lux(NO SENSOR!) ");
   Serial.print("EC=");
   Serial.print(currentEC, 0);
-  Serial.println("ppm");
+  Serial.println("uS/cm");
 }
 
 // ============================================================================

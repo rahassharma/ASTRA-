@@ -74,8 +74,8 @@ class AnalysisSession:
         self.readings = []
         self.target_readings = target_days * 25  # 25 readings/day @ 30-min intervals (SAMPLE_INTERVAL_SECONDS)
     
-    def add_reading(self, moisture, soil_temp, air_temp, humidity, persist=True):
-        reading = {'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'timestamp': time.time()}
+    def add_reading(self, moisture, soil_temp, air_temp, humidity, ec_uscm=None, persist=True):
+        reading = {'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'ec_uscm': ec_uscm, 'timestamp': time.time()}
         self.readings.append(reading)
         if persist:
             self._persist_reading(reading)
@@ -155,7 +155,22 @@ class AnalysisSession:
         moisture_min = min(r['moisture_pct'] for r in self.readings)
         moisture_max = max(r['moisture_pct'] for r in self.readings)
         days_elapsed = (time.time() - self.start_time) / 86400
-        return {'days_analyzed': round(days_elapsed, 2), 'readings_collected': len(self.readings), 'target_readings': self.target_readings, 'progress_percent': round(len(self.readings) / self.target_readings * 100, 1), 'reliability': 'HIGH' if self.is_complete() else ('MEDIUM' if len(self.readings) >= 50 else 'LOW'), 'soil_conditions': {'avg_moisture_pct': round(avg_moisture, 1), 'moisture_range': f"{round(moisture_min, 1)}-{round(moisture_max, 1)}%", 'avg_soil_temp_c': round(avg_soil_temp, 1), 'avg_air_temp_c': round(avg_air_temp, 1), 'avg_humidity_pct': round(avg_humidity, 1), 'trend': 'DRYING' if self.readings[-1]['moisture_pct'] < self.readings[0]['moisture_pct'] else 'WETTING'}}
+
+        # EC was added to this session pipeline after moisture/temp/humidity, so older
+        # persisted readings (or any reading that arrived without one) may not have an
+        # ec_uscm value -- average only over the readings that actually have one, rather
+        # than treating a missing value as 0 and dragging a real average down.
+        ec_readings = [r['ec_uscm'] for r in self.readings if r.get('ec_uscm') is not None]
+        avg_ec = (sum(ec_readings) / len(ec_readings)) if ec_readings else None
+        ec_range = f"{round(min(ec_readings), 0)}-{round(max(ec_readings), 0)} uS/cm" if ec_readings else None
+
+        soil_conditions = {'avg_moisture_pct': round(avg_moisture, 1), 'moisture_range': f"{round(moisture_min, 1)}-{round(moisture_max, 1)}%", 'avg_soil_temp_c': round(avg_soil_temp, 1), 'avg_air_temp_c': round(avg_air_temp, 1), 'avg_humidity_pct': round(avg_humidity, 1), 'trend': 'DRYING' if self.readings[-1]['moisture_pct'] < self.readings[0]['moisture_pct'] else 'WETTING'}
+        if avg_ec is not None:
+            soil_conditions['avg_ec_uscm'] = round(avg_ec, 0)
+            soil_conditions['ec_range'] = ec_range
+            soil_conditions['ec_readings_count'] = len(ec_readings)
+
+        return {'days_analyzed': round(days_elapsed, 2), 'readings_collected': len(self.readings), 'target_readings': self.target_readings, 'progress_percent': round(len(self.readings) / self.target_readings * 100, 1), 'reliability': 'HIGH' if self.is_complete() else ('MEDIUM' if len(self.readings) >= 50 else 'LOW'), 'soil_conditions': soil_conditions}
 
 ACTIVE_SESSION = None
 
@@ -2497,12 +2512,18 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 soil_temp = self._parse_bounded_float(payload, 'soil_temp_c', 21, -10.0, 55.0)
                 air_temp = self._parse_bounded_float(payload, 'air_temp_c', 25, -10.0, 55.0)
                 humidity = self._parse_bounded_float(payload, 'humidity_pct', 60, 0.0, 100.0)
+                # EC is optional here (None when omitted) rather than defaulted to a fake
+                # number -- the Analysis Summary's "average salinity" is only meaningful if
+                # it's averaged over readings that actually carried a real EC value.
+                ec_uscm = payload.get('ec_uscm')
+                if ec_uscm is not None:
+                    ec_uscm = self._parse_bounded_float(payload, 'ec_uscm', 0, 0.0, 40000.0)
             except ValueError as e:
                 self._send_json_error(400, str(e))
                 return
-            READINGS_30MIN.append({'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'timestamp': time.time()})
+            READINGS_30MIN.append({'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'ec_uscm': ec_uscm, 'timestamp': time.time()})
             if ACTIVE_SESSION:
-                ACTIVE_SESSION.add_reading(moisture, soil_temp, air_temp, humidity)
+                ACTIVE_SESSION.add_reading(moisture, soil_temp, air_temp, humidity, ec_uscm=ec_uscm)
             if payload.get('moisture_threshold_pct') is not None:
                 WATERING_ENGINE.set_moisture_threshold(payload.get('moisture_threshold_pct'))
             WATERING_ENGINE.tick(moisture_pct=moisture, air_temp_c=air_temp)

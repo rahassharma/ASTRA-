@@ -2861,6 +2861,7 @@ const crops = {
               soil_temp_c: state.data.soilTemp,
               air_temp_c: state.data.airTemp,
               humidity_pct: state.data.humidity,
+              ec_uscm: state.data.ec,
               moisture_threshold_pct: currentCropMoistureThreshold()
             })
           });
@@ -3265,7 +3266,8 @@ const crops = {
             moisture_pct: reading.moisture,
             soil_temp_c: reading.soilTemp,
             air_temp_c: reading.airTemp,
-            humidity_pct: reading.humidity
+            humidity_pct: reading.humidity,
+            ec_uscm: reading.ec
           })
         });
       } catch (e) {
@@ -3461,14 +3463,35 @@ const crops = {
       const samples = state.analysisHistory.length
         ? state.analysisHistory
         : (state.connected ? [state.data] : []);
-      if (!samples.length) {
-        return { airTemp: null, soilTemp: null, humidity: null, moisture: null, ec: null, light: null, _noData: true };
+      const hasLocal = samples.length > 0;
+      const localAvg = hasLocal
+        ? Object.fromEntries(Object.entries(samples.reduce((acc, row) => {
+            Object.keys(row).forEach(k => { if (k in acc) acc[k] += row[k]; });
+            return acc;
+          }, { airTemp: 0, soilTemp: 0, humidity: 0, moisture: 0, ec: 0, light: 0 })).map(([k, v]) => [k, v / samples.length]))
+        : { airTemp: null, soilTemp: null, humidity: null, moisture: null, ec: null, light: null };
+
+      // The backend tracks the REAL running average across the whole analysis session
+      // (every reading POSTed to /api/sensor-reading, persisted server-side so it survives
+      // a page reload) -- this used to be fetched into state.lastAnalysisSummary and then
+      // never actually used, so "Average X" here was silently falling back to whatever was
+      // in the LOCAL analysisHistory array, which only reflects readings collected in this
+      // browser tab and can be as short as a single live sample (the exact bug where the
+      // "averages" matched the live tiles exactly). Prefer the backend's real average for
+      // any field it has; fall back to the local one only for what the backend doesn't
+      // track (light) or hasn't averaged yet (e.g. EC on an older session with no EC data).
+      const backendConditions = state.lastAnalysisSummary && state.lastAnalysisSummary.soil_conditions;
+      if (!backendConditions) {
+        return hasLocal ? localAvg : { airTemp: null, soilTemp: null, humidity: null, moisture: null, ec: null, light: null, _noData: true };
       }
-      const totals = samples.reduce((acc, row) => {
-        Object.keys(row).forEach(k => { if (k in acc) acc[k] += row[k]; });
-        return acc;
-      }, { airTemp: 0, soilTemp: 0, humidity: 0, moisture: 0, ec: 0, light: 0 });
-      return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v / samples.length]));
+      return {
+        moisture: backendConditions.avg_moisture_pct ?? localAvg.moisture,
+        soilTemp: backendConditions.avg_soil_temp_c ?? localAvg.soilTemp,
+        airTemp: backendConditions.avg_air_temp_c ?? localAvg.airTemp,
+        humidity: backendConditions.avg_humidity_pct ?? localAvg.humidity,
+        ec: backendConditions.avg_ec_uscm ?? localAvg.ec,
+        light: localAvg.light
+      };
     }
 
     function pushLiveHistory(reading) {
