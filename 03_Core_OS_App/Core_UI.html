@@ -3546,6 +3546,25 @@ const crops = {
       return clamp(100 - penalty, 0, 100);
     }
 
+    // Builds the "what to fix, and what you'd get" sentence for a near-miss crop: the existing
+    // localized rejection reason, plus a projected fit/profit if the farmer corrects the
+    // blocking factor(s). See CropPlanningSimplexSolver.optimize_farm_allocation's near_miss
+    // computation in astra_backend.py for how the projection is derived.
+    function nearMissMessage(apiData) {
+      const nm = apiData?.near_miss;
+      if (!nm) return translatedRejectionReason(apiData);
+      const reasonText = translatedRejectionReason(apiData);
+      const extra = (nm.blocking_factors && nm.blocking_factors.length > 1)
+        ? t('insight.near_miss_extra_factor', ' plus one more factor')
+        : '';
+      const fitness = Math.round((nm.projected_soil_fitness || 0) * 100);
+      const profit = Math.round(nm.projected_profit_rs_per_ha || 0);
+      const fixLine = t('insight.near_miss_fix', 'Fix this and it could reach ~{fitness}% fit with an estimated profit of ₹{profit}/ha at baseline price.')
+        .split('{fitness}').join(fitness)
+        .split('{profit}').join(profit.toLocaleString('en-IN'));
+      return `${reasonText}${extra} ${fixLine}`;
+    }
+
     function rankedCrops() {
       // Use Backend's Definitive Hard-Filter + Pareto-Balance Optimization Matrix if available.
       // The backend already rejects any crop whose real soil moisture / soil temp / air temp /
@@ -3572,12 +3591,33 @@ const crops = {
           };
         }).filter(c => c !== null).sort((a, b) => b.total - a.total);
 
-        if (viable.length > 0) return viable;
+        // Crops that were hard-rejected by only 1-2 factors (near_miss set by the backend)
+        // aren't hidden just because other crops passed -- a farmer whose soil is one fix
+        // away from growing a much better crop should see that, not just the crops that
+        // already happen to fit. Shown after the viable list, clearly marked "almost fits".
+        const nearMissEntries = matrix
+          .filter(apiCrop => apiCrop.rejection_reason && apiCrop.near_miss)
+          .map(apiCrop => {
+            const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
+            if (!cropName) return null;
+            const projectedFit = Math.round(clamp((apiCrop.near_miss.projected_soil_fitness || 0) * 100, 0, 100));
+            return {
+              name: cropName,
+              crop: crops[cropName],
+              total: projectedFit,
+              apiData: apiCrop,
+              notViable: true,
+              nearMiss: true
+            };
+          }).filter(c => c !== null).sort((a, b) => b.total - a.total);
+
+        if (viable.length > 0) return viable.concat(nearMissEntries);
 
         // Every single crop failed the hard agronomic filter (e.g. current moisture/temp is
         // outside EVERY known crop's viable range -- a waterlogged field, a sensor still
         // mid-calibration, extreme heat, etc). Never leave the page blank with no explanation:
-        // show the closest matches by raw soil_fitness, clearly marked as not viable right now.
+        // show the closest matches by raw soil_fitness, clearly marked as not viable right now
+        // (still tagged nearMiss when the backend found a 1-2-factor fix for that crop).
         return matrix.map(apiCrop => {
           const cropName = Object.keys(crops).find(k => k.toLowerCase() === apiCrop.crop_key.toLowerCase());
           if (!cropName) return null;
@@ -3587,7 +3627,8 @@ const crops = {
             crop: crops[cropName],
             total: score,
             apiData: apiCrop,
-            notViable: true
+            notViable: true,
+            nearMiss: !!apiCrop.near_miss
           };
         }).filter(c => c !== null).sort((a, b) => b.total - a.total).slice(0, 6);
       }
@@ -3743,7 +3784,7 @@ const crops = {
       }
 
       el('mandiTableContainer').innerHTML = mandiTable;
-      el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData, notViable }) => {
+      el('recommendationGrid').innerHTML = ranked.map(({ name, total, crop, apiData, notViable, nearMiss }) => {
         const profData = apiData || (state.backendData?.profitability_matrix?.find(c => c.crop_key === name.toLowerCase()));
         const isLive = !!profData?.price_source && profData.price_source.startsWith('LIVE');
 
@@ -3772,11 +3813,15 @@ const crops = {
           riskTag = `<span class="badge warn">${t('label.weather_risk', 'Weather Risk')}: -${profData.risk_penalty_pct}% ${t('unit.yield_short', 'yield')}</span>`;
         }
 
+        const notViableLabel = nearMiss
+          ? `${t('label.near_miss', 'Almost fits')} (${t('label.fit_short', 'fit')} ~${nf(total)})`
+          : `${t('label.not_viable_now', 'Not viable now')} (${t('label.fit_short', 'fit')} ${nf(total)})`;
+
         return `
           <button class="crop-card ${state.selectedCrop === name ? 'active' : ''}" style="${notViable ? 'opacity:0.72;' : ''}" onclick="selectCrop('${name}')">
-            <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? `${t('label.not_viable_now', 'Not viable now')} (${t('label.fit_short', 'fit')} ${nf(total)})` : `${t('label.suitability_short', 'Suitability')} ${nf(total)}`}</span>
+            <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? notViableLabel : `${t('label.suitability_short', 'Suitability')} ${nf(total)}`}</span>
             <h4>${translatedCropName(name)}</h4>
-            <p>${notViable && apiData?.rejection_reason ? translatedRejectionReason(apiData) : translatedCropNote(name)}</p>
+            <p>${notViable && apiData?.rejection_reason ? (nearMiss ? nearMissMessage(apiData) : translatedRejectionReason(apiData)) : translatedCropNote(name)}</p>
             <div class="crop-metrics">
               <span class="badge blue">${t('label.maturity_short', 'Maturity')} ${nf(crop.maturityDays)} ${t('unit.days', 'days')}</span>
               ${priceTags}

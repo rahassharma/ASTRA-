@@ -1510,35 +1510,89 @@ class CropPlanningSimplexSolver:
             # REJECTION_DEFAULTS in Core_UI.html) uses these to build a natural-language sentence
             # in the farmer's own language, with rejection_reason kept only as an English fallback
             # for any client that hasn't picked up the structured fields yet.
-            rejection = None
-            rejection_code = None
-            rejection_params = None
+            #
+            # Every check below is evaluated independently (not a short-circuiting elif chain)
+            # so we know exactly how MANY things are wrong with this crop, not just the first
+            # one. That count drives the "near miss" feature just below: when only 1-2 factors
+            # are blocking a crop, we tell the farmer precisely what to fix and project what
+            # fit/profit they'd get if they did -- instead of silently dropping a crop that's
+            # one correction away from viable.
+            failing_checks = []
             if not (ph_min <= soil_ph <= ph_max):
-                rejection = f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})"
-                rejection_code = "ph_out_of_range"
-                rejection_params = {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key}
-            elif soil_ec < EC_MIN_USCM:
-                rejection = f"Soil EC {soil_ec} uS/cm is below the minimum ({EC_MIN_USCM} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status"
-                rejection_code = "ec_below_minimum"
-                rejection_params = {"ec": soil_ec, "min": EC_MIN_USCM, "crop": key}
+                failing_checks.append((
+                    "ph_out_of_range",
+                    f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})",
+                    {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key},
+                ))
+            if soil_ec < EC_MIN_USCM:
+                failing_checks.append((
+                    "ec_below_minimum",
+                    f"Soil EC {soil_ec} uS/cm is below the minimum ({EC_MIN_USCM} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status",
+                    {"ec": soil_ec, "min": EC_MIN_USCM, "crop": key},
+                ))
             elif soil_ec > ec_limit:
-                rejection = f"Soil EC {soil_ec} uS/cm exceeds crop tolerance ({ec_limit} uS/cm)"
-                rejection_code = "salinity_exceeds_limit"
-                rejection_params = {"ec": soil_ec, "limit": ec_limit, "crop": key}
-            elif not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
-                rejection = f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)"
-                rejection_code = "moisture_out_of_range"
-                rejection_params = {"value": current_moisture, "min": m_min, "max": m_max, "crop": key}
-            elif not (t_min - SOIL_TEMP_HARD_MARGIN_C <= resolved_soil_temp <= t_max + SOIL_TEMP_HARD_MARGIN_C):
-                rejection = f"Soil temperature {resolved_soil_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
-                rejection_code = "soil_temp_out_of_range"
-                rejection_params = {"value": resolved_soil_temp, "min": t_min, "max": t_max, "crop": key}
-            elif not (t_min - AIR_TEMP_HARD_MARGIN_C <= current_temp <= t_max + AIR_TEMP_HARD_MARGIN_C):
-                rejection = f"Air temperature {current_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)"
-                rejection_code = "air_temp_out_of_range"
-                rejection_params = {"value": current_temp, "min": t_min, "max": t_max, "crop": key}
+                failing_checks.append((
+                    "salinity_exceeds_limit",
+                    f"Soil EC {soil_ec} uS/cm exceeds crop tolerance ({ec_limit} uS/cm)",
+                    {"ec": soil_ec, "limit": ec_limit, "crop": key},
+                ))
+            if not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
+                failing_checks.append((
+                    "moisture_out_of_range",
+                    f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)",
+                    {"value": current_moisture, "min": m_min, "max": m_max, "crop": key},
+                ))
+            if not (t_min - SOIL_TEMP_HARD_MARGIN_C <= resolved_soil_temp <= t_max + SOIL_TEMP_HARD_MARGIN_C):
+                failing_checks.append((
+                    "soil_temp_out_of_range",
+                    f"Soil temperature {resolved_soil_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)",
+                    {"value": resolved_soil_temp, "min": t_min, "max": t_max, "crop": key},
+                ))
+            if not (t_min - AIR_TEMP_HARD_MARGIN_C <= current_temp <= t_max + AIR_TEMP_HARD_MARGIN_C):
+                failing_checks.append((
+                    "air_temp_out_of_range",
+                    f"Air temperature {current_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)",
+                    {"value": current_temp, "min": t_min, "max": t_max, "crop": key},
+                ))
 
-            if rejection:
+            if failing_checks:
+                rejection_code, rejection, rejection_params = failing_checks[0]
+
+                near_miss = None
+                if 1 <= len(failing_checks) <= 2:
+                    # "What if you fixed it?" projection: clamp ONLY the failing input(s) to the
+                    # nearest edge of the crop's viable band, recompute agronomic fitness with the
+                    # corrected values, and estimate profit from this crop's baseline yield/price
+                    # (not the live ARIMA/weather-adjusted figures used for viable crops -- this is
+                    # a directional "would it fit" estimate, not a live-market forecast).
+                    codes = {c for c, _, _ in failing_checks}
+                    corrected_ph = min(max(soil_ph, ph_min), ph_max) if "ph_out_of_range" in codes else soil_ph
+                    corrected_ec = soil_ec
+                    if "ec_below_minimum" in codes:
+                        corrected_ec = EC_MIN_USCM
+                    elif "salinity_exceeds_limit" in codes:
+                        corrected_ec = ec_limit
+                    corrected_moisture = min(max(current_moisture, m_min), m_max) if "moisture_out_of_range" in codes else current_moisture
+                    corrected_soil_temp = min(max(resolved_soil_temp, t_min), t_max) if "soil_temp_out_of_range" in codes else resolved_soil_temp
+
+                    projected_fitness = _compute_soil_fitness(info, corrected_ph, corrected_ec, corrected_moisture, corrected_soil_temp)
+                    baseline_cost_ha = info["seeds"] + info["fertilizer"] + info["elec"] + info["labor"]
+                    projected_profit_ha = (info["yield"] * info["mandi_price"]) - baseline_cost_ha
+
+                    near_miss = {
+                        "blocking_factors": [c for c, _, _ in failing_checks],
+                        "corrected_inputs": {
+                            "ph": round(corrected_ph, 2),
+                            "ec_uscm": round(corrected_ec, 0),
+                            "moisture_pct": round(corrected_moisture, 1),
+                            "soil_temp_c": round(corrected_soil_temp, 1),
+                        },
+                        "projected_soil_fitness": round(projected_fitness, 3),
+                        "projected_profit_rs_per_ha": round(projected_profit_ha, 0),
+                        "projected_yield_qtl_ha_baseline": info["yield"],
+                        "projected_mandi_price_rs_qtl_baseline": info["mandi_price"],
+                    }
+
                 results.append({
                     "crop_key": key,
                     "crop_name": info["name"],
@@ -1556,7 +1610,8 @@ class CropPlanningSimplexSolver:
                     "pareto_score": 0.0,
                     "rejection_reason": rejection,
                     "rejection_code": rejection_code,
-                    "rejection_params": rejection_params
+                    "rejection_params": rejection_params,
+                    "near_miss": near_miss
                 })
                 continue
                 
