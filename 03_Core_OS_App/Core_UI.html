@@ -1727,9 +1727,9 @@
                 <div id="chartMoisture"></div>
               </div>
               <div class="chart-card">
-                <h4 data-i18n="dashboard.nutrients">TDS trend</h4>
-                <p data-i18n="dashboard.tds_hint">Salt/nutrient load movement across recent readings.</p>
-                <div id="chartTds"></div>
+                <h4 data-i18n="dashboard.nutrients">EC trend</h4>
+                <p data-i18n="dashboard.tds_hint">Salt/nutrient load (EC) movement across recent readings.</p>
+                <div id="chartEc"></div>
               </div>
             </div>
           </div>
@@ -2069,31 +2069,37 @@
       { code: 'ur', label: 'اردو', dir: 'rtl' }
     ];
 
-    const crops = {
-      Wheat: { category: 'Cereal', soilTemp: [10, 25], moisture: [60, 85], tds: [200, 3840], profit: 72, waterFactor: 1.0, maturityDays: 120, note: 'Reliable grain crop with moderate water need.' },
-      Rice: { category: 'Cereal', soilTemp: [20, 35], moisture: [80, 100], tds: [200, 1920], profit: 78, waterFactor: 1.45, maturityDays: 135, note: 'Suitable where water is secure and salts are lower.' },
-      Maize: { category: 'Cereal', soilTemp: [15, 30], moisture: [60, 80], tds: [200, 1088], profit: 76, waterFactor: 1.05, maturityDays: 105, note: 'Balanced choice for moderate water and decent returns.' },
-      Cotton: { category: 'Fiber', soilTemp: [18, 32], moisture: [50, 70], tds: [200, 4928], profit: 74, waterFactor: 0.85, maturityDays: 170, note: 'Fits warmer and drier patterns when salinity is managed.' },
-      Potato: { category: 'Vegetable', soilTemp: [15, 24], moisture: [65, 85], tds: [200, 1088], profit: 81, waterFactor: 1.12, maturityDays: 110, note: 'High-value crop if moisture remains stable.' },
-      Tomato: { category: 'Vegetable', soilTemp: [18, 29], moisture: [60, 80], tds: [200, 1600], profit: 84, waterFactor: 1.18, maturityDays: 95, note: 'High return crop with stronger management requirement.' },
-      Sugarcane: { category: 'Cash Crop', soilTemp: [20, 32], moisture: [70, 90], tds: [200, 1088], profit: 73, waterFactor: 1.55, maturityDays: 320, note: 'Long-duration crop with heavy water demand.' },
-      Bajra: { category: 'Millet', soilTemp: [20, 35], moisture: [40, 60], tds: [200, 4352], profit: 70, waterFactor: 0.65, maturityDays: 85, note: 'Strong drought-fit option for dry zones.' },
-      Jowar: { category: 'Millet', soilTemp: [20, 35], moisture: [45, 65], tds: [200, 4352], profit: 69, waterFactor: 0.72, maturityDays: 100, note: 'Useful in warm zones with moderate salinity.' },
-      Mustard: { category: 'Oilseed', soilTemp: [10, 25], moisture: [50, 70], tds: [200, 6400], profit: 77, waterFactor: 0.82, maturityDays: 120, note: 'Good return oilseed when moisture is controlled.' },
-      Chickpea: { category: 'Pulse', soilTemp: [10, 25], moisture: [40, 60], tds: [200, 1024], profit: 75, waterFactor: 0.74, maturityDays: 115, note: 'Pulse crop that prefers moderate moisture and lower input load.' },
-      PigeonPea: { category: 'Pulse', soilTemp: [18, 30], moisture: [40, 60], tds: [200, 3200], profit: 74, waterFactor: 0.78, maturityDays: 160, note: 'Longer pulse crop with stable demand.' },
-      Groundnut: { category: 'Oilseed', soilTemp: [18, 30], moisture: [50, 70], tds: [200, 2048], profit: 76, waterFactor: 0.92, maturityDays: 120, note: 'Good market crop with moderate water need.' },
-      Soybean: { category: 'Oilseed', soilTemp: [15, 30], moisture: [55, 75], tds: [200, 3200], profit: 73, waterFactor: 0.94, maturityDays: 105, note: 'Balanced oilseed crop with broad suitability.' },
-      Onion: { category: 'Vegetable', soilTemp: [13, 24], moisture: [55, 75], tds: [200, 768], profit: 85, waterFactor: 1.08, maturityDays: 135, note: 'Profitable but market-sensitive crop.' },
-      Garlic: { category: 'Vegetable', soilTemp: [12, 24], moisture: [55, 75], tds: [200, 2496], profit: 86, waterFactor: 1.0, maturityDays: 150, note: 'High-value crop where disease pressure is controlled.' },
-      Chilli: { category: 'Spice', soilTemp: [18, 30], moisture: [55, 75], tds: [200, 960], profit: 88, waterFactor: 1.02, maturityDays: 155, note: 'Premium spice crop with strong return potential.' },
-      Turmeric: { category: 'Spice', soilTemp: [20, 32], moisture: [60, 80], tds: [200, 1088], profit: 83, waterFactor: 1.18, maturityDays: 240, note: 'Long-duration spice crop with strong upside.' },
-      Cumin: { category: 'Spice', soilTemp: [15, 28], moisture: [35, 55], tds: [200, 640], profit: 82, waterFactor: 0.7, maturityDays: 115, note: 'High-value low-water spice for suitable dry conditions.' },
-      Coriander: { category: 'Spice', soilTemp: [15, 28], moisture: [40, 60], tds: [200, 640], profit: 77, waterFactor: 0.82, maturityDays: 100, note: 'Good value spice with moderate duration.' },
-      Banana: { category: 'Fruit', soilTemp: [18, 30], moisture: [65, 85], tds: [200, 960], profit: 80, waterFactor: 1.5, maturityDays: 330, note: 'High biomass crop needing good water security.' },
-      Barley: { category: 'Cereal', soilTemp: [8, 25], moisture: [55, 75], tds: [200, 5120], profit: 68, waterFactor: 0.82, maturityDays: 110, note: 'Salt-tolerant cereal compared with many others.' },
-      Moong: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], tds: [200, 1152], profit: 79, waterFactor: 0.76, maturityDays: 75, note: 'Short-duration pulse with useful cash turnover.' },
-      Urad: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], tds: [200, 1152], profit: 78, waterFactor: 0.78, maturityDays: 90, note: 'Short pulse crop with moderate water need.' }
+        // ec ceiling (2nd value) is a literature placeholder derived from the FAO/Maas-Hoffman
+    // crop salt-tolerance survey (ECe threshold in dS/m x 1000). ECe is a lab saturated-paste
+    // extract measurement; ASTRA's probe reads raw bulk EC of moist field soil, and there is
+    // no fixed constant relating the two (depends on soil moisture, texture, temperature).
+    // These are directionally correct, ordering-consistent defaults pending bench calibration
+    // -- see project research note on EC thresholds.
+const crops = {
+      Wheat: { category: 'Cereal', soilTemp: [10, 25], moisture: [60, 85], ec: [400, 6000], profit: 72, waterFactor: 1.0, maturityDays: 120, note: 'Reliable grain crop with moderate water need.' },
+      Rice: { category: 'Cereal', soilTemp: [20, 35], moisture: [80, 100], ec: [400, 3000], profit: 78, waterFactor: 1.45, maturityDays: 135, note: 'Suitable where water is secure and salts are lower.' },
+      Maize: { category: 'Cereal', soilTemp: [15, 30], moisture: [60, 80], ec: [400, 1700], profit: 76, waterFactor: 1.05, maturityDays: 105, note: 'Balanced choice for moderate water and decent returns.' },
+      Cotton: { category: 'Fiber', soilTemp: [18, 32], moisture: [50, 70], ec: [400, 7700], profit: 74, waterFactor: 0.85, maturityDays: 170, note: 'Fits warmer and drier patterns when salinity is managed.' },
+      Potato: { category: 'Vegetable', soilTemp: [15, 24], moisture: [65, 85], ec: [400, 1700], profit: 81, waterFactor: 1.12, maturityDays: 110, note: 'High-value crop if moisture remains stable.' },
+      Tomato: { category: 'Vegetable', soilTemp: [18, 29], moisture: [60, 80], ec: [400, 2500], profit: 84, waterFactor: 1.18, maturityDays: 95, note: 'High return crop with stronger management requirement.' },
+      Sugarcane: { category: 'Cash Crop', soilTemp: [20, 32], moisture: [70, 90], ec: [400, 1700], profit: 73, waterFactor: 1.55, maturityDays: 320, note: 'Long-duration crop with heavy water demand.' },
+      Bajra: { category: 'Millet', soilTemp: [20, 35], moisture: [40, 60], ec: [400, 7000], profit: 70, waterFactor: 0.65, maturityDays: 85, note: 'Strong drought-fit option for dry zones.' },
+      Jowar: { category: 'Millet', soilTemp: [20, 35], moisture: [45, 65], ec: [400, 6800], profit: 69, waterFactor: 0.72, maturityDays: 100, note: 'Useful in warm zones with moderate salinity.' },
+      Mustard: { category: 'Oilseed', soilTemp: [10, 25], moisture: [50, 70], ec: [400, 9700], profit: 77, waterFactor: 0.82, maturityDays: 120, note: 'Good return oilseed when moisture is controlled.' },
+      Chickpea: { category: 'Pulse', soilTemp: [10, 25], moisture: [40, 60], ec: [400, 2000], profit: 75, waterFactor: 0.74, maturityDays: 115, note: 'Pulse crop that prefers moderate moisture and lower input load.' },
+      PigeonPea: { category: 'Pulse', soilTemp: [18, 30], moisture: [40, 60], ec: [400, 2000], profit: 74, waterFactor: 0.78, maturityDays: 160, note: 'Longer pulse crop with stable demand.' },
+      Groundnut: { category: 'Oilseed', soilTemp: [18, 30], moisture: [50, 70], ec: [400, 3200], profit: 76, waterFactor: 0.92, maturityDays: 120, note: 'Good market crop with moderate water need.' },
+      Soybean: { category: 'Oilseed', soilTemp: [15, 30], moisture: [55, 75], ec: [400, 5000], profit: 73, waterFactor: 0.94, maturityDays: 105, note: 'Balanced oilseed crop with broad suitability.' },
+      Onion: { category: 'Vegetable', soilTemp: [13, 24], moisture: [55, 75], ec: [400, 1200], profit: 85, waterFactor: 1.08, maturityDays: 135, note: 'Profitable but market-sensitive crop.' },
+      Garlic: { category: 'Vegetable', soilTemp: [12, 24], moisture: [55, 75], ec: [400, 3900], profit: 86, waterFactor: 1.0, maturityDays: 150, note: 'High-value crop where disease pressure is controlled.' },
+      Chilli: { category: 'Spice', soilTemp: [18, 30], moisture: [55, 75], ec: [400, 1500], profit: 88, waterFactor: 1.02, maturityDays: 155, note: 'Premium spice crop with strong return potential.' },
+      Turmeric: { category: 'Spice', soilTemp: [20, 32], moisture: [60, 80], ec: [400, 2000], profit: 83, waterFactor: 1.18, maturityDays: 240, note: 'Long-duration spice crop with strong upside.' },
+      Cumin: { category: 'Spice', soilTemp: [15, 28], moisture: [35, 55], ec: [400, 2000], profit: 82, waterFactor: 0.7, maturityDays: 115, note: 'High-value low-water spice for suitable dry conditions.' },
+      Coriander: { category: 'Spice', soilTemp: [15, 28], moisture: [40, 60], ec: [400, 2000], profit: 77, waterFactor: 0.82, maturityDays: 100, note: 'Good value spice with moderate duration.' },
+      Banana: { category: 'Fruit', soilTemp: [18, 30], moisture: [65, 85], ec: [400, 1800], profit: 80, waterFactor: 1.5, maturityDays: 330, note: 'High biomass crop needing good water security.' },
+      Barley: { category: 'Cereal', soilTemp: [8, 25], moisture: [55, 75], ec: [400, 8000], profit: 68, waterFactor: 0.82, maturityDays: 110, note: 'Salt-tolerant cereal compared with many others.' },
+      Moong: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], ec: [400, 1800], profit: 79, waterFactor: 0.76, maturityDays: 75, note: 'Short-duration pulse with useful cash turnover.' },
+      Urad: { category: 'Pulse', soilTemp: [18, 32], moisture: [45, 65], ec: [400, 1800], profit: 78, waterFactor: 0.78, maturityDays: 90, note: 'Short pulse crop with moderate water need.' }
     };
 
     // Crop identifiers (object keys above, e.g. "Wheat") stay in English everywhere internally --
@@ -2130,7 +2136,7 @@
     };
     const REJECTION_DEFAULTS = {
       ph_out_of_range: 'Soil pH {ph} is outside the viable range ({min}-{max}) for {crop}.',
-      salinity_exceeds_limit: 'Soil salinity {salinity} ppm exceeds the tolerance ({limit} ppm) for {crop}.',
+      salinity_exceeds_limit: 'Soil EC {ec} µS/cm exceeds the tolerance ({limit} µS/cm) for {crop}.',
       moisture_out_of_range: 'Soil moisture {value}% is outside the viable range ({min}-{max}% optimal) for {crop}.',
       soil_temp_out_of_range: 'Soil temperature {value}°C is outside the viable range ({min}-{max}°C optimal) for {crop}.',
       air_temp_out_of_range: 'Air temperature {value}°C is outside the viable range ({min}-{max}°C optimal) for {crop}.'
@@ -2237,7 +2243,7 @@
         imdApiKey: '',
         imdData: null
       },
-      data: { airTemp: 0.0, soilTemp: 0.0, humidity: 0.0, moisture: 0.0, tds: 0, light: 0 },
+      data: { airTemp: 0.0, soilTemp: 0.0, humidity: 0.0, moisture: 0.0, ec: 0, light: 0 },
       lastMarketRefresh: new Date().toISOString()
     };
 
@@ -2821,7 +2827,7 @@
       if (r.moisture_pct != null) state.data.moisture = r.moisture_pct;
       if (r.soil_temp_c != null) state.data.soilTemp = r.soil_temp_c;
       if (r.humidity_pct != null) state.data.humidity = r.humidity_pct;
-      if (r.ec_tds != null) state.data.tds = r.ec_tds;
+      if (r.ec_uscm != null) state.data.ec = r.ec_uscm;
       if (r.air_temp_c != null) state.data.airTemp = r.air_temp_c;
       if (r.light_lux != null) state.data.light = r.light_lux;
       pushLiveHistory(state.data);
@@ -3039,7 +3045,7 @@
       view.setUint8(2, cropNumericId(cropName));  // cropId (advisory)
       view.setFloat32(3, crop.moisture[0], true);  // moistureLow
       view.setFloat32(7, crop.moisture[1], true);  // moistureHigh
-      view.setFloat32(11, crop.tds[1], true);      // ecThreshold -- advisory ceiling
+      view.setFloat32(11, crop.ec[1], true);       // ecThreshold -- advisory ceiling
       view.setFloat32(15, crop.soilTemp[0], true); // tempLow
       view.setFloat32(19, crop.soilTemp[1], true); // tempHigh
       const bytes = new Uint8Array(buf, 0, 23);
@@ -3079,7 +3085,7 @@
       const r = {};
       if (webBle.chars.vwc) r.moisture_pct = (await webBle.chars.vwc.readValue()).getFloat32(0, true);
       if (webBle.chars.soilTemp) r.soil_temp_c = (await webBle.chars.soilTemp.readValue()).getFloat32(0, true);
-      if (webBle.chars.ec) r.ec_tds = (await webBle.chars.ec.readValue()).getFloat32(0, true);
+      if (webBle.chars.ec) r.ec_uscm = (await webBle.chars.ec.readValue()).getFloat32(0, true);
       if (webBle.chars.humidity) r.humidity_pct = (await webBle.chars.humidity.readValue()).getFloat32(0, true);
       if (webBle.chars.airTemp) r.air_temp_c = (await webBle.chars.airTemp.readValue()).getFloat32(0, true);
       if (webBle.chars.light) r.light_lux = (await webBle.chars.light.readValue()).getFloat32(0, true);
@@ -3454,12 +3460,12 @@
         ? state.analysisHistory
         : (state.connected ? [state.data] : []);
       if (!samples.length) {
-        return { airTemp: null, soilTemp: null, humidity: null, moisture: null, tds: null, light: null, _noData: true };
+        return { airTemp: null, soilTemp: null, humidity: null, moisture: null, ec: null, light: null, _noData: true };
       }
       const totals = samples.reduce((acc, row) => {
         Object.keys(row).forEach(k => { if (k in acc) acc[k] += row[k]; });
         return acc;
-      }, { airTemp: 0, soilTemp: 0, humidity: 0, moisture: 0, tds: 0, light: 0 });
+      }, { airTemp: 0, soilTemp: 0, humidity: 0, moisture: 0, ec: 0, light: 0 });
       return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v / samples.length]));
     }
 
@@ -3488,16 +3494,16 @@
         const apiCrop = state.backendData.profitability_matrix.find(c => c.crop_key === cropName.toLowerCase());
         if (apiCrop) {
           const total = apiCrop.rejection_reason ? 0 : Math.round(clamp((apiCrop.pareto_score || 0) * 100, 0, 100));
-          return { total, tempScore: null, moistureScore: null, tdsScore: null, crop, apiData: apiCrop };
+          return { total, tempScore: null, moistureScore: null, ecScore: null, crop, apiData: apiCrop };
         }
       }
 
       const profile = getAnalysisProfile();
       const tempScore = rangeScore(profile.soilTemp, crop.soilTemp[0], crop.soilTemp[1], 8, true);
       const moistureScore = rangeScore(profile.moisture, crop.moisture[0], crop.moisture[1], 4, false);
-      const tdsScore = rangeScore(profile.tds, crop.tds[0], crop.tds[1], 0.1, false);
+      const ecScore = rangeScore(profile.ec, crop.ec[0], crop.ec[1], 0.05, false);
 
-      let total = tempScore * 0.35 + moistureScore * 0.40 + tdsScore * 0.25;
+      let total = tempScore * 0.35 + moistureScore * 0.40 + ecScore * 0.25;
 
       // Dynamically adjust based on Live Backend API Data
       if (state.backendData) {
@@ -3525,7 +3531,7 @@
       }
 
       total = Math.round(clamp(total, 0, 100));
-      return { total, tempScore, moistureScore, tdsScore, crop };
+      return { total, tempScore, moistureScore, ecScore, crop };
     }
 
     function rangeScore(value, low, high, softness, isCritical = false) {
@@ -3802,7 +3808,7 @@
       if (state.data.moisture < crop.moisture[0]) total += 6;
       if (state.data.moisture > crop.moisture[1]) total += 4;
       if (state.data.soilTemp < crop.soilTemp[0] || state.data.soilTemp > crop.soilTemp[1]) total += 5;
-      if (state.data.tds > crop.tds[1]) total += 7;
+      if (state.data.ec > crop.ec[1]) total += 7;
       if (state.data.light > 12000 && state.data.moisture >= crop.moisture[0] && state.data.moisture <= crop.moisture[1]) total -= 3;
       if (state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
         const today = state.backendData.imd_5day_forecast.forecast_days[0];
@@ -3838,7 +3844,7 @@
             soil_temp: state.data.soilTemp,
             air_temp: state.data.airTemp,
             humidity: state.data.humidity,
-            tds_ppm: state.data.tds,
+            ec_uscm: state.data.ec,
             light_lux: state.data.light,
             language: state.language || 'en',
             crop_type: state.selectedCrop ? state.selectedCrop.toLowerCase() : 'wheat',
@@ -4123,7 +4129,7 @@
         ${state.singleReadingTestMode ? `<div class="list-item" style="border:1px solid #f59e0b; background:#fffbeb;"><div><h4 style="color:#b45309;">${t('analysis.test_warning.title', '!! Only For Testing Purposes ONLY !!')}</h4><p style="color:#92400e;">${t('analysis.test_warning.body', 'Single Reading Mode is ON -- recommendations below are based on one reading, not the full profiling window. Turn this off on the Setup page for a real session.')}</p></div><span class="badge warn">${t('badge.test_mode', 'TEST MODE')}</span></div>` : ''}
         <div class="list-item"><div><h4>${t('analysis.status.label', 'Status')}</h4><p>${ready ? t('analysis.status.ready', 'Enough data collected for sowing recommendation.') : t('analysis.status.running', 'Still collecting baseline soil behaviour.')}</p></div><span class="badge ${ready ? 'ok' : 'blue'}">${ready ? t('badge.ready', 'Ready') : t('badge.running', 'Running')}</span></div>
         <div class="list-item"><div><h4>${t('analysis.avg_moisture', 'Average moisture')}</h4><p>${nf(profile.moisture, 1)}% ${t('analysis.during_setup_window', 'during setup window.')}</p></div><span class="badge blue">${t('badge.baseline', 'Baseline')}</span></div>
-        <div class="list-item"><div><h4>${t('analysis.avg_salinity', 'Average salinity load')}</h4><p>${nf(profile.tds, 0)} ${t('analysis.ppm_across_samples', 'ppm across current samples.')}</p></div><span class="badge ${profile.tds > 1500 ? 'warn' : 'ok'}">${t('badge.tds', 'TDS')}</span></div>
+        <div class="list-item"><div><h4>${t('analysis.avg_salinity', 'Average salinity load')}</h4><p>${nf(profile.ec, 0)} ${t('analysis.ppm_across_samples', 'µS/cm across current samples.')}</p></div><span class="badge ${profile.ec > 3000 ? 'warn' : 'ok'}">${t('badge.tds', 'EC')}</span></div>
         <div class="list-item"><div><h4>${t('analysis.avg_root_temp', 'Average root-zone temperature')}</h4><p>${nf(profile.soilTemp, 1)}°C ${t('analysis.from_setup_run', 'from the setup run.')}</p></div><span class="badge blue">${t('label.soil', 'Soil')}</span></div>
       `;
 
@@ -4133,7 +4139,7 @@
         [t('label.soil_temp', 'Soil Temperature'), noData ? '--' : `${nf(profile.soilTemp, 1)}°C`],
         [t('label.humidity', 'Humidity'), noData ? '--' : `${nf(profile.humidity, 1)}%`],
         [t('label.soil_moisture', 'Soil Moisture'), noData ? '--' : `${nf(profile.moisture, 1)}%`],
-        [t('badge.tds', 'TDS'), noData ? '--' : `${nf(profile.tds, 0)} ppm`],
+        [t('badge.tds', 'EC'), noData ? '--' : `${nf(profile.ec, 0)} µS/cm`],
         [t('label.sunlight', 'Sunlight'), noData ? '--' : `${nf(profile.light, 0)} lux`],
         [t('analysis.days_collected', 'Days Collected'), `${nf(state.analysisDaysDone)}`],
         [t('analysis.configured_target', 'Configured Target'), `${nf(state.analysisTargetDays)} ${t('analysis.days_suffix', 'days')}`]
@@ -4217,8 +4223,8 @@
         const first = hist[0];
         const last = hist[hist.length - 1];
         const moistureTrend = last.moisture > first.moisture + 4 ? t('insight.moisture_rising', 'Moisture rising') : last.moisture < first.moisture - 4 ? t('insight.moisture_falling', 'Moisture falling') : t('insight.moisture_stable', 'Moisture stable');
-        const tdsTrend = last.tds > first.tds + 80 ? t('insight.tds_increasing', 'TDS increasing') : last.tds < first.tds - 80 ? t('insight.tds_easing', 'TDS easing') : t('insight.tds_stable', 'TDS stable');
-        trend = `${moistureTrend}; ${tdsTrend}.`;
+        const ecTrend = last.ec > first.ec + 160 ? t('insight.tds_increasing', 'EC increasing') : last.ec < first.ec - 160 ? t('insight.tds_easing', 'EC easing') : t('insight.tds_stable', 'EC stable');
+        trend = `${moistureTrend}; ${ecTrend}.`;
       }
       let weather = null;
       if (state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
@@ -4253,8 +4259,8 @@
         const y = height - pad - ((value - min) / span) * (height - pad * 2);
         return `${x},${y}`;
       }).join(' ');
-      const firstLabel = `${nf(min, key === 'tds' ? 0 : 1)}${suffix}`;
-      const lastLabel = `${nf(max, key === 'tds' ? 0 : 1)}${suffix}`;
+      const firstLabel = `${nf(min, key === 'ec' ? 0 : 1)}${suffix}`;
+      const lastLabel = `${nf(max, key === 'ec' ? 0 : 1)}${suffix}`;
       el(containerId).innerHTML = `
         <svg class="chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
           <line x1="16" y1="16" x2="16" y2="154" stroke="rgba(15,23,42,0.08)" />
@@ -4410,7 +4416,7 @@
       el('selectedCropSummary').innerHTML = `
         <div class="list-item"><div><h4>${t('dashboard.crop_selected.title', 'Crop selected')}</h4><p>${cropDisplayName} • ${translatedCropCategory(crop.category)}</p></div><span class="badge ok">${t('badge.active', 'Active')}</span></div>
         <div class="list-item"><div><h4 data-i18n="label.suitability">${t('label.suitability', 'Suitability from soil data')}</h4><p>${t('label.setup_score', 'Setup analysis score:')} ${nf(ranking.total)} / 100</p></div><span class="badge blue">${t('badge.fit', 'Fit')}</span></div>
-        <div class="list-item"><div><h4>${t('dashboard.field_profile.title', 'Field profile basis')}</h4><p>${t('label.moisture_short', 'Moisture')} ${nf(analysisProfile.moisture, 1)}%, ${t('label.soil_temp', 'Soil Temperature')} ${nf(analysisProfile.soilTemp, 1)}°C, ${t('badge.tds', 'TDS')} ${nf(analysisProfile.tds, 0)} ppm</p></div><span class="badge warn">${t('badge.profile', 'Profile')}</span></div>
+        <div class="list-item"><div><h4>${t('dashboard.field_profile.title', 'Field profile basis')}</h4><p>${t('label.moisture_short', 'Moisture')} ${nf(analysisProfile.moisture, 1)}%, ${t('label.soil_temp', 'Soil Temperature')} ${nf(analysisProfile.soilTemp, 1)}°C, ${t('badge.tds', 'EC')} ${nf(analysisProfile.ec, 0)} µS/cm</p></div><span class="badge warn">${t('badge.profile', 'Profile')}</span></div>
         <div class="list-item"><div><h4>${t('dashboard.land_size.title', 'Land size used')}</h4><p>${nf(state.fieldAreaHa, 1)} ${t('unit.hectare_for', 'hectare for water and price estimation.')}</p></div><span class="badge blue">${t('badge.area', 'Area')}</span></div>
       `;
 
@@ -4443,7 +4449,7 @@
         [t('label.soil_temp', 'Soil Temperature'), `${nf(state.data.soilTemp, 1)}°C`, state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? 'warn' : 'ok', state.data.soilTemp > crop.soilTemp[1] || state.data.soilTemp < crop.soilTemp[0] ? t('tag.needs_attention', 'Needs attention') : t('tag.healthy_root', 'Healthy root zone')],
         [t('label.humidity', 'Humidity'), `${nf(state.data.humidity, 1)}%`, state.data.humidity > 80 ? 'warn' : 'blue', state.data.humidity > 80 ? t('tag.high_humidity', 'High humidity') : t('tag.balanced', 'Balanced')],
         [t('label.soil_moisture', 'Soil Moisture'), `${nf(state.data.moisture, 1)}%`, state.data.moisture < crop.moisture[0] ? 'warn' : state.data.moisture > crop.moisture[1] ? 'bad' : 'ok', state.data.moisture < crop.moisture[0] ? t('tag.dry_soil', 'Dry soil') : state.data.moisture > crop.moisture[1] ? t('tag.wet_soil', 'Wet soil') : t('tag.good_water', 'Good water level')],
-        [t('badge.tds', 'TDS'), `${nf(state.data.tds, 0)} ppm`, state.data.tds > crop.tds[1] ? 'bad' : state.data.tds < crop.tds[0] ? 'blue' : 'ok', state.data.tds > crop.tds[1] ? t('tag.high_salt', 'High salt pressure') : state.data.tds < crop.tds[0] ? t('tag.low_nutrients', 'Low nutrients') : t('tag.acceptable', 'Acceptable')],
+        [t('badge.tds', 'EC'), `${nf(state.data.ec, 0)} µS/cm`, state.data.ec > crop.ec[1] ? 'bad' : state.data.ec < crop.ec[0] ? 'blue' : 'ok', state.data.ec > crop.ec[1] ? t('tag.high_salt', 'High salt pressure') : state.data.ec < crop.ec[0] ? t('tag.low_nutrients', 'Low nutrients') : t('tag.acceptable', 'Acceptable')],
         [t('label.sunlight', 'Sunlight'), `${nf(state.data.light, 0)} lux`, state.data.light < 1000 ? 'warn' : 'blue', state.data.light < 1000 ? t('tag.low_exposure', 'Low exposure') : t('tag.good_exposure', 'Good exposure')],
         [t('label.water_need', 'Irrigation Need Now'), irrigationNeedLabel, irrigationNeedCls, t('tag.crop_load', 'Live vs crop target')],
         [t('label.maturity_progress', 'Maturity Progress'), `${nf((state.cropAgeDays / crop.maturityDays) * 100, 0)}%`, 'ok', t('tag.growth_tracking', 'Growth tracking')]
@@ -4496,7 +4502,7 @@
       }
 
       buildLineChart('chartMoisture', 'moisture', '#1f9d63', '%');
-      buildLineChart('chartTds', 'tds', '#2f76ff', ' ppm');
+      buildLineChart('chartEc', 'ec', '#2f76ff', ' µS/cm');
     }
 
     function renderPages() {

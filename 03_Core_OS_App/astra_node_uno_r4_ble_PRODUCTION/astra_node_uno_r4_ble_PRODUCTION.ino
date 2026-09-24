@@ -142,7 +142,7 @@ bool bleInitialized = false;
 //                                 | GND (black) | GND         |
 //                                 | AOUT (signal)| A0         | analog, no pull-up needed
 // --------------------------------|-------------|-------------|---------------------------
-// Analog TDS/EC probe             | VCC         | 3.3V or 5V  | check your module's rating
+// Analog EC probe (soil salinity) | VCC         | 3.3V or 5V  | check your module's rating
 //                                 | GND         | GND         |
 //                                 | AOUT        | A1          | analog, no pull-up needed
 // --------------------------------|-------------|-------------|---------------------------
@@ -175,7 +175,7 @@ bool bleInitialized = false;
 // ============================================================================
 
 #define PIN_SOIL_MOISTURE A0
-#define PIN_TDS A1
+#define PIN_EC A1
 #define PIN_DS18B20 2
 #define PIN_DHT 3
 #define PIN_RELAY 4
@@ -313,8 +313,15 @@ bool lightMeterInitialized = false;
 // CALIBRATION
 // ============================================================================
 
-const int MOISTURE_AIR_RAW = 650;
-const int MOISTURE_WATER_RAW = 300;
+const int MOISTURE_AIR_RAW = 10400;   // 14-bit scale (650 << 4): dry-air raw ADC baseline
+const int MOISTURE_WATER_RAW = 4800;  // 14-bit scale (300 << 4): fully-wet raw ADC baseline
+
+// UNO R4 (Renesas RA4M1) supports a native 14-bit ADC via analogReadResolution(14),
+// four times the resolution of the classic AVR default (10-bit / 0-1023). AR_DEFAULT on
+// this board is VCC (5V), not 3.3V -- both must match the board's actual electrical
+// behaviour for the EC probe's voltage-based calibration curve to be meaningful.
+const float ADC_REF_VOLTAGE = 5.0f;
+const float ADC_MAX_VALUE = 16383.0f;  // 2^14 - 1
 
 // ============================================================================
 // EXTENDED KALMAN FILTER
@@ -349,15 +356,20 @@ float readRawMoisturePercent() {
   return constrain(percent, 0.0f, 100.0f);
 }
 
-float readTDS(float currentSoilTemp) {
-  int rawADC = analogRead(PIN_TDS);
-  float voltage = (float)rawADC * (3.3f / 1023.0f);
+// Returns raw electrical conductivity in microSiemens/cm (uS/cm). Soil EC is measured and
+// used directly here rather than converting to a TDS ppm estimate -- TDS assumes a fixed
+// ppm-per-EC ratio that only holds for the specific ionic mix a probe was factory-calibrated
+// against (usually a KCl or 442/1382 NaCl standard), which does not carry over reliably to
+// soil solution chemistry. EC is what the probe actually measures; use it as-is.
+float readEC(float currentSoilTemp) {
+  int rawADC = analogRead(PIN_EC);
+  float voltage = (float)rawADC * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
   float compensationCoefficient = 1.0f + 0.02f * (currentSoilTemp - 25.0f);
   float compensationVoltage = voltage / compensationCoefficient;
-  float tdsValue = (133.42f * compensationVoltage * compensationVoltage * compensationVoltage -
-                    255.86f * compensationVoltage * compensationVoltage +
-                    857.39f * compensationVoltage) * 0.5f;
-  return max(0.0f, tdsValue);
+  float ecValue = 133.42f * compensationVoltage * compensationVoltage * compensationVoltage -
+                  255.86f * compensationVoltage * compensationVoltage +
+                  857.39f * compensationVoltage;
+  return max(0.0f, ecValue);
 }
 
 // ============================================================================
@@ -489,6 +501,7 @@ void setup() {
   setRelay(false);  // sync the relay characteristic + Serial log now that BLE is up
 
   analogReference(AR_DEFAULT);
+  analogReadResolution(14);  // use the RA4M1's full native ADC resolution (0-16383)
 
   float initialReading = readRawMoisturePercent();
   ekf_x_hat = initialReading;
@@ -583,7 +596,7 @@ void loop() {
     if (isnan(airTemp)) airTemp = 28.4f;   // DHT22 not responding -- check D3 wiring + pull-up
     if (isnan(humidity)) humidity = 62.0f; // DHT22 not responding -- check D3 wiring + pull-up
 
-    float tds = readTDS(soilTemp);
+    float ec = readEC(soilTemp);
 
     float lightLevel = lightMeterInitialized ? lightMeter.readLightLevel() : -1.0f;
     if (lightLevel < 0.0f) lightLevel = 0.0f;  // BH1750 not responding -- check I2C wiring
@@ -591,7 +604,7 @@ void loop() {
     // Update current values for live stream
     currentVWC = ekfMoisture;
     currentTemp = soilTemp;
-    currentEC = tds;
+    currentEC = ec;
     currentHumidity = humidity;
     currentAirTemp = airTemp;
     currentLight = lightLevel;
@@ -621,7 +634,7 @@ void loop() {
     if (isnan(airTemp)) airTemp = 28.4f;
     if (isnan(humidity)) humidity = 62.0f;
 
-    float tds = readTDS(soilTemp);
+    float ec = readEC(soilTemp);
     float lightLux = lightMeterInitialized ? lightMeter.readLightLevel() : 0.0f;
     if (lightLux < 0.0f) lightLux = 0.0f;
     if (snapSoilTempFallback) {
@@ -635,7 +648,7 @@ void loop() {
       (uint32_t)(time(nullptr)),
       ekfMoisture,
       soilTemp,
-      tds,
+      ec,
       airTemp,
       humidity,
       lightLux
@@ -655,8 +668,8 @@ void loop() {
     Serial.print(airTemp, 2);
     Serial.print(",\"humidity\":");
     Serial.print(humidity, 2);
-    Serial.print(",\"tds\":");
-    Serial.print(tds, 1);
+    Serial.print(",\"ec\":");
+    Serial.print(ec, 1);
     Serial.print(",\"light_lux\":");
     Serial.print((int)lightLux);
     Serial.print(",\"buffer_size\":");

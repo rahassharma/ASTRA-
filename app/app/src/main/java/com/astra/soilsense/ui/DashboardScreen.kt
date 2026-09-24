@@ -85,7 +85,7 @@ fun DashboardScreen(
                     ReadingRow("Soil temperature", "${"%.1f".format(reading.soilTempC)} °C")
                     ReadingRow("Air temperature", "${"%.1f".format(reading.airTempC)} °C")
                     ReadingRow("Humidity", "${"%.1f".format(reading.humidityPct)} %")
-                    ReadingRow("EC / TDS", "${"%.0f".format(reading.ecValue)}")
+                    ReadingRow("EC", "${"%.0f".format(reading.ecValue)} µS/cm")
                     ReadingRow("Light", "${"%.0f".format(reading.lightLux)} lux")
                 }
             }

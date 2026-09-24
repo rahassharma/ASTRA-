@@ -373,7 +373,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     soilTemp = reading?.soilTempC?.toDouble() ?: 0.0,
                     airTemp = reading?.airTempC?.toDouble() ?: 0.0,
                     humidity = reading?.humidityPct?.toDouble() ?: 0.0,
-                    tdsPpm = reading?.ecValue?.toDouble() ?: 0.0,
+                    ecUscm = reading?.ecValue?.toDouble() ?: 0.0,
                     lightLux = reading?.lightLux?.toDouble() ?: 0.0,
                     language = "en",
                     cropType = _selectedCrop.value?.lowercase() ?: "wheat",

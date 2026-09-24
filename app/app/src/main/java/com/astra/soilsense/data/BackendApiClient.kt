@@ -179,7 +179,7 @@ class BackendApiClient(private val baseUrl: String) {
         soilTemp: Double,
         airTemp: Double,
         humidity: Double,
-        tdsPpm: Double,
+        ecUscm: Double,
         lightLux: Double,
         language: String,
         cropType: String,
@@ -192,7 +192,7 @@ class BackendApiClient(private val baseUrl: String) {
             put("soil_temp", soilTemp)
             put("air_temp", airTemp)
             put("humidity", humidity)
-            put("tds_ppm", tdsPpm)
+            put("ec_uscm", ecUscm)
             put("light_lux", lightLux)
             put("language", language)
             put("crop_type", cropType)

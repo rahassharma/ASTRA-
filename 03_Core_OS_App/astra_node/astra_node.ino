@@ -8,7 +8,7 @@
  * 1. Capacitive Soil Moisture Sensor v1.2 (Analog Pin GPIO34 / A0)
  * 2. DS18B20 OneWire Digital Subsurface Temperature Probe (GPIO4)
  * 3. DHT22 Ambient Temperature & Relative Humidity Sensor (GPIO16)
- * 4. Analog Electrical Conductivity / TDS Sensor (GPIO35)
+ * 4. Analog Electrical Conductivity (EC) Sensor (GPIO35)
  *
  * Features:
  * - On-Device Extended Kalman Filter (EKF) state space estimation for VWC
@@ -33,7 +33,7 @@
 #define PIN_SOIL_MOISTURE 34 // Analog input for Capacitive Moisture v1.2
 #define PIN_DS18B20 4        // OneWire data pin for soil temp
 #define PIN_DHT 16           // Digital pin for DHT22
-#define PIN_TDS 35           // Analog input for TDS sensor
+#define PIN_EC 35            // Analog input for EC sensor
 #define DHTTYPE DHT22        // DHT 22 (AM2302)
 
 // --- SENSOR OBJECT INITIALIZATION ---
@@ -107,23 +107,25 @@ float readRawMoisturePercent() {
 }
 
 /**
- * Reads Analog TDS sensor and calculates ppm.
+ * Reads the analog EC probe and returns electrical conductivity in
+ * microSiemens/cm (uS/cm) -- the value the probe actually measures. This is
+ * used directly rather than converted to a TDS ppm estimate, since that
+ * conversion assumes a fixed ppm-per-EC ratio tied to a specific calibration
+ * solution's ionic makeup, which doesn't transfer reliably to soil solution.
  */
-float readTDS(float currentSoilTemp) {
-  int rawADC = analogRead(PIN_TDS);
+float readEC(float currentSoilTemp) {
+  int rawADC = analogRead(PIN_EC);
   float voltage = (float)rawADC * (3.3f / 4095.0f);
   // Temperature compensation formula
   float compensationCoefficient = 1.0f + 0.02f * (currentSoilTemp - 25.0f);
   float compensationVoltage = voltage / compensationCoefficient;
-  // Convert voltage to TDS value in ppm
-  float tdsValue = (133.42f * compensationVoltage * compensationVoltage *
-                        compensationVoltage -
-                    255.86f * compensationVoltage * compensationVoltage +
-                    857.39f * compensationVoltage) *
-                   0.5f;
-  if (tdsValue < 0.0f)
-    tdsValue = 0.0f;
-  return tdsValue;
+  float ecValue = 133.42f * compensationVoltage * compensationVoltage *
+                      compensationVoltage -
+                  255.86f * compensationVoltage * compensationVoltage +
+                  857.39f * compensationVoltage;
+  if (ecValue < 0.0f)
+    ecValue = 0.0f;
+  return ecValue;
 }
 
 void setup() {
@@ -189,7 +191,7 @@ void loop() {
     if (isnan(humidity))
       humidity = 62.0f;
 
-    float tds = readTDS(soilTemp);
+    float ec = readEC(soilTemp);
 
     // Calculated sunlight proxy (lux simulation / analog ambient photoresistor
     // if available)
@@ -204,7 +206,7 @@ void loop() {
     doc["soil_temp"] = serialized(String(soilTemp, 2));
     doc["air_temp"] = serialized(String(airTemp, 2));
     doc["humidity"] = serialized(String(humidity, 2));
-    doc["tds"] = serialized(String(tds, 1));
+    doc["ec"] = serialized(String(ec, 1));
     doc["light_lux"] = serialized(String(lightLux, 0));
     doc["ekf_noise_rejection"] = 98.2f;
 

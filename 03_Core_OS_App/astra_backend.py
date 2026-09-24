@@ -226,7 +226,7 @@ class BLEConnectionManager:
     SERVICE_UUID        = "12345678-1234-5678-1234-567812345678"
     VWC_CHAR_UUID        = "12345678-1234-5678-1234-567812345679"  # soil moisture / VWC %, float32 LE
     SOIL_TEMP_CHAR_UUID  = "12345678-1234-5678-1234-56781234567a"  # soil temperature C, float32 LE
-    EC_CHAR_UUID         = "12345678-1234-5678-1234-56781234567b"  # EC / TDS, float32 LE
+    EC_CHAR_UUID         = "12345678-1234-5678-1234-56781234567b"  # EC, float32 LE
     HUMIDITY_CHAR_UUID   = "12345678-1234-5678-1234-56781234567c"  # air humidity %, float32 LE
     AIR_TEMP_CHAR_UUID   = "12345678-1234-5678-1234-56781234567d"  # air temperature C (DHT22), float32 LE
     LIGHT_CHAR_UUID      = "12345678-1234-5678-1234-56781234567e"  # ambient light lux (BH1750), float32 LE
@@ -344,8 +344,8 @@ class BLEConnectionManager:
                 errors.append(f"moisture/VWC {vwc} outside 0-100%")
             if not (-10.0 <= soil_temp <= 55.0):
                 errors.append(f"soil_temp {soil_temp} outside -10..55C")
-            if not (0.0 <= ec <= 10000.0):
-                errors.append(f"EC/TDS {ec} outside 0-10000")
+            if not (0.0 <= ec <= 20000.0):
+                errors.append(f"EC {ec} outside 0-20000")
             if not (0.0 <= humidity <= 100.0):
                 errors.append(f"air_humidity {humidity} outside 0-100%")
             if not (-10.0 <= air_temp <= 60.0):
@@ -362,7 +362,7 @@ class BLEConnectionManager:
             reading = {
                 "moisture_pct": round(vwc, 2),
                 "soil_temp_c": round(soil_temp, 2),
-                "ec_tds": round(ec, 2),
+                "ec_uscm": round(ec, 2),
                 "humidity_pct": round(humidity, 2),
                 "air_temp_c": round(air_temp, 2),
                 "light_lux": round(light_lux, 1),
@@ -1348,24 +1348,31 @@ def _evaporation_speed_multiplier(current_moisture: float, moisture_min: float, 
 # MODULE 5: ASTRAMANDIECONOMICS — 36 INDIAN STATES/UTS AGMARKNET TRADE ENGINE
 # ==================================================================================================
 
+# ec_limit values (uS/cm) are literature placeholders derived from the FAO/Maas-Hoffman
+# crop salt-tolerance survey (ECe threshold in dS/m x 1000), NOT a probe-calibrated field
+# value. ECe is measured on a saturated-paste lab extract; this project's probe reads raw
+# bulk EC of moist field soil, and there is no fixed universal constant relating the two
+# (it depends on soil moisture, texture and temperature). Treat these as directionally
+# correct, ordering-consistent defaults pending bench calibration against known EC
+# solutions and representative soil samples -- see project research note on EC thresholds.
 CROP_AGMARKNET_DATABASE = {
-    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "salinity_limit": 4000, "npk_opt": [120, 60, 40], "moisture_opt": [20.0, 50.0], "temp_opt": [15.0, 25.0]},
-    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "salinity_limit": 2000, "npk_opt": [100, 50, 50], "moisture_opt": [40.0, 80.0], "temp_opt": [25.0, 35.0]},
-    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "salinity_limit": 5000, "npk_opt": [120, 60, 60], "moisture_opt": [25.0, 60.0], "temp_opt": [25.0, 35.0]},
-    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [150, 100, 100], "moisture_opt": [50.0, 75.0], "temp_opt": [18.0, 27.0]},
-    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "salinity_limit": 3000, "npk_opt": [250, 100, 120], "moisture_opt": [50.0, 80.0], "temp_opt": [25.0, 35.0]},
-    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "salinity_limit": 1500, "npk_opt": [120, 60, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [20.0, 30.0]},
-    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "salinity_limit": 1200, "npk_opt": [120, 80, 100], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
-    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "salinity_limit": 3500, "npk_opt": [80, 40, 40], "moisture_opt": [20.0, 45.0], "temp_opt": [10.0, 25.0]},
-    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "salinity_limit": 1200, "npk_opt": [20, 60, 20], "moisture_opt": [20.0, 45.0], "temp_opt": [15.0, 30.0]},
-    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "salinity_limit": 1500, "npk_opt": [30, 50, 40], "moisture_opt": [30.0, 55.0], "temp_opt": [22.0, 32.0]},
-    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "salinity_limit": 2500, "npk_opt": [40, 60, 40], "moisture_opt": [30.0, 60.0], "temp_opt": [22.0, 32.0]},
-    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "salinity_limit": 1200, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
-    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "salinity_limit": 1500, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 60.0], "temp_opt": [12.0, 24.0]},
-    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "salinity_limit": 1500, "npk_opt": [120, 60, 60], "moisture_opt": [35.0, 65.0], "temp_opt": [20.0, 30.0]},
-    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "salinity_limit": 3000, "npk_opt": [80, 40, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [18.0, 30.0]},
-    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
-    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "salinity_limit": 4000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
+    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "ec_limit": 6000, "npk_opt": [120, 60, 40], "moisture_opt": [20.0, 50.0], "temp_opt": [15.0, 25.0]},
+    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "ec_limit": 3000, "npk_opt": [100, 50, 50], "moisture_opt": [40.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "ec_limit": 7700, "npk_opt": [120, 60, 60], "moisture_opt": [25.0, 60.0], "temp_opt": [25.0, 35.0]},
+    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "ec_limit": 2500, "npk_opt": [150, 100, 100], "moisture_opt": [50.0, 75.0], "temp_opt": [18.0, 27.0]},
+    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "ec_limit": 1700, "npk_opt": [250, 100, 120], "moisture_opt": [50.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "ec_limit": 1700, "npk_opt": [120, 60, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [20.0, 30.0]},
+    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "ec_limit": 1700, "npk_opt": [120, 80, 100], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "ec_limit": 9700, "npk_opt": [80, 40, 40], "moisture_opt": [20.0, 45.0], "temp_opt": [10.0, 25.0]},
+    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "ec_limit": 2000, "npk_opt": [20, 60, 20], "moisture_opt": [20.0, 45.0], "temp_opt": [15.0, 30.0]},
+    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "ec_limit": 3200, "npk_opt": [30, 50, 40], "moisture_opt": [30.0, 55.0], "temp_opt": [22.0, 32.0]},
+    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "ec_limit": 5000, "npk_opt": [40, 60, 40], "moisture_opt": [30.0, 60.0], "temp_opt": [22.0, 32.0]},
+    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "ec_limit": 1200, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "ec_limit": 3900, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 60.0], "temp_opt": [12.0, 24.0]},
+    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "ec_limit": 1500, "npk_opt": [120, 60, 60], "moisture_opt": [35.0, 65.0], "temp_opt": [20.0, 30.0]},
+    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "ec_limit": 4800, "npk_opt": [80, 40, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [18.0, 30.0]},
+    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "ec_limit": 7000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
+    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "ec_limit": 6800, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
 }
 
 INDIAN_STATES_MANDI_INDEX = [
@@ -1409,27 +1416,27 @@ def _range_fitness(value, lo, hi):
     z = (value - center) / sigma
     return math.exp(-0.5 * z * z)
 
-def _salinity_fitness(value, limit):
-    """Tolerance-decay 0-1 score: 1.0 at zero salinity, decaying towards the crop's tolerance limit."""
+def _ec_fitness(value, limit):
+    """Tolerance-decay 0-1 score: 1.0 at zero EC (salinity), decaying towards the crop's tolerance limit."""
     if limit <= 0:
         return 1.0
     frac = max(0.0, min(1.0, value / limit))
     return max(0.0, 1.0 - frac * 0.6)
 
-def _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, current_temp):
+def _compute_soil_fitness(info, soil_ph, soil_ec, current_moisture, current_temp):
     """Continuous 0-1 agronomic suitability score (not just pass/fail) blending moisture, temp,
-    pH and salinity closeness to the crop's optimal ranges."""
+    pH and EC (salinity) closeness to the crop's optimal ranges."""
     ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
-    salinity_limit = info.get("salinity_limit", 2000)
+    ec_limit = info.get("ec_limit", 4000)
     m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
     t_min, t_max = info.get("temp_opt", [15.0, 35.0])
 
     moisture_f = _range_fitness(current_moisture, m_min, m_max)
     temp_f = _range_fitness(current_temp, t_min, t_max)
     ph_f = _range_fitness(soil_ph, ph_min, ph_max)
-    salinity_f = _salinity_fitness(soil_salinity, salinity_limit)
+    ec_f = _ec_fitness(soil_ec, ec_limit)
 
-    fitness = (moisture_f + temp_f + ph_f + salinity_f) / 4.0
+    fitness = (moisture_f + temp_f + ph_f + ec_f) / 4.0
     return max(0.0, min(1.0, fitness))
 
 class CropPlanningSimplexSolver:
@@ -1437,7 +1444,7 @@ class CropPlanningSimplexSolver:
     @staticmethod
     def optimize_farm_allocation(total_land_ha: float = 5.0, water_budget_m3: float = 25000.0,
                                   mandi_prices: Optional[Dict[str, Any]] = None,
-                                  soil_ph: float = 6.5, soil_salinity: float = 800,
+                                  soil_ph: float = 6.5, soil_ec: float = 1600,
                                   soil_npk: List[float] = [80.0, 40.0, 40.0],
                                   imd_forecast: List[Dict[str, Any]] = None,
                                   current_moisture: float = 45.0, current_temp: float = 25.0,
@@ -1483,7 +1490,7 @@ class CropPlanningSimplexSolver:
             # price/Pareto ranking -- no amount of mandi price can buy its way past a field
             # that physically cannot grow it (e.g. moisture=0%, or temp far out of range).
             ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
-            salinity_limit = info.get("salinity_limit", 2000)
+            ec_limit = info.get("ec_limit", 4000)
             m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
             t_min, t_max = info.get("temp_opt", [15.0, 35.0])
 
@@ -1505,10 +1512,10 @@ class CropPlanningSimplexSolver:
                 rejection = f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})"
                 rejection_code = "ph_out_of_range"
                 rejection_params = {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key}
-            elif soil_salinity > salinity_limit:
-                rejection = f"Soil salinity {soil_salinity} ppm exceeds crop tolerance ({salinity_limit} ppm)"
+            elif soil_ec > ec_limit:
+                rejection = f"Soil EC {soil_ec} uS/cm exceeds crop tolerance ({ec_limit} uS/cm)"
                 rejection_code = "salinity_exceeds_limit"
-                rejection_params = {"salinity": soil_salinity, "limit": salinity_limit, "crop": key}
+                rejection_params = {"ec": soil_ec, "limit": ec_limit, "crop": key}
             elif not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
                 rejection = f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)"
                 rejection_code = "moisture_out_of_range"
@@ -1548,7 +1555,7 @@ class CropPlanningSimplexSolver:
             # Uses real root-zone SOIL temperature (not ambient air) since that's what actually
             # governs germination/growth fitness; a crop already had to clear the air-temp hard
             # filter above, so ambient stress is accounted for separately.
-            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_salinity, current_moisture, resolved_soil_temp)
+            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_ec, current_moisture, resolved_soil_temp)
 
             # ==========================================
             # STEP 2: Yield Prediction Scoring
@@ -2772,7 +2779,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             print(f"[WateringEngine] Snapshot update / tick from advisory call failed: {e}")
 
         try:
-            tds_ppm = self._parse_bounded_float(payload, 'tds_ppm', 800, 0.0, 20000.0)
+            soil_ec = self._parse_bounded_float(payload, 'ec_uscm', 1600, 0.0, 40000.0)
         except ValueError as e:
             self._send_json_error(400, str(e))
             return
@@ -2786,7 +2793,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             total_land_ha=land_size_ha,
             mandi_prices=mandi_prices,
             soil_ph=6.5, # Assume 6.5 neutral for now
-            soil_salinity=tds_ppm,
+            soil_ec=soil_ec,
             soil_npk=default_soil_npk_no_sensor,
             imd_forecast=imd_forecast_days,
             current_moisture=raw_moisture,
@@ -2835,10 +2842,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
         # Generate Intelligent Advisories
         moisture_min, moisture_max = crop_targets.get('moisture', [30, 60])
-        tds_min, tds_max = crop_targets.get('tds', [400, 1500])
+        ec_min, ec_max = crop_targets.get('ec', [800, 3000])
         soilTemp_min, soilTemp_max = crop_targets.get('soilTemp', [15, 30])
-        # NOTE: tds_ppm is already parsed & range-validated above; the old code re-read the raw
-        # (unvalidated) payload value here, silently discarding that validation. Removed.
+        # NOTE: soil_ec (ec_uscm) is already parsed & range-validated above; the old code re-read
+        # the raw (unvalidated) payload value here, silently discarding that validation. Removed.
 
         advisories = {
             "decisions": [],
@@ -2859,10 +2866,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         else:
             advisories["decisions"].append({"title": "Moisture stable", "text": f"Current moisture matches ET0 consumption rate.", "cls": "blue", "tag": "Stable", "code": "moisture_stable", "params": {}})
 
-        if tds_ppm > tds_max:
+        if soil_ec > ec_max:
             advisories["risks"].append({"title": "Salinity stress", "text": "High salt blocking nutrient uptake.", "cls": "warn", "tag": "Salt", "code": "salinity_stress", "params": {}})
             advisories["nutrients"].append({"title": "Fertilizer pause", "text": "Do not add soluble fertilizer.", "cls": "bad", "tag": "Pause", "code": "fertilizer_pause", "params": {}})
-        elif tds_ppm < tds_min:
+        elif soil_ec < ec_min:
             advisories["nutrients"].append({"title": "Feed soil", "text": "Nutrients depleted below baseline.", "cls": "ok", "tag": "Nutrition", "code": "feed_soil", "params": {}})
 
         if air_temp > 38:
