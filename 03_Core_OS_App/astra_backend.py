@@ -1482,6 +1482,11 @@ class CropPlanningSimplexSolver:
                 weather_penalty += 0.05
         weather_penalty = min(weather_penalty, 0.4) # Max 40% penalty
         
+        # Universal floor below which soil EC is too dilute to sustain meaningful crop nutrition
+        # (or more likely indicates poor probe-soil contact / a mis-seated sensor) -- matches the
+        # frontend crops table's shared EC floor. See project research note on EC thresholds.
+        EC_MIN_USCM = 400.0
+
         for key, info in CROP_AGMARKNET_DATABASE.items():
             # ==========================================
             # STEP 1: Hard Filter (Agronomic Feasibility)
@@ -1512,6 +1517,10 @@ class CropPlanningSimplexSolver:
                 rejection = f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})"
                 rejection_code = "ph_out_of_range"
                 rejection_params = {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key}
+            elif soil_ec < EC_MIN_USCM:
+                rejection = f"Soil EC {soil_ec} uS/cm is below the minimum ({EC_MIN_USCM} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status"
+                rejection_code = "ec_below_minimum"
+                rejection_params = {"ec": soil_ec, "min": EC_MIN_USCM, "crop": key}
             elif soil_ec > ec_limit:
                 rejection = f"Soil EC {soil_ec} uS/cm exceeds crop tolerance ({ec_limit} uS/cm)"
                 rejection_code = "salinity_exceeds_limit"

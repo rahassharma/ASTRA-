@@ -2129,6 +2129,7 @@ const crops = {
     // back to the raw English string for older/cached backend responses that lack them.
     const REJECTION_TEMPLATES = {
       ph_out_of_range: 'rejection.ph_out_of_range',
+      ec_below_minimum: 'rejection.ec_below_minimum',
       salinity_exceeds_limit: 'rejection.salinity_exceeds_limit',
       moisture_out_of_range: 'rejection.moisture_out_of_range',
       soil_temp_out_of_range: 'rejection.soil_temp_out_of_range',
@@ -2136,6 +2137,7 @@ const crops = {
     };
     const REJECTION_DEFAULTS = {
       ph_out_of_range: 'Soil pH {ph} is outside the viable range ({min}-{max}) for {crop}.',
+      ec_below_minimum: 'Soil EC {ec} µS/cm is below the minimum ({min} µS/cm) needed to sustain {crop} — check sensor contact or soil nutrient status.',
       salinity_exceeds_limit: 'Soil EC {ec} µS/cm exceeds the tolerance ({limit} µS/cm) for {crop}.',
       moisture_out_of_range: 'Soil moisture {value}% is outside the viable range ({min}-{max}% optimal) for {crop}.',
       soil_temp_out_of_range: 'Soil temperature {value}°C is outside the viable range ({min}-{max}°C optimal) for {crop}.',
@@ -3501,7 +3503,7 @@ const crops = {
       const profile = getAnalysisProfile();
       const tempScore = rangeScore(profile.soilTemp, crop.soilTemp[0], crop.soilTemp[1], 8, true);
       const moistureScore = rangeScore(profile.moisture, crop.moisture[0], crop.moisture[1], 4, false);
-      const ecScore = rangeScore(profile.ec, crop.ec[0], crop.ec[1], 0.05, false);
+      const ecScore = rangeScore(profile.ec, crop.ec[0], crop.ec[1], 0.05, true);
 
       let total = tempScore * 0.35 + moistureScore * 0.40 + ecScore * 0.25;
 
