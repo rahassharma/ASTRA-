@@ -1380,23 +1380,23 @@ def _evaporation_speed_multiplier(current_moisture: float, moisture_min: float, 
 # correct, ordering-consistent defaults pending bench calibration against known EC
 # solutions and representative soil samples -- see project research note on EC thresholds.
 CROP_AGMARKNET_DATABASE = {
-    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "ec_limit": 6000, "npk_opt": [120, 60, 40], "moisture_opt": [20.0, 50.0], "temp_opt": [15.0, 25.0]},
-    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "ec_limit": 3000, "npk_opt": [100, 50, 50], "moisture_opt": [40.0, 80.0], "temp_opt": [25.0, 35.0]},
-    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "ec_limit": 7700, "npk_opt": [120, 60, 60], "moisture_opt": [25.0, 60.0], "temp_opt": [25.0, 35.0]},
-    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "ec_limit": 2500, "npk_opt": [150, 100, 100], "moisture_opt": [50.0, 75.0], "temp_opt": [18.0, 27.0]},
-    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "ec_limit": 1700, "npk_opt": [250, 100, 120], "moisture_opt": [50.0, 80.0], "temp_opt": [25.0, 35.0]},
-    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "ec_limit": 1700, "npk_opt": [120, 60, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [20.0, 30.0]},
-    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "ec_limit": 1700, "npk_opt": [120, 80, 100], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
-    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "ec_limit": 9700, "npk_opt": [80, 40, 40], "moisture_opt": [20.0, 45.0], "temp_opt": [10.0, 25.0]},
-    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "ec_limit": 2000, "npk_opt": [20, 60, 20], "moisture_opt": [20.0, 45.0], "temp_opt": [15.0, 30.0]},
-    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "ec_limit": 3200, "npk_opt": [30, 50, 40], "moisture_opt": [30.0, 55.0], "temp_opt": [22.0, 32.0]},
-    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "ec_limit": 5000, "npk_opt": [40, 60, 40], "moisture_opt": [30.0, 60.0], "temp_opt": [22.0, 32.0]},
-    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "ec_limit": 1200, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
-    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "ec_limit": 3900, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 60.0], "temp_opt": [12.0, 24.0]},
-    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "ec_limit": 1500, "npk_opt": [120, 60, 60], "moisture_opt": [35.0, 65.0], "temp_opt": [20.0, 30.0]},
-    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "ec_limit": 4800, "npk_opt": [80, 40, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [18.0, 30.0]},
-    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "ec_limit": 7000, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
-    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "ec_limit": 6800, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
+    "wheat": {"name": "Wheat (गेहूं)", "yield": 48.0, "seeds": 3500, "fertilizer": 6200, "elec": 4100, "labor": 12500, "kc": 1.15, "mandi_price": 2275, "ph_range": [6.0, 7.5], "ec_limit": 6000, "ec_min": 350.0, "npk_opt": [120, 60, 40], "moisture_opt": [20.0, 50.0], "temp_opt": [15.0, 25.0]},
+    "rice": {"name": "Rice (Paddy / चावल)", "yield": 54.0, "seeds": 4200, "fertilizer": 8500, "elec": 14200, "labor": 18000, "kc": 1.4, "mandi_price": 2183, "ph_range": [5.5, 7.0], "ec_limit": 3000, "ec_min": 200.0, "npk_opt": [100, 50, 50], "moisture_opt": [40.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "cotton": {"name": "Cotton (कपास)", "yield": 22.0, "seeds": 5800, "fertilizer": 9200, "elec": 5500, "labor": 16500, "kc": 0.85, "mandi_price": 6620, "ph_range": [5.8, 8.0], "ec_limit": 7700, "ec_min": 350.0, "npk_opt": [120, 60, 60], "moisture_opt": [25.0, 60.0], "temp_opt": [25.0, 35.0]},
+    "tomato": {"name": "Tomato (टमाटर)", "yield": 260.0, "seeds": 12000, "fertilizer": 24000, "elec": 8500, "labor": 35000, "kc": 1.2, "mandi_price": 1400, "ph_range": [6.0, 6.8], "ec_limit": 2500, "ec_min": 450.0, "npk_opt": [150, 100, 100], "moisture_opt": [50.0, 75.0], "temp_opt": [18.0, 27.0]},
+    "sugarcane": {"name": "Sugarcane (गन्ना)", "yield": 820.0, "seeds": 18000, "fertilizer": 28000, "elec": 22000, "labor": 45000, "kc": 1.35, "mandi_price": 340, "ph_range": [6.5, 7.5], "ec_limit": 1700, "ec_min": 450.0, "npk_opt": [250, 100, 120], "moisture_opt": [50.0, 80.0], "temp_opt": [25.0, 35.0]},
+    "maize": {"name": "Maize (मक्का)", "yield": 42.0, "seeds": 3200, "fertilizer": 5800, "elec": 3800, "labor": 11000, "kc": 1.05, "mandi_price": 2090, "ph_range": [5.8, 7.0], "ec_limit": 1700, "ec_min": 300.0, "npk_opt": [120, 60, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [20.0, 30.0]},
+    "potato": {"name": "Potato (आलू)", "yield": 240.0, "seeds": 28000, "fertilizer": 18000, "elec": 7200, "labor": 26000, "kc": 1.1, "mandi_price": 1200, "ph_range": [5.0, 6.5], "ec_limit": 1700, "ec_min": 400.0, "npk_opt": [120, 80, 100], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "mustard": {"name": "Mustard (सरसों)", "yield": 19.0, "seeds": 1800, "fertilizer": 4500, "elec": 2900, "labor": 8500, "kc": 0.75, "mandi_price": 5450, "ph_range": [6.0, 7.5], "ec_limit": 9700, "ec_min": 150.0, "npk_opt": [80, 40, 40], "moisture_opt": [20.0, 45.0], "temp_opt": [10.0, 25.0]},
+    "gram": {"name": "Gram / Chickpea (चना)", "yield": 18.0, "seeds": 2400, "fertilizer": 3200, "elec": 2100, "labor": 7800, "kc": 0.7, "mandi_price": 5335, "ph_range": [6.0, 7.5], "ec_limit": 2000, "ec_min": 120.0, "npk_opt": [20, 60, 20], "moisture_opt": [20.0, 45.0], "temp_opt": [15.0, 30.0]},
+    "groundnut": {"name": "Groundnut (मूंगफली)", "yield": 24.0, "seeds": 6500, "fertilizer": 7100, "elec": 4600, "labor": 14000, "kc": 0.95, "mandi_price": 6377, "ph_range": [6.0, 6.5], "ec_limit": 3200, "ec_min": 150.0, "npk_opt": [30, 50, 40], "moisture_opt": [30.0, 55.0], "temp_opt": [22.0, 32.0]},
+    "soybean": {"name": "Soybean (सोयाबीन)", "yield": 21.0, "seeds": 3800, "fertilizer": 5200, "elec": 3100, "labor": 9500, "kc": 0.9, "mandi_price": 4600, "ph_range": [6.0, 6.8], "ec_limit": 5000, "ec_min": 200.0, "npk_opt": [40, 60, 40], "moisture_opt": [30.0, 60.0], "temp_opt": [22.0, 32.0]},
+    "onion": {"name": "Onion (प्याज)", "yield": 210.0, "seeds": 14000, "fertilizer": 19000, "elec": 6800, "labor": 29000, "kc": 1.05, "mandi_price": 1300, "ph_range": [6.0, 7.0], "ec_limit": 1200, "ec_min": 400.0, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 65.0], "temp_opt": [15.0, 25.0]},
+    "garlic": {"name": "Garlic (लहसुन)", "yield": 85.0, "seeds": 32000, "fertilizer": 22000, "elec": 7500, "labor": 38000, "kc": 1.0, "mandi_price": 4000, "ph_range": [6.0, 7.5], "ec_limit": 3900, "ec_min": 400.0, "npk_opt": [100, 50, 50], "moisture_opt": [35.0, 60.0], "temp_opt": [12.0, 24.0]},
+    "chilli": {"name": "Red Chilli (लाल मिर्च)", "yield": 28.0, "seeds": 15000, "fertilizer": 26000, "elec": 9200, "labor": 42000, "kc": 1.15, "mandi_price": 6000, "ph_range": [6.0, 6.8], "ec_limit": 1500, "ec_min": 400.0, "npk_opt": [120, 60, 60], "moisture_opt": [35.0, 65.0], "temp_opt": [20.0, 30.0]},
+    "sunflower": {"name": "Sunflower (सूरजमुखी)", "yield": 16.0, "seeds": 2900, "fertilizer": 4800, "elec": 3400, "labor": 9000, "kc": 0.85, "mandi_price": 6760, "ph_range": [6.0, 7.5], "ec_limit": 4800, "ec_min": 250.0, "npk_opt": [80, 40, 40], "moisture_opt": [25.0, 55.0], "temp_opt": [18.0, 30.0]},
+    "bajra": {"name": "Bajra (बाजरा)", "yield": 20.0, "seeds": 1200, "fertilizer": 3000, "elec": 2000, "labor": 6000, "kc": 0.65, "mandi_price": 2500, "ph_range": [6.0, 8.0], "ec_limit": 7000, "ec_min": 100.0, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
+    "jowar": {"name": "Jowar (ज्वार)", "yield": 18.0, "seeds": 1500, "fertilizer": 3500, "elec": 2200, "labor": 6500, "kc": 0.70, "mandi_price": 3180, "ph_range": [6.0, 8.0], "ec_limit": 6800, "ec_min": 120.0, "npk_opt": [60, 30, 20], "moisture_opt": [15.0, 40.0], "temp_opt": [25.0, 35.0]},
 }
 
 INDIAN_STATES_MANDI_INDEX = [
@@ -1506,10 +1506,11 @@ class CropPlanningSimplexSolver:
                 weather_penalty += 0.05
         weather_penalty = min(weather_penalty, 0.4) # Max 40% penalty
         
-        # Universal floor below which soil EC is too dilute to sustain meaningful crop nutrition
-        # (or more likely indicates poor probe-soil contact / a mis-seated sensor) -- matches the
-        # frontend crops table's shared EC floor. See project research note on EC thresholds.
-        EC_MIN_USCM = 400.0
+        # Fallback floor only for a crop missing an explicit ec_min (shouldn't happen for
+        # anything in CROP_AGMARKNET_DATABASE -- every crop now carries its own ec_min, since a
+        # single universal 400 uS/cm floor incorrectly rejected legumes/millets bred for
+        # low-fertility soils). See project research note on EC thresholds.
+        EC_MIN_USCM_FALLBACK = 200.0
 
         for key, info in CROP_AGMARKNET_DATABASE.items():
             # ==========================================
@@ -1520,6 +1521,7 @@ class CropPlanningSimplexSolver:
             # that physically cannot grow it (e.g. moisture=0%, or temp far out of range).
             ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
             ec_limit = info.get("ec_limit", 4000)
+            ec_min = info.get("ec_min", EC_MIN_USCM_FALLBACK)
             m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
             t_min, t_max = info.get("temp_opt", [15.0, 35.0])
 
@@ -1548,11 +1550,11 @@ class CropPlanningSimplexSolver:
                     f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})",
                     {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key},
                 ))
-            if soil_ec < EC_MIN_USCM:
+            if soil_ec < ec_min:
                 failing_checks.append((
                     "ec_below_minimum",
-                    f"Soil EC {soil_ec} uS/cm is below the minimum ({EC_MIN_USCM} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status",
-                    {"ec": soil_ec, "min": EC_MIN_USCM, "crop": key},
+                    f"Soil EC {soil_ec} uS/cm is below the minimum ({ec_min} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status",
+                    {"ec": soil_ec, "min": ec_min, "crop": key},
                 ))
             elif soil_ec > ec_limit:
                 failing_checks.append((
@@ -1593,7 +1595,7 @@ class CropPlanningSimplexSolver:
                     corrected_ph = min(max(soil_ph, ph_min), ph_max) if "ph_out_of_range" in codes else soil_ph
                     corrected_ec = soil_ec
                     if "ec_below_minimum" in codes:
-                        corrected_ec = EC_MIN_USCM
+                        corrected_ec = ec_min
                     elif "salinity_exceeds_limit" in codes:
                         corrected_ec = ec_limit
                     corrected_moisture = min(max(current_moisture, m_min), m_max) if "moisture_out_of_range" in codes else current_moisture
