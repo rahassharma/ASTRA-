@@ -154,6 +154,15 @@ class AnalysisSession:
         avg_humidity = sum(r['humidity_pct'] for r in self.readings) / len(self.readings)
         moisture_min = min(r['moisture_pct'] for r in self.readings)
         moisture_max = max(r['moisture_pct'] for r in self.readings)
+        # Same min/max spread moisture already got -- soil temp, air temp and humidity were
+        # missing theirs, which made it look like only moisture (and now EC) were "really"
+        # averaged. All four are averaged identically; only the range reporting was uneven.
+        soil_temp_min = min(r['soil_temp_c'] for r in self.readings)
+        soil_temp_max = max(r['soil_temp_c'] for r in self.readings)
+        air_temp_min = min(r['air_temp_c'] for r in self.readings)
+        air_temp_max = max(r['air_temp_c'] for r in self.readings)
+        humidity_min = min(r['humidity_pct'] for r in self.readings)
+        humidity_max = max(r['humidity_pct'] for r in self.readings)
         days_elapsed = (time.time() - self.start_time) / 86400
 
         # EC was added to this session pipeline after moisture/temp/humidity, so older
@@ -164,7 +173,7 @@ class AnalysisSession:
         avg_ec = (sum(ec_readings) / len(ec_readings)) if ec_readings else None
         ec_range = f"{round(min(ec_readings), 0)}-{round(max(ec_readings), 0)} uS/cm" if ec_readings else None
 
-        soil_conditions = {'avg_moisture_pct': round(avg_moisture, 1), 'moisture_range': f"{round(moisture_min, 1)}-{round(moisture_max, 1)}%", 'avg_soil_temp_c': round(avg_soil_temp, 1), 'avg_air_temp_c': round(avg_air_temp, 1), 'avg_humidity_pct': round(avg_humidity, 1), 'trend': 'DRYING' if self.readings[-1]['moisture_pct'] < self.readings[0]['moisture_pct'] else 'WETTING'}
+        soil_conditions = {'avg_moisture_pct': round(avg_moisture, 1), 'moisture_range': f"{round(moisture_min, 1)}-{round(moisture_max, 1)}%", 'avg_soil_temp_c': round(avg_soil_temp, 1), 'soil_temp_range': f"{round(soil_temp_min, 1)}-{round(soil_temp_max, 1)}\u00b0C", 'avg_air_temp_c': round(avg_air_temp, 1), 'air_temp_range': f"{round(air_temp_min, 1)}-{round(air_temp_max, 1)}\u00b0C", 'avg_humidity_pct': round(avg_humidity, 1), 'humidity_range': f"{round(humidity_min, 1)}-{round(humidity_max, 1)}%", 'trend': 'DRYING' if self.readings[-1]['moisture_pct'] < self.readings[0]['moisture_pct'] else 'WETTING'}
         if avg_ec is not None:
             soil_conditions['avg_ec_uscm'] = round(avg_ec, 0)
             soil_conditions['ec_range'] = ec_range

@@ -3674,6 +3674,31 @@ const crops = {
         openModal(t('modal.select_crop_first.title', 'Select one crop first'), t('modal.select_crop_first.body', 'Choose one crop from the recommendation page, then press Confirm Crop.'));
         return;
       }
+
+      // Near-miss crops (rejected by only 1-2 factors, see backend near_miss projection)
+      // are selectable like any other crop, but sowing one against unmet thresholds is a
+      // real agronomic risk -- so instead of confirming silently, warn the farmer with the
+      // exact blocking factor(s) and what fixing them would take, and require an explicit
+      // "Sow anyway" before proceeding. A fully-viable crop confirms immediately, unchanged.
+      const ranked = rankedCrops();
+      const selectedEntry = ranked.find(r => r.name === state.selectedCrop);
+      if (selectedEntry?.nearMiss && selectedEntry.apiData) {
+        const warningBody = t(
+          'modal.near_miss_confirm.body',
+          '{reason} Sowing now, before that is corrected, carries real risk of poor establishment or yield loss. Do you want to proceed anyway?'
+        ).split('{reason}').join(nearMissMessage(selectedEntry.apiData));
+        openModal(
+          t('modal.near_miss_confirm.title', 'This crop does not fully fit yet'),
+          warningBody,
+          () => { closeModal(); proceedWithCropConfirmation(); }
+        );
+        return;
+      }
+
+      proceedWithCropConfirmation();
+    }
+
+    function proceedWithCropConfirmation() {
       state.onboardingComplete = true;
       state.cropAgeDays = 0;
       state.manualDayOffset = 0;
