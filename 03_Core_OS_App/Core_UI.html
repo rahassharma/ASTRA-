@@ -3861,6 +3861,23 @@ const crops = {
           riskTag = `<span class="badge warn">${t('label.weather_risk', 'Weather Risk')}: -${profData.risk_penalty_pct}% ${t('unit.yield_short', 'yield')}</span>`;
         }
 
+        // Surface the backend's real fitness breakdown (soil_fitness / price_fitness that
+        // pareto_score is actually built from) instead of leaving the suitability % as a
+        // black box. For a near-miss crop, show the "if corrected" projected soil fitness
+        // instead, since the live one was never computed past the hard filter.
+        let fitnessTags = '';
+        if (profData && !notViable && typeof profData.soil_fitness === 'number') {
+          const soilPct = Math.round((profData.soil_fitness || 0) * 100);
+          const pricePct = Math.round((profData.price_fitness || 0) * 100);
+          const soilCls = soilPct >= 66 ? 'ok' : soilPct >= 40 ? 'blue' : 'warn';
+          const priceCls = pricePct >= 66 ? 'ok' : pricePct >= 40 ? 'blue' : 'warn';
+          fitnessTags = `<span class="badge ${soilCls}">${t('label.soil_fit_short', 'Soil Fit')} ${soilPct}%</span>` +
+                        `<span class="badge ${priceCls}">${t('label.market_fit_short', 'Market Fit')} ${pricePct}%</span>`;
+        } else if (nearMiss && apiData?.near_miss && typeof apiData.near_miss.projected_soil_fitness === 'number') {
+          const projPct = Math.round((apiData.near_miss.projected_soil_fitness || 0) * 100);
+          fitnessTags = `<span class="badge warn">${t('label.projected_fit_short', 'If fixed: Soil Fit')} ~${projPct}%</span>`;
+        }
+
         const notViableLabel = nearMiss
           ? `${t('label.near_miss', 'Almost fits')} (${t('label.fit_short', 'fit')} ~${nf(total)})`
           : `${t('label.not_viable_now', 'Not viable now')} (${t('label.fit_short', 'fit')} ${nf(total)})`;
@@ -3875,6 +3892,7 @@ const crops = {
               ${priceTags}
               ${grossTag}
               ${riskTag}
+              ${fitnessTags}
               <span class="badge blue">${t('label.category_short', 'Category')} ${translatedCropCategory(crop.category)}</span>
             </div>
             <div class="meter"><span style="width:${total}%"></span></div>
