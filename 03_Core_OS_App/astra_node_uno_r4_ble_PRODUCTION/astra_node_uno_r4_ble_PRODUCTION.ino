@@ -484,7 +484,7 @@ void setup() {
   Serial.begin(115200);
   delay(2000);
 
-  Serial.println("\n\nASTRA Node v2.0 - UNO R4 BLE LIVE STREAMING\n");
+  Serial.println("\n\nASTRA Node - UNO R4 BLE LIVE STREAMING\n");
 
   // Relay: default OFF at boot, always -- never assume a prior state. Set the raw pin
   // directly here (before BLE is up) so the pump is guaranteed off from power-on;
