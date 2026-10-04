@@ -2241,6 +2241,7 @@ const crops = {
     let state = loadState();
     let pendingConfirm = null;
     let supabaseSyncTimer = null;
+    let landSizeRefreshTimer = null;
 
     function loadState() {
       try {
@@ -2319,6 +2320,19 @@ const crops = {
       clearTimeout(supabaseSyncTimer);
       supabaseSyncTimer = setTimeout(() => {
         saveWorkflowToSupabase().catch(() => { });
+      }, 700);
+    }
+
+    function queueWaterEstimateRefresh() {
+      // Land size changed in setup. render() (called by the input listener itself)
+      // already refreshes the hectare label and any locally-computed estimate
+      // instantly; this debounced call re-asks the backend to recompute
+      // agrometeorological_metrics.water_req_liters for the NEW land size, so the
+      // "Engine Computed" gallons/liters figure stops being the stale number left
+      // over from whatever land size was last sent to the backend.
+      clearTimeout(landSizeRefreshTimer);
+      landSizeRefreshTimer = setTimeout(() => {
+        fetchBackendData().then(() => { render(); });
       }, 700);
     }
 
@@ -4659,7 +4673,13 @@ const crops = {
       saveState();
       render();
     });
-    el('setupLandSizeInput').addEventListener('input', e => { const v = parseFloat(e.target.value); state.fieldAreaHa = isNaN(v) ? state.fieldAreaHa : v; saveState(); });
+    el('setupLandSizeInput').addEventListener('input', e => {
+      const v = parseFloat(e.target.value);
+      state.fieldAreaHa = isNaN(v) ? state.fieldAreaHa : v;
+      saveState();
+      render();
+      queueWaterEstimateRefresh();
+    });
     el('syncSupabaseBtn').addEventListener('click', () => saveWorkflowToSupabase(true));
     el('logoutBtn').addEventListener('click', logout);
     el('authSignInBtn').addEventListener('click', handleSignIn);
