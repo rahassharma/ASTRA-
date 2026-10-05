@@ -60,6 +60,22 @@ def _ensure_soil_data_dir():
     except Exception as e:
         print(f"[SoilData] Could not create soil_data directory: {e}")
 
+# Unbounded, session-independent research log -- every reading ever posted to
+# /api/sensor-reading, forever, with no day cap and no ties to the farmer-facing
+# (1-7 day) AnalysisSession above. Exists purely so the Remote Monitor page can
+# show a continuous research record that never "ends" when a session does.
+# Append-only JSON Lines file: one reading per line, read back in full by
+# /api/research-log below.
+RESEARCH_LOG_PATH = os.path.join(SOIL_DATA_DIR, "research_log.jsonl")
+
+def _append_research_log(reading):
+    try:
+        _ensure_soil_data_dir()
+        with open(RESEARCH_LOG_PATH, 'a') as f:
+            f.write(json.dumps(reading) + "\n")
+    except Exception as e:
+        print(f"[ResearchLog] Could not append reading: {e}")
+
 def _session_meta_path(session_id):
     return os.path.join(SOIL_DATA_DIR, f"session_{session_id}_meta.json")
 
@@ -2428,7 +2444,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/api/v1/market/crop-optimization',
             '/api/v1/vernacular/languages', '/api/languages',
             '/api/watering/decision', '/api/device/status', '/api/telemetry/live',
-            '/api/analysis-readings',
+            '/api/analysis-readings', '/api/research-log',
         }
         if path not in KNOWN_GET_API_ROUTES:
             self.send_response(404)
@@ -2496,6 +2512,33 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                     "start_time": ACTIVE_SESSION.start_time,
                     "readings": ACTIVE_SESSION.readings,
                 }
+        elif path == '/api/research-log':
+            # Unbounded, session-independent continuous log -- for research/archival
+            # purposes only. Unlike /api/analysis-readings above (which only ever
+            # reflects the currently active, capped 1-7 day AnalysisSession, and goes
+            # back to an empty list the moment a new one is started), this returns
+            # every reading ever posted to /api/sensor-reading, with no day cap and
+            # no "session" concept at all. Writes happen in _append_research_log();
+            # this branch is read-only.
+            readings = []
+            try:
+                if os.path.exists(RESEARCH_LOG_PATH):
+                    with open(RESEARCH_LOG_PATH, 'r') as f:
+                        for line in f:
+                            line = line.strip()
+                            if not line:
+                                continue
+                            try:
+                                readings.append(json.loads(line))
+                            except Exception:
+                                continue  # skip a corrupted line rather than fail the whole request
+            except Exception:
+                readings = []
+            res = {
+                "status": "OK" if readings else "EMPTY",
+                "count": len(readings),
+                "readings": readings,
+            }
         else:
             res = {
                 "system": "ASTRA Enterprise Agricultural Decision Engine",
@@ -2567,7 +2610,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             except ValueError as e:
                 self._send_json_error(400, str(e))
                 return
-            READINGS_30MIN.append({'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'ec_uscm': ec_uscm, 'timestamp': time.time()})
+            reading_record = {'moisture_pct': moisture, 'soil_temp_c': soil_temp, 'air_temp_c': air_temp, 'humidity_pct': humidity, 'ec_uscm': ec_uscm, 'timestamp': time.time()}
+            READINGS_30MIN.append(reading_record)
+            _append_research_log(reading_record)  # unbounded research log -- independent of ACTIVE_SESSION
             if ACTIVE_SESSION:
                 ACTIVE_SESSION.add_reading(moisture, soil_temp, air_temp, humidity, ec_uscm=ec_uscm)
             if payload.get('moisture_threshold_pct') is not None:
