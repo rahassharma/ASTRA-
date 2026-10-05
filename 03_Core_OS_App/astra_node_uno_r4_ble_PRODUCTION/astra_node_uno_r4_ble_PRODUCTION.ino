@@ -6,9 +6,9 @@
  *
  * Features:
  * - Sends LIVE sensor data via BLE every 1-2 seconds (continuous stream)
- * - Full sensor collection every 30 minutes (for real analysis)
+ * - Full sensor collection every 5 minutes, first one immediate at boot (for real analysis)
  * - Extended Kalman Filter for noise rejection
- * - Optional WiFi data logging: each 30-min snapshot can also be posted straight to
+ * - Optional WiFi data logging: each snapshot can also be posted straight to
  *   the backend's /api/sensor-reading over the internet (see ENABLE_WIFI_LOGGING
  *   below), so the analysis session keeps logging even when no phone is in BLE
  *   range. Relay control and the live dashboard stream stay BLE-only either way.
@@ -96,7 +96,7 @@ unsigned long lastLiveBLEPush = 0;
 // ============================================================================
 // NETWORK CONFIGURATION -- OPTIONAL WIFI DATA LOGGING
 // ============================================================================
-// Lets the board push its 30-minute snapshot straight to the ASTRA backend over the
+// Lets the board push its snapshot (every 5 min, first one immediately at boot) straight to the ASTRA backend over the
 // internet, so the analysis session keeps logging even when no phone is near enough
 // for BLE. Entirely separate from, and does not replace, the BLE path below: relay
 // control and the live 1-2s dashboard stream still require BLE and a nearby phone,
@@ -136,7 +136,7 @@ BLEFloatCharacteristic lightCharacteristic("12345678-1234-5678-1234-56781234567e
 // polled from the Render backend over the phone's own internet connection). BLE-only,
 // by design, even when ENABLE_WIFI_LOGGING is on below: pump control needs the low-
 // latency, no-AP-handshake link BLE gives for free. WiFi (when enabled) only ever makes
-// one outbound POST every 30 minutes to log a reading -- it never receives commands, so
+// one outbound POST every 5 minutes to log a reading -- it never receives commands, so
 // it can't and shouldn't drive the relay.
 BLEByteCharacteristic relayCharacteristic("12345678-1234-5678-1234-56781234567f",
                                            BLERead | BLEWrite | BLENotify);
@@ -411,7 +411,9 @@ float readEC(float currentSoilTemp) {
 // ============================================================================
 
 unsigned long lastSampleTime = 0;
-const unsigned long SAMPLE_INTERVAL_MS = 30 * 60 * 1000;  // 30 minutes
+bool firstSnapshotTaken = false;  // forces the very first snapshot to fire immediately at
+                                   // boot instead of waiting a full SAMPLE_INTERVAL_MS first
+const unsigned long SAMPLE_INTERVAL_MS = 5 * 60 * 1000;  // 5 minutes
 const unsigned long LIVE_PUSH_INTERVAL_MS = 1500;          // 1.5 seconds for live stream
 
 // ============================================================================
@@ -494,10 +496,10 @@ void pushLiveDataToBLE() {
 }
 
 // ============================================================================
-// WIFI DATA LOGGING (OPTIONAL) -- push the 30-min snapshot straight to the backend
+// WIFI DATA LOGGING (OPTIONAL) -- push the snapshot straight to the backend
 // ============================================================================
 // Separate from everything above: never touches BLE, the relay, or the crop profile.
-// Only runs if ENABLE_WIFI_LOGGING is true, and only at the same 30-minute cadence the
+// Only runs if ENABLE_WIFI_LOGGING is true, and only at the same cadence the
 // FULL SNAPSHOT block in loop() already samples at -- it reuses the exact reading
 // addToBuffer() just received, so the BLE-buffered snapshot and the WiFi-logged one
 // always agree. Posts to /api/sensor-reading, the same endpoint Core_UI.html itself
@@ -553,7 +555,7 @@ void connectWiFiIfEnabled() {
 // Sends one snapshot reading to /api/sensor-reading over HTTPS. Best-effort: on any
 // failure this logs a warning and returns -- it never retries in a tight loop and never
 // blocks for longer than WIFI_CONNECT_TIMEOUT_MS, so a bad network can cost at most a
-// few seconds once every 30 minutes, never hang the board.
+// few seconds once every 5 minutes, never hang the board.
 //
 // NOTE (verify on real hardware before relying on this at the exhibition): WiFiSSLClient
 // on the UNO R4's WiFiS3 core should validate Render's certificate against its bundled
@@ -660,7 +662,7 @@ void setup() {
 
   Serial.println("\nOK SYSTEM READY");
   Serial.println("   BLE: Live streaming mode (every 1-2 seconds)");
-  Serial.println("   Snapshots: Every 30 minutes");
+  Serial.println("   Snapshots: Every 5 minutes (first one immediately at boot)");
   Serial.println("   Target: 25 readings for analysis");
   Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- snapshots also posted to the backend directly"
                                    : "   WiFi logging: off (BLE-only, as always)");
@@ -768,11 +770,12 @@ void loop() {
     pushLiveDataToBLE();
   }
 
-  // ======== FULL SNAPSHOT (every 30 minutes) ========
-  if (currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS) {
+  // ======== FULL SNAPSHOT (every 5 minutes, first one immediately at boot) ========
+  if (!firstSnapshotTaken || (currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS)) {
     lastSampleTime = currentMillis;
+    firstSnapshotTaken = true;
 
-    Serial.println("\nSNAPSHOT: Taking 30-minute reading...");
+    Serial.println("\nSNAPSHOT: Taking reading...");
 
     float rawMoisture = readRawMoisturePercent();
     float ekfMoisture = execute_EKF(rawMoisture);
