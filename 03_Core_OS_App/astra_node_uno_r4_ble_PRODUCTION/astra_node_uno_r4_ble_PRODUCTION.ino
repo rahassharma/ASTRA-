@@ -8,7 +8,10 @@
  * - Sends LIVE sensor data via BLE every 1-2 seconds (continuous stream)
  * - Full sensor collection every 30 minutes (for real analysis)
  * - Extended Kalman Filter for noise rejection
- * - WiFi optional (for future backend upload)
+ * - Optional WiFi data logging: each 30-min snapshot can also be posted straight to
+ *   the backend's /api/sensor-reading over the internet (see ENABLE_WIFI_LOGGING
+ *   below), so the analysis session keeps logging even when no phone is in BLE
+ *   range. Relay control and the live dashboard stream stay BLE-only either way.
  * - BLE characteristics push live updates to HTML frontend
  *
  * Author: Rahas Sharma | ASTRA v2.0 | NCSC 2026-27
@@ -90,11 +93,23 @@ bool airTempIsFallback = false;
 unsigned long lastLiveBLEPush = 0;
 
 // ============================================================================
-// NETWORK CONFIGURATION
+// NETWORK CONFIGURATION -- OPTIONAL WIFI DATA LOGGING
 // ============================================================================
-
+// Lets the board push its 30-minute snapshot straight to the ASTRA backend over the
+// internet, so the analysis session keeps logging even when no phone is near enough
+// for BLE. Entirely separate from, and does not replace, the BLE path below: relay
+// control and the live 1-2s dashboard stream still require BLE and a nearby phone,
+// exactly as before. Fill in your real network below and flip ENABLE_WIFI_LOGGING to
+// true to turn this on; leave it false (default) to run exactly as this board always
+// has -- BLE-only, no WiFi involved at all.
+const bool ENABLE_WIFI_LOGGING = false;   // set true once ssid/password below are real
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
+const char* BACKEND_HOST = "astra-1-uf7q.onrender.com";  // same backend Core_UI.html already talks to
+const uint16_t BACKEND_PORT = 443;                       // HTTPS -- Render only serves TLS
+const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000;     // give up after this long so a
+                                                          // misconfigured/absent network can
+                                                          // never hang BLE/relay setup
 
 // ============================================================================
 // BLE GATT SERVER SETUP
@@ -117,10 +132,11 @@ BLEFloatCharacteristic lightCharacteristic("12345678-1234-5678-1234-56781234567e
 
 // Relay control -- WRITABLE from the browser (Core_UI.html's Web Bluetooth connection
 // writes 1/0 here to turn the pump relay on/off, based on WATERING_ENGINE's decision
-// polled from the Render backend over the phone's own internet connection). BLE-only:
-// no WiFi networking on this board at all, by design -- the field has no WiFi/internet
-// for the Arduino to use, and BLE doesn't compete with the phone's own connectivity the
-// way joining a WiFi AP would.
+// polled from the Render backend over the phone's own internet connection). BLE-only,
+// by design, even when ENABLE_WIFI_LOGGING is on below: pump control needs the low-
+// latency, no-AP-handshake link BLE gives for free. WiFi (when enabled) only ever makes
+// one outbound POST every 30 minutes to log a reading -- it never receives commands, so
+// it can't and shouldn't drive the relay.
 BLEByteCharacteristic relayCharacteristic("12345678-1234-5678-1234-56781234567f",
                                            BLERead | BLEWrite | BLENotify);
 
@@ -177,7 +193,7 @@ bool bleInitialized = false;
 #define PIN_SOIL_MOISTURE A0
 #define PIN_EC A1
 #define PIN_DS18B20 2
-#define PIN_DHT 3
+#define PIN_DHT 5
 #define PIN_RELAY 4
 
 // Set to true if your relay board is "active LOW" (energizes the relay when the signal
@@ -477,6 +493,105 @@ void pushLiveDataToBLE() {
 }
 
 // ============================================================================
+// WIFI DATA LOGGING (OPTIONAL) -- push the 30-min snapshot straight to the backend
+// ============================================================================
+// Separate from everything above: never touches BLE, the relay, or the crop profile.
+// Only runs if ENABLE_WIFI_LOGGING is true, and only at the same 30-minute cadence the
+// FULL SNAPSHOT block in loop() already samples at -- it reuses the exact reading
+// addToBuffer() just received, so the BLE-buffered snapshot and the WiFi-logged one
+// always agree. Posts to /api/sensor-reading, the same endpoint Core_UI.html itself
+// already calls when a phone is bridging BLE to the backend, so no new backend
+// ingestion logic was needed -- just this new sender.
+
+bool wifiLoggingReady = false;  // true once WiFi.begin() has actually succeeded
+
+void connectWiFiIfEnabled() {
+  if (!ENABLE_WIFI_LOGGING) {
+    Serial.println("[WIFI] Logging disabled (ENABLE_WIFI_LOGGING = false) -- BLE-only, as always.");
+    return;
+  }
+  Serial.print("[WIFI] Connecting to \"");
+  Serial.print(ssid);
+  Serial.println("\"...");
+  WiFi.begin(ssid, password);
+
+  unsigned long startAttempt = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - startAttempt) < WIFI_CONNECT_TIMEOUT_MS) {
+    delay(250);
+    Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiLoggingReady = true;
+    Serial.print("\n[WIFI] Connected. IP: ");
+    Serial.println(WiFi.localIP());
+  } else {
+    wifiLoggingReady = false;
+    Serial.println("\n[WIFI] WARN: could not connect within the timeout -- continuing BLE-only.");
+    Serial.println("[WIFI]       Check ssid/password above -- or this venue's WiFi may just be out of reach.");
+  }
+}
+
+// Sends one snapshot reading to /api/sensor-reading over HTTPS. Best-effort: on any
+// failure this logs a warning and returns -- it never retries in a tight loop and never
+// blocks for longer than WIFI_CONNECT_TIMEOUT_MS, so a bad network can cost at most a
+// few seconds once every 30 minutes, never hang the board.
+//
+// NOTE (verify on real hardware before relying on this at the exhibition): WiFiSSLClient
+// on the UNO R4's WiFiS3 core should validate Render's certificate against its bundled
+// root CA store, but this hasn't been run against real hardware here -- the very first
+// thing to test after flashing is whether client.connect() below actually succeeds.
+void pushReadingOverWiFi(const SoilReading &reading) {
+  if (!ENABLE_WIFI_LOGGING) return;
+
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[WIFI] Not connected -- retrying once before this snapshot's push...");
+    connectWiFiIfEnabled();
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("[WIFI] Still not connected -- skipping this snapshot's WiFi push (BLE snapshot already buffered).");
+      return;
+    }
+  }
+
+  StaticJsonDocument<256> doc;
+  doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
+  doc["soil_temp_c"] = serialized(String(reading.soil_temp_c, 2));
+  doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
+  doc["humidity_pct"] = serialized(String(reading.humidity_percent, 2));
+  doc["ec_uscm"] = serialized(String(reading.ec_uscm, 1));
+  String body;
+  serializeJson(doc, body);
+
+  WiFiSSLClient client;
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
+    Serial.println("[WIFI] WARN: could not reach backend over HTTPS -- skipping this snapshot's push.");
+    return;
+  }
+
+  client.println("POST /api/sensor-reading HTTP/1.1");
+  client.print("Host: ");
+  client.println(BACKEND_HOST);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: ");
+  client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+
+  // Read just enough of the response to log success/failure, then release the socket --
+  // the response body itself isn't needed, only the HTTP status line.
+  unsigned long waitStart = millis();
+  while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
+    delay(10);
+  }
+  String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
+  client.stop();
+
+  Serial.print("[WIFI] Snapshot pushed to /api/sensor-reading -> ");
+  Serial.println(statusLine);
+}
+
+// ============================================================================
 // SETUP
 // ============================================================================
 
@@ -523,10 +638,15 @@ void setup() {
   float initialReading = readRawMoisturePercent();
   ekf_x_hat = initialReading;
 
+  connectWiFiIfEnabled();  // optional -- never blocks longer than WIFI_CONNECT_TIMEOUT_MS
+
   Serial.println("\nOK SYSTEM READY");
   Serial.println("   BLE: Live streaming mode (every 1-2 seconds)");
   Serial.println("   Snapshots: Every 30 minutes");
-  Serial.println("   Target: 25 readings for analysis\n");
+  Serial.println("   Target: 25 readings for analysis");
+  Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- snapshots also posted to the backend directly"
+                                   : "   WiFi logging: off (BLE-only, as always)");
+  Serial.println();
 }
 
 // ============================================================================
@@ -672,6 +792,7 @@ void loop() {
     };
 
     addToBuffer(reading);
+    pushReadingOverWiFi(reading);  // optional -- no-op unless ENABLE_WIFI_LOGGING is true
 
     // Build JSON for snapshot
     Serial.print("{\"node_id\":\"ASTRA-UNO-R4-01\",");

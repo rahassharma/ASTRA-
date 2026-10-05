@@ -2353,6 +2353,24 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             self.wfile.write(html_content.encode('utf-8'))
             return
 
+        # ── Remote monitor: a standalone, BLE-free page served from this same backend ──
+        # so it's reachable at the real production URL (e.g. .../monitor) over plain
+        # internet, same-origin, no CORS needed. It polls /api/analysis-status and the
+        # new /api/analysis-readings above instead of talking to the Arduino at all.
+        if path == '/monitor' or path == '/monitor.html':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self._set_cors_headers()
+            self.end_headers()
+            import os
+            try:
+                with open(os.path.join(os.path.dirname(__file__), 'remote_monitor.html'), 'r', encoding='utf-8') as f:
+                    html_content = f.read()
+            except Exception:
+                html_content = "<html><body><h1>ASTRA Remote Monitor not found</h1></body></html>"
+            self.wfile.write(html_content.encode('utf-8'))
+            return
+
         if path.startswith('/lang/') and path.endswith('.json'):
             import os
             filepath = os.path.join(os.path.dirname(__file__), path.lstrip('/'))
@@ -2410,6 +2428,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/api/v1/market/crop-optimization',
             '/api/v1/vernacular/languages', '/api/languages',
             '/api/watering/decision', '/api/device/status', '/api/telemetry/live',
+            '/api/analysis-readings',
         }
         if path not in KNOWN_GET_API_ROUTES:
             self.send_response(404)
@@ -2461,6 +2480,22 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 stale = (st["last_reading_age_seconds"] is not None and st["last_reading_age_seconds"] > 120)
                 res = {"connected": True, "stale": stale, "reading": st["last_reading"],
                        "last_reading_age_seconds": st["last_reading_age_seconds"]}
+        elif path == '/api/analysis-readings':
+            # Full raw time series for the active analysis session -- get_summary()
+            # above only ever returns aggregated stats (averages/ranges); nothing
+            # previously exposed the actual per-reading log a history table, chart,
+            # or PDF/XLSX export needs. Read-only, no new persistence.
+            if ACTIVE_SESSION is None:
+                res = {"status": "NO_SESSION", "message": "No analysis session active", "readings": []}
+            else:
+                res = {
+                    "status": "OK",
+                    "session_id": ACTIVE_SESSION.session_id,
+                    "target_days": ACTIVE_SESSION.target_days,
+                    "target_readings": ACTIVE_SESSION.target_readings,
+                    "start_time": ACTIVE_SESSION.start_time,
+                    "readings": ACTIVE_SESSION.readings,
+                }
         else:
             res = {
                 "system": "ASTRA Enterprise Agricultural Decision Engine",
