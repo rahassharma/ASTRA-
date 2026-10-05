@@ -24,6 +24,7 @@
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <WiFiS3.h>
+#include "arduino_secrets.h"  // SECRET_SSID / SECRET_PASS -- gitignored, not in git history
 #include <ArduinoBLE.h>
 #include <time.h>
 #include <Wire.h>
@@ -102,9 +103,9 @@ unsigned long lastLiveBLEPush = 0;
 // exactly as before. Fill in your real network below and flip ENABLE_WIFI_LOGGING to
 // true to turn this on; leave it false (default) to run exactly as this board always
 // has -- BLE-only, no WiFi involved at all.
-const bool ENABLE_WIFI_LOGGING = false;   // set true once ssid/password below are real
-const char* ssid = "YOUR_WIFI_SSID";
-const char* password = "YOUR_WIFI_PASSWORD";
+const bool ENABLE_WIFI_LOGGING = true;   // set true once ssid/password below are real
+const char* ssid = SECRET_SSID;        // defined in arduino_secrets.h (gitignored)
+const char* password = SECRET_PASS;    // defined in arduino_secrets.h (gitignored)
 const char* BACKEND_HOST = "astra-1-uf7q.onrender.com";  // same backend Core_UI.html already talks to
 const uint16_t BACKEND_PORT = 443;                       // HTTPS -- Render only serves TLS
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000;     // give up after this long so a

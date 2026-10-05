@@ -31,3 +31,6 @@ app/app/.idea/
 _to_delete*
 _tmp_*
 _scratch*
+
+# --- Arduino real Wi-Fi credentials: never commit ---
+arduino_secrets.h
