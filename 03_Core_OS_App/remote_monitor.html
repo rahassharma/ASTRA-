@@ -151,7 +151,7 @@
   <div class="horizon"></div>
   <p class="kicker">ASTRA &middot; SoilSense</p>
   <h1>Remote Monitor</h1>
-  <p class="subtitle">Reads the live analysis session straight from the ASTRA backend over the internet &mdash; no app, no Bluetooth, no need to be anywhere near the field unit. Works from this page alone, anywhere you have a connection.</p>
+  <p class="subtitle">A continuous, session-independent research log straight from the ASTRA backend over the internet &mdash; no app, no Bluetooth, no need to be anywhere near the field unit. Unlike the farmer-facing 1&ndash;7 day analysis session, this never ends: every reading the node has ever sent is here, for as long as logging keeps running.</p>
 
   <div class="topbar">
     <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
@@ -159,14 +159,15 @@
     <div class="actions no-print">
       <button class="btn" id="refreshBtn">Refresh now</button>
       <button class="btn" id="printBtn">Print / Save as PDF</button>
-      <button class="btn primary" id="xlsxBtn">Save as XLSX</button>
+      <button class="btn primary" id="xlsxRawBtn">Save Raw (XLSX)</button>
+      <button class="btn primary" id="xlsxAvgBtn">Save Averages (XLSX)</button>
     </div>
   </div>
 
   <div id="emptyState" class="empty" style="display:none;">
-    <h3>No analysis session is running right now</h3>
-    <p>Start one from the SoilSense app's dashboard (the "Start Analysis" control), or if your node has WiFi logging enabled, make sure <code>ENABLE_WIFI_LOGGING</code> is set to <code>true</code> and it has rejoined your network.</p>
-    <p>Once a session is active, every 30-minute reading &mdash; whether relayed by a nearby phone over BLE or pushed directly by the node over WiFi &mdash; shows up here automatically.</p>
+    <h3>No readings logged yet</h3>
+    <p>This page reads an unbounded research log &mdash; every reading ever posted to the backend's <code>/api/sensor-reading</code>, independent of the farmer-facing 1&ndash;7 day analysis session (that one resets each time someone starts a new run; this one never does).</p>
+    <p>It starts filling in as soon as a phone bridges one BLE reading through the main app, or the node's own WiFi logging (<code>ENABLE_WIFI_LOGGING</code>) pushes one directly &mdash; whichever happens first.</p>
   </div>
 
   <div id="content" style="display:none;">
@@ -202,7 +203,7 @@
     </div>
 
     <h2>Full reading log</h2>
-    <p class="chart-hint">Every reading this session has collected, oldest first. This is what Print/PDF and Save as XLSX export.</p>
+    <p class="chart-hint">Every reading ever logged, oldest first &mdash; this is the raw time series "Save Raw (XLSX)" exports. "Save Averages (XLSX)" exports one row per calendar day instead, plus an all-time row.</p>
     <div class="tablewrap">
       <table id="readingsTable">
         <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Moisture %</th><th>Soil &deg;C</th><th>Air &deg;C</th><th>Humidity %</th><th>EC &micro;S/cm</th></tr></thead>
@@ -211,7 +212,7 @@
     </div>
   </div>
 
-  <footer>ASTRA &middot; Remote Monitor &middot; <span id="sourceText">astra-1-uf7q.onrender.com</span> &middot; polls every 30s</footer>
+  <footer>ASTRA &middot; Remote Monitor &middot; continuous research log (not the bounded analysis session) &middot; <span id="sourceText">astra-1-uf7q.onrender.com</span> &middot; polls every 30s</footer>
 </div>
 
 <script>
@@ -220,7 +221,6 @@
   var BACKEND_BASE = "https://astra-1-uf7q.onrender.com";
   var POLL_MS = 30000;
   var latestReadings = [];
-  var latestSummary = null;
 
   function el(id){ return document.getElementById(id); }
   function fmt(n, d){ if (n === null || n === undefined || isNaN(n)) return "–"; return Number(n).toFixed(d === undefined ? 1 : d); }
@@ -231,44 +231,75 @@
     el("connText").textContent = text;
   }
 
-  async function fetchStatus(){
-    var res = await fetch(BACKEND_BASE + "/api/analysis-status", {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"
-    });
-    if (!res.ok) throw new Error("status " + res.status);
-    return res.json();
-  }
-  async function fetchReadings(){
-    var res = await fetch(BACKEND_BASE + "/api/analysis-readings");
+  async function fetchResearchLog(){
+    var res = await fetch(BACKEND_BASE + "/api/research-log");
     if (!res.ok) throw new Error("status " + res.status);
     return res.json();
   }
 
-  function renderSummary(status){
+  function mean(values){
+    var vals = values.filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
+    if (!vals.length) return null;
+    return vals.reduce(function(a,b){ return a+b; }, 0) / vals.length;
+  }
+  function rangeStr(values, d){
+    var vals = values.filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
+    if (!vals.length) return "–";
+    return fmt(Math.min.apply(null, vals), d) + "–" + fmt(Math.max.apply(null, vals), d);
+  }
+
+  // All stats computed client-side from the raw log -- this page has no "session"
+  // of its own to ask a server for aggregates, by design (see subtitle/footer).
+  function computeSummary(readings){
+    var moisture = readings.map(function(r){ return r.moisture_pct; });
+    var soilT = readings.map(function(r){ return r.soil_temp_c; });
+    var airT = readings.map(function(r){ return r.air_temp_c; });
+    var hum = readings.map(function(r){ return r.humidity_pct; });
+    var ec = readings.map(function(r){ return r.ec_uscm; });
+    var ecCount = ec.filter(function(v){ return v !== null && v !== undefined; }).length;
+
+    // Simple trend heuristic: average moisture over the most recent ~20% of
+    // readings vs. everything before that. Not the EKF-backed trend the bounded
+    // analysis session computes server-side -- this page doesn't have access to
+    // that, and says so by labeling it plainly rather than borrowing its wording.
+    var n = readings.length;
+    var splitAt = Math.max(1, Math.floor(n * 0.8));
+    var earlierAvg = mean(moisture.slice(0, splitAt));
+    var recentAvg = mean(moisture.slice(splitAt));
+    var trend = (earlierAvg !== null && recentAvg !== null && recentAvg < earlierAvg) ? "DRYING" : "WETTING";
+
+    return {
+      count: n, firstTs: readings[0].timestamp, lastTs: readings[n-1].timestamp,
+      avgMoisture: mean(moisture), rangeMoisture: rangeStr(moisture, 1),
+      avgSoilT: mean(soilT), rangeSoilT: rangeStr(soilT, 1),
+      avgAirT: mean(airT), rangeAirT: rangeStr(airT, 1),
+      avgHum: mean(hum), rangeHum: rangeStr(hum, 1),
+      avgEc: ecCount ? mean(ec) : null, rangeEc: ecCount ? rangeStr(ec, 0) : null, ecCount: ecCount,
+      trend: trend
+    };
+  }
+
+  function renderSummary(readings){
     var grid = el("statGrid");
-    if (!status || status.status === "NO_SESSION" || !status.soil_conditions){
-      grid.innerHTML = "";
-      return;
-    }
-    var sc = status.soil_conditions;
-    var relClass = status.reliability === "HIGH" ? "ok" : (status.reliability === "MEDIUM" ? "med" : "low");
-    var trendLabel = sc.trend === "DRYING" ? "Drying" : "Wetting";
+    var s = computeSummary(readings);
+    var firstD = fmtDate(s.firstTs), lastD = fmtDate(s.lastTs);
     var tiles = [
-      ["Progress", fmt(status.progress_percent, 0) + "%", status.readings_collected + " / " + status.target_readings + " readings"],
-      ["Days analyzed", fmt(status.days_analyzed, 2), ""],
-      ["Avg moisture", fmt(sc.avg_moisture_pct, 1) + "%", sc.moisture_range],
-      ["Avg soil temp", fmt(sc.avg_soil_temp_c, 1) + "°C", sc.soil_temp_range],
-      ["Avg air temp", fmt(sc.avg_air_temp_c, 1) + "°C", sc.air_temp_range],
-      ["Avg humidity", fmt(sc.avg_humidity_pct, 1) + "%", sc.humidity_range]
+      ["Readings logged", String(s.count), "every 30 min, continuous"],
+      ["Logging since", firstD.date, firstD.time],
+      ["Last reading", lastD.date, lastD.time],
+      ["Avg moisture", fmt(s.avgMoisture, 1) + "%", s.rangeMoisture + "%"],
+      ["Avg soil temp", fmt(s.avgSoilT, 1) + "°C", s.rangeSoilT + "°C"],
+      ["Avg air temp", fmt(s.avgAirT, 1) + "°C", s.rangeAirT + "°C"],
+      ["Avg humidity", fmt(s.avgHum, 1) + "%", s.rangeHum + "%"]
     ];
-    if (sc.avg_ec_uscm !== undefined && sc.avg_ec_uscm !== null){
-      tiles.push(["Avg EC", fmt(sc.avg_ec_uscm, 0) + " µS/cm", sc.ec_range]);
+    if (s.ecCount){
+      tiles.push(["Avg EC", fmt(s.avgEc, 0) + " µS/cm", s.rangeEc + " µS/cm"]);
     }
     var html = tiles.map(function(t){
       return '<div class="stat"><div class="label">' + t[0] + '</div><div class="value">' + t[1] + '</div>' +
              (t[2] ? '<div class="range">' + t[2] + '</div>' : '') + '</div>';
     }).join("");
-    html += '<div class="stat"><div class="label">Reliability</div><div class="value"><span class="badge ' + relClass + '">' + status.reliability + '</span></div><div class="range">' + trendLabel + '</div></div>';
+    html += '<div class="stat"><div class="label">Trend</div><div class="value"><span class="badge low">' + (s.trend === "DRYING" ? "Drying" : "Wetting") + '</span></div><div class="range">recent vs. earlier readings</div></div>';
     grid.innerHTML = html;
   }
 
@@ -390,23 +421,21 @@
     }, 8000);
     try {
       setConn("stale", "Checking…");
-      var status = await fetchStatus();
-      var readingsRes = await fetchReadings();
+      var logRes = await fetchResearchLog();
       clearTimeout(slowHintTimer);
-      latestSummary = status;
-      latestReadings = (readingsRes && readingsRes.readings) || [];
+      latestReadings = (logRes && logRes.readings) || [];
 
-      if (!status || status.status === "NO_SESSION"){
+      if (!latestReadings.length){
         el("emptyState").style.display = "";
         el("content").style.display = "none";
-        setConn("stale", "Online — no active session");
+        setConn("stale", "Online — no readings logged yet");
       } else {
         el("emptyState").style.display = "none";
         el("content").style.display = "";
-        renderSummary(status);
+        renderSummary(latestReadings);
         renderCharts(latestReadings);
         renderTable(latestReadings);
-        setConn("live", "Online — session " + (status.session_id || readingsRes.session_id || ""));
+        setConn("live", "Online — " + latestReadings.length + " readings logged");
       }
       el("updatedText").textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
     } catch (e){
@@ -415,15 +444,11 @@
     }
   }
 
-  el("refreshBtn").addEventListener("click", function(){ refresh(true); });
-  el("printBtn").addEventListener("click", function(){ window.print(); });
-  el("xlsxBtn").addEventListener("click", function(){
-    if (typeof XLSX === "undefined"){
-      alert("The spreadsheet library hasn't finished loading (or couldn't load) -- check your internet connection and try again in a moment.");
-      return;
-    }
-    if (!latestReadings.length){ alert("No readings to export yet."); return; }
-    var rows = latestReadings.map(function(r, i){
+  function round1(v){ return (v === null || v === undefined || isNaN(v)) ? "" : Math.round(v*10)/10; }
+  function roundEc(v){ return (v === null || v === undefined || isNaN(v)) ? "" : Math.round(v); }
+
+  function buildRawRows(readings){
+    return readings.map(function(r, i){
       var dt = fmtDate(r.timestamp);
       return {
         "#": i+1, "Date": dt.date, "Time": dt.time,
@@ -431,13 +456,72 @@
         "Humidity %": r.humidity_pct, "EC uS/cm": (r.ec_uscm === null || r.ec_uscm === undefined) ? "" : r.ec_uscm
       };
     });
+  }
+
+  // One row per calendar day (local time, same locale as the table/charts use),
+  // plus a final all-time row -- this is the "research" view: trends over days,
+  // not individual 30-minute readings.
+  function buildDailyAverageRows(readings){
+    var byDay = {};
+    var order = [];
+    readings.forEach(function(r){
+      var d = new Date(r.timestamp * 1000);
+      var key = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+      if (!byDay[key]){ byDay[key] = []; order.push(key); }
+      byDay[key].push(r);
+    });
+    var rows = order.map(function(key){
+      var group = byDay[key];
+      var dt = fmtDate(group[0].timestamp);
+      return {
+        "Date": dt.date,
+        "Avg Moisture %": round1(mean(group.map(function(r){ return r.moisture_pct; }))),
+        "Avg Soil Temp C": round1(mean(group.map(function(r){ return r.soil_temp_c; }))),
+        "Avg Air Temp C": round1(mean(group.map(function(r){ return r.air_temp_c; }))),
+        "Avg Humidity %": round1(mean(group.map(function(r){ return r.humidity_pct; }))),
+        "Avg EC uS/cm": roundEc(mean(group.map(function(r){ return r.ec_uscm; }))),
+        "Readings": group.length
+      };
+    });
+    rows.push({
+      "Date": "ALL-TIME AVERAGE",
+      "Avg Moisture %": round1(mean(readings.map(function(r){ return r.moisture_pct; }))),
+      "Avg Soil Temp C": round1(mean(readings.map(function(r){ return r.soil_temp_c; }))),
+      "Avg Air Temp C": round1(mean(readings.map(function(r){ return r.air_temp_c; }))),
+      "Avg Humidity %": round1(mean(readings.map(function(r){ return r.humidity_pct; }))),
+      "Avg EC uS/cm": roundEc(mean(readings.map(function(r){ return r.ec_uscm; }))),
+      "Readings": readings.length
+    });
+    return rows;
+  }
+
+  function exportXLSX(kind){
+    if (typeof XLSX === "undefined"){
+      alert("The spreadsheet library hasn't finished loading (or couldn't load) -- check your internet connection and try again in a moment.");
+      return;
+    }
+    if (!latestReadings.length){ alert("No readings to export yet."); return; }
+    var rows, sheetName, tag, colWidths;
+    if (kind === "raw"){
+      rows = buildRawRows(latestReadings);
+      sheetName = "Raw Readings"; tag = "raw";
+      colWidths = [{wch:4},{wch:12},{wch:8},{wch:11},{wch:11},{wch:10},{wch:12},{wch:11}];
+    } else {
+      rows = buildDailyAverageRows(latestReadings);
+      sheetName = "Daily Averages"; tag = "averages";
+      colWidths = [{wch:18},{wch:14},{wch:14},{wch:13},{wch:14},{wch:14},{wch:10}];
+    }
     var ws = XLSX.utils.json_to_sheet(rows);
-    ws["!cols"] = [{wch:4},{wch:12},{wch:8},{wch:11},{wch:11},{wch:10},{wch:12},{wch:11}];
+    ws["!cols"] = colWidths;
     var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "ASTRA Readings");
-    var sid = (latestSummary && latestSummary.session_id) || "session";
-    XLSX.writeFile(wb, "astra_" + sid + ".xlsx");
-  });
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    XLSX.utils.writeFile(wb, "astra_research_log_" + tag + ".xlsx");
+  }
+
+  el("refreshBtn").addEventListener("click", function(){ refresh(true); });
+  el("printBtn").addEventListener("click", function(){ window.print(); });
+  el("xlsxRawBtn").addEventListener("click", function(){ exportXLSX("raw"); });
+  el("xlsxAvgBtn").addEventListener("click", function(){ exportXLSX("average"); });
 
   refresh(false);
   setInterval(function(){ refresh(false); }, POLL_MS);
