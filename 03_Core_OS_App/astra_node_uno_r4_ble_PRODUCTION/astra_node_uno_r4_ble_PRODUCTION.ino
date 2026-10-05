@@ -523,9 +523,26 @@ void connectWiFiIfEnabled() {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    wifiLoggingReady = true;
-    Serial.print("\n[WIFI] Connected. IP: ");
-    Serial.println(WiFi.localIP());
+    // WL_CONNECTED only means the radio associated with the router (L2) -- on this
+    // board's WiFiS3 core the DHCP lease (L3) can take a moment longer to land, so
+    // localIP() can still read 0.0.0.0 right after status flips to WL_CONNECTED.
+    // Wait for a real address before declaring success, so we never log "Connected"
+    // while the board actually has no usable IP yet.
+    unsigned long ipWaitStart = millis();
+    while (WiFi.localIP() == IPAddress(0, 0, 0, 0) && (millis() - ipWaitStart) < 5000) {
+      delay(200);
+      Serial.print(".");
+    }
+
+    if (WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+      wifiLoggingReady = true;
+      Serial.print("\n[WIFI] Connected. IP: ");
+      Serial.println(WiFi.localIP());
+    } else {
+      wifiLoggingReady = false;
+      Serial.println("\n[WIFI] WARN: associated to the network but never got an IP (DHCP didn't complete) -- continuing BLE-only.");
+      Serial.println("[WIFI]       Try power-cycling the router or the board, or check the router's DHCP client list/lease count.");
+    }
   } else {
     wifiLoggingReady = false;
     Serial.println("\n[WIFI] WARN: could not connect within the timeout -- continuing BLE-only.");
@@ -545,10 +562,10 @@ void connectWiFiIfEnabled() {
 void pushReadingOverWiFi(const SoilReading &reading) {
   if (!ENABLE_WIFI_LOGGING) return;
 
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
     Serial.println("[WIFI] Not connected -- retrying once before this snapshot's push...");
     connectWiFiIfEnabled();
-    if (WiFi.status() != WL_CONNECTED) {
+    if (!wifiLoggingReady) {
       Serial.println("[WIFI] Still not connected -- skipping this snapshot's WiFi push (BLE snapshot already buffered).");
       return;
     }
