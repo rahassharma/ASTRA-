@@ -381,10 +381,18 @@
   }
 
   async function refresh(manual){
+    // Render's free tier spins the backend down after ~15 min idle; the first
+    // request after that can take up to a minute to get a response while it wakes
+    // back up. Rather than leave a bare "Checking…" sitting there the whole time
+    // (which reads as stuck/broken), say so once it's been a few seconds.
+    var slowHintTimer = setTimeout(function(){
+      setConn("stale", "Still checking… (backend sleeps when idle, can take up to a minute to wake up)");
+    }, 8000);
     try {
       setConn("stale", "Checking…");
       var status = await fetchStatus();
       var readingsRes = await fetchReadings();
+      clearTimeout(slowHintTimer);
       latestSummary = status;
       latestReadings = (readingsRes && readingsRes.readings) || [];
 
@@ -402,6 +410,7 @@
       }
       el("updatedText").textContent = "Updated " + new Date().toLocaleTimeString("en-IN");
     } catch (e){
+      clearTimeout(slowHintTimer);
       setConn("down", "Can't reach the backend (" + e.message + ")");
     }
   }
