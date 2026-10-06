@@ -413,7 +413,7 @@ float readEC(float currentSoilTemp) {
 unsigned long lastSampleTime = 0;
 bool firstSnapshotTaken = false;  // forces the very first snapshot to fire immediately at
                                    // boot instead of waiting a full SAMPLE_INTERVAL_MS first
-const unsigned long SAMPLE_INTERVAL_MS = 5 * 60 * 1000;  // 5 minutes
+const unsigned long SAMPLE_INTERVAL_MS = 30 * 1000;  // TEMP FOR DIAGNOSIS -- was 5 * 60 * 1000 (5 minutes), Claude will revert this after the test
 const unsigned long LIVE_PUSH_INTERVAL_MS = 1500;          // 1.5 seconds for live stream
 
 // ============================================================================
