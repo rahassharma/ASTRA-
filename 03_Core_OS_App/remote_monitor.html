@@ -2,112 +2,124 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  /* SoilSense theme -- same tokens as the project reports, so this page reads as part of
-     the same product. Chart series colors are NOT the brand accents: the dataviz skill's
-     validator fails clay/moss/water as chart marks (chroma floor / CVD), so series colors
-     come from the skill's own validated reference categorical palette instead, chosen and
-     paired adjacent-in-order per its documented adjacent-pairlist guarantee. Brand accents
-     stay for page chrome (surfaces, borders, headings) only. */
+  /* Restyled to match decision_validator.html's dark card-grid dashboard (pill nav bar,
+     dark cards, lime/cyan/amber accents, soft glow orbs) so the two pages read as the same
+     product. Token NAMES are unchanged from the previous SoilSense theme on purpose --
+     --accent, --water, --clay, --crit/--high/--med/--low/--ok (+_bg) are all still here,
+     just repointed to the new palette -- so every existing rule below (buttons, badges,
+     dots, dropdown, table, empty state) re-themes correctly without being rewritten. Chart
+     series colors (--s-*) are carried forward UNCHANGED from this file's own prior dark-mode
+     values (already tuned/validated against a dark surface) -- only the neutral chart chrome
+     (--chart-surface/--chart-grid/--chart-axis) was adjusted to match the new card color, so
+     series identity/CVD separation isn't put at risk by a cosmetic rewrite.
+     Fixed dark theme now (no light variant, no prefers-color-scheme toggle) to match
+     decision_validator.html's second pass, which is itself fixed-dark for the same reason:
+     the "glass/glow on dark" look has no light-mode equivalent worth building.
+     A @media print block further down overrides these back to a plain light/paper palette
+     -- "Print / Save as PDF" would otherwise waste toner printing a near-black page, which
+     the old light-by-default theme never had to account for. */
   :root{
-    --bg:#eef0e7; --surface:#fbfaf4; --ink:#201a12; --ink-dim:#6e6354;
-    --line:#ddd6c2; --accent:#1f8a53; --accent-soft:#e2efe2;
-    --water:#2f6fe0; --water-soft:#e4ecfb; --clay:#9a6b3c;
-    --mono-bg:#201a12; --mono-fg:#ece6d8;
-    --crit:#9a3324; --crit-bg:#f7e2dd;
-    --high:#a5690f; --high-bg:#f8ecd6;
-    --med:#8a6a07;  --med-bg:#f5edd2;
-    --low:#4a5660;  --low-bg:#e4e8ea;
-    --ok:#1f8a53;   --ok-bg:#e2efe2;
-    --font-display:'Spectral', Georgia, 'Times New Roman', serif;
-    --font-body:'Spectral', Georgia, serif;
+    --bg:#07070a; --surface:#131318; --surface-2:#1b1b21; --ink:#f5f5f7; --ink-dim:rgba(245,245,247,.58);
+    --line:rgba(255,255,255,.08); --accent:#a3e635; --accent-ink:#0d1403; --accent-soft:rgba(163,230,53,.12);
+    --water:#22d3ee; --clay:#f5a524;
+    --mono-bg:#030304; --mono-fg:#f5f5f7;
+    --crit:#fb7185; --crit-bg:rgba(251,113,133,.12);
+    --high:#f5a524; --high-bg:rgba(245,165,36,.12);
+    --med:#f5a524;  --med-bg:rgba(245,165,36,.12);
+    --low:#9a9aa3;  --low-bg:#1b1b21;
+    --ok:#a3e635;   --ok-bg:rgba(163,230,53,.12);
+    --font-display:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-body:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     --font-mono:'IBM Plex Mono', 'SF Mono', Consolas, monospace;
-    /* chart series -- validated via dataviz skill's validate_palette.js against this
-       file's own --surface (light) below */
-    --s-moisture:#2a78d6; --s-humidity:#eb6834;
-    --s-soiltemp:#1baf7a; --s-airtemp:#eda100;
-    --s-ec:#008300;
-    --chart-surface:#fbfaf4; --chart-grid:#e1e0d9; --chart-axis:#c3c2b7;
-  }
-  @media (prefers-color-scheme: dark){
-    :root:not([data-theme="light"]){
-      --bg:#15120c; --surface:#1e1810; --ink:#ece6d8; --ink-dim:#aa9d87;
-      --line:#372e1f; --accent:#5fd08f; --accent-soft:#1c2b1f;
-      --water:#6fa0ff; --water-soft:#1a2436; --clay:#c99257;
-      --mono-bg:#0d0b07; --mono-fg:#ece6d8;
-      --crit:#e2795f; --crit-bg:#3a2420;
-      --high:#d9a24b; --high-bg:#3a2f18;
-      --med:#e0b84a;  --med-bg:#332a12;
-      --low:#9aa7b0;  --low-bg:#242a2d;
-      --ok:#5fd08f;   --ok-bg:#1c2b1f;
-      color-scheme: dark;
-      --s-moisture:#3987e5; --s-humidity:#d95926;
-      --s-soiltemp:#199e70; --s-airtemp:#c98500;
-      --s-ec:#008300;
-      --chart-surface:#1e1810; --chart-grid:#2c2c2a; --chart-axis:#383835;
-    }
-  }
-  :root[data-theme="dark"]{
-    --bg:#15120c; --surface:#1e1810; --ink:#ece6d8; --ink-dim:#aa9d87;
-    --line:#372e1f; --accent:#5fd08f; --accent-soft:#1c2b1f;
-    --water:#6fa0ff; --water-soft:#1a2436; --clay:#c99257;
-    --mono-bg:#0d0b07; --mono-fg:#ece6d8;
-    --crit:#e2795f; --crit-bg:#3a2420;
-    --high:#d9a24b; --high-bg:#3a2f18;
-    --med:#e0b84a;  --med-bg:#332a12;
-    --low:#9aa7b0;  --low-bg:#242a2d;
-    --ok:#5fd08f;   --ok-bg:#1c2b1f;
-    color-scheme: dark;
+    /* chart series -- unchanged hex values, see note above */
     --s-moisture:#3987e5; --s-humidity:#d95926;
     --s-soiltemp:#199e70; --s-airtemp:#c98500;
-    --s-ec:#008300;
-    --chart-surface:#1e1810; --chart-grid:#2c2c2a; --chart-axis:#383835;
+    --s-ec:#008300; --s-light:#a78bfa;
+    --chart-surface:#131318; --chart-grid:#242429; --chart-axis:#34343a;
+    color-scheme: dark;
   }
 
   *{box-sizing:border-box}
-  body{background:var(--bg); color:var(--ink); font-family:var(--font-body); margin:0; padding-inline:20px; padding-block:32px;}
-  .wrap{max-width:900px; margin:0 auto;}
+  html{background:var(--bg);}
+  body{background:var(--bg); color:var(--ink); font-family:var(--font-body); margin:0; padding-inline:20px; padding-block:28px;
+    position:relative; overflow-x:hidden; min-height:100vh;}
+  .wrap{max-width:1040px; margin:0 auto; position:relative; z-index:1;}
 
-  .horizon{height:7px; border-radius:4px; margin:0 0 22px;
+  /* ---- glow orbs, same recipe as decision_validator.html ---- */
+  .glow{position:fixed; border-radius:50%; filter:blur(95px); pointer-events:none; z-index:0;}
+  .glow-lime{width:520px; height:520px; top:-170px; left:-170px;
+    background:radial-gradient(circle at 40% 40%, rgba(163,230,53,.45), rgba(163,230,53,0) 70%);}
+  .glow-rose{width:560px; height:560px; bottom:-200px; right:-200px;
+    background:radial-gradient(circle at 60% 60%, rgba(251,113,133,.35), rgba(251,113,133,0) 70%);}
+
+  /* ---- pill-shaped segmented top nav, matching decision_validator.html ---- */
+  .topnav{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:8px 10px 8px 8px; margin-bottom:22px;}
+  .nav-left{display:flex; align-items:center; gap:10px;}
+  .nav-logo{width:36px; height:36px; border-radius:50%; background:var(--surface-2); color:var(--ink);
+    display:flex; align-items:center; justify-content:center; flex:none;}
+  .nav-tabs{display:flex; gap:2px; background:var(--surface-2); border-radius:999px; padding:4px; overflow-x:auto;}
+  .nav-tab{padding:8px 15px; border-radius:999px; font-family:var(--font-mono); font-size:12px; font-weight:600;
+    color:var(--ink-dim); text-decoration:none; white-space:nowrap;}
+  .nav-tab.active{background:var(--ink); color:#07070a;}
+  .nav-right{font-family:var(--font-mono); font-size:11px; color:var(--ink-dim);}
+
+  .horizon{height:5px; border-radius:4px; margin:0 0 18px;
     background:linear-gradient(90deg, var(--clay) 0%, var(--clay) 30%, var(--accent) 30%, var(--accent) 65%, var(--water) 65%, var(--water) 100%);
-    opacity:.55;}
+    opacity:.7;}
 
   .kicker{font-family:var(--font-mono); font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin:0 0 8px;}
-  h1{font-family:var(--font-display); font-weight:600; font-size:clamp(26px,4.5vw,36px); line-height:1.15; margin:0 0 6px;}
+  h1{font-family:var(--font-display); font-weight:700; font-size:clamp(26px,4.5vw,36px); line-height:1.15; margin:0 0 6px; letter-spacing:-0.01em;}
   .subtitle{color:var(--ink-dim); font-size:15px; margin:0 0 20px; max-width:62ch; line-height:1.55;}
 
-  .topbar{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;
-    border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding-block:12px; margin-bottom:22px;}
+  .navigation-links{margin-bottom:18px; font-family:var(--font-mono); font-size:13px;}
+  .navigation-links a{color:var(--accent); text-decoration:none; border-bottom:1px solid var(--accent-soft);}
+  .navigation-links a:hover{border-bottom-color:var(--accent);}
+
+  .toolbar-card{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;
+    background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:14px 16px; margin-bottom:22px;}
   .pill{display:inline-flex; align-items:center; gap:7px; font-family:var(--font-mono); font-size:12px; color:var(--ink-dim);}
   .dot{width:8px; height:8px; border-radius:50%; background:var(--low); flex:none;}
   .dot.live{background:var(--ok); box-shadow:0 0 0 3px var(--ok-bg);}
   .dot.stale{background:var(--high); box-shadow:0 0 0 3px var(--high-bg);}
   .dot.down{background:var(--crit); box-shadow:0 0 0 3px var(--crit-bg);}
+  .conn-group{display:flex; align-items:center; gap:14px; flex-wrap:wrap;}
   .actions{display:flex; gap:10px; flex-wrap:wrap;}
-  button.btn{font-family:var(--font-mono); font-size:12.5px; font-weight:600; letter-spacing:.02em;
-    background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:5px;
+  button.btn{font-family:var(--font-mono); font-size:12px; font-weight:600; letter-spacing:.02em;
+    background:var(--surface-2); color:var(--ink); border:1px solid var(--line); border-radius:999px;
     padding:8px 14px; cursor:pointer;}
   button.btn:hover{border-color:var(--accent); color:var(--accent);}
-  button.btn.primary{background:var(--accent); color:var(--ok-bg); border-color:var(--accent);}
-  button.btn.primary:hover{opacity:.9; color:var(--ok-bg);}
+  button.btn.primary{background:var(--accent); color:var(--accent-ink); border-color:transparent; font-weight:700;}
+  button.btn.primary:hover{opacity:.9; color:var(--accent-ink);}
 
-  .empty{background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:32px 24px; text-align:center; margin-bottom:20px;}
-  .empty h3{font-family:var(--font-display); font-size:19px; margin:0 0 10px;}
+  .dropdown{position:relative;}
+  .dropdown-menu{position:absolute; top:calc(100% + 6px); left:0; z-index:20; min-width:230px;
+    background:var(--surface-2); border:1px solid var(--line); border-radius:12px;
+    box-shadow:0 14px 36px rgba(0,0,0,.55); padding:6px; display:none; flex-direction:column; gap:1px;}
+  .dropdown-menu.open{display:flex;}
+  .dropdown-item{all:unset; box-sizing:border-box; display:block; width:100%; cursor:pointer;
+    font-family:var(--font-mono); font-size:12.5px; color:var(--ink); padding:9px 10px; border-radius:8px;}
+  .dropdown-item:hover{background:var(--accent-soft); color:var(--accent);}
+  .dropdown-sep{height:1px; background:var(--line); margin:5px 3px;}
+
+  .empty{background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:32px 24px; text-align:center; margin-bottom:20px;}
+  .empty h3{font-family:var(--font-display); font-weight:700; font-size:19px; margin:0 0 10px;}
   .empty p{color:var(--ink-dim); font-size:14.5px; max-width:52ch; margin:0 auto 6px; line-height:1.6;}
-  .empty code{font-family:var(--font-mono); background:var(--accent-soft); padding:1px 5px; border-radius:3px; font-size:0.92em;}
+  .empty code{font-family:var(--font-mono); background:var(--accent-soft); color:var(--accent); padding:1px 5px; border-radius:3px; font-size:0.92em;}
 
   .stat-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:12px; margin-bottom:26px;}
-  .stat{background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:14px 16px;}
+  .stat{background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:14px 16px;}
   .stat .label{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-dim); margin-bottom:6px;}
-  .stat .value{font-family:var(--font-display); font-size:23px; font-weight:600; line-height:1.1;}
+  .stat .value{font-family:var(--font-display); font-weight:700; font-size:22px; line-height:1.1;}
   .stat .range{font-family:var(--font-mono); font-size:11.5px; color:var(--ink-dim); margin-top:4px;}
   .badge{display:inline-block; font-family:var(--font-mono); font-size:10.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:3px 9px; border-radius:20px;}
   .badge.ok{background:var(--ok-bg); color:var(--ok);}
   .badge.med{background:var(--med-bg); color:var(--med);}
   .badge.low{background:var(--low-bg); color:var(--low);}
 
-  h2{font-family:var(--font-display); font-size:19px; font-weight:600; margin:34px 0 4px;}
+  h2{font-family:var(--font-display); font-weight:700; font-size:18px; margin:32px 0 4px; letter-spacing:-0.01em;}
   .chart-hint{font-size:13px; color:var(--ink-dim); margin:0 0 10px;}
-  .chart-card{background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:16px 18px 10px; margin-bottom:18px;}
+  .chart-card{background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:16px 18px 10px; margin-bottom:18px;}
   .legend{display:flex; gap:18px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px; color:var(--ink); margin-bottom:6px;}
   .legend span.sw{display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:6px; vertical-align:-1px;}
   .chart-svg-wrap{position:relative;}
@@ -119,11 +131,12 @@
   .hoverdot{r:4; stroke:var(--chart-surface); stroke-width:2;}
   .crosshair{stroke:var(--ink-dim); stroke-width:1; stroke-dasharray:3,3; opacity:0;}
   .tooltip{position:absolute; pointer-events:none; background:var(--mono-bg); color:var(--mono-fg);
-    font-family:var(--font-mono); font-size:11.5px; padding:7px 10px; border-radius:5px; line-height:1.5;
-    transform:translate(-50%,-110%); white-space:nowrap; opacity:0; transition:opacity .08s;}
+    font-family:var(--font-mono); font-size:11.5px; padding:7px 10px; border-radius:8px; line-height:1.5;
+    transform:translate(-50%,-110%); white-space:nowrap; opacity:0; transition:opacity .08s;
+    border:1px solid var(--line);}
 
-  .tablewrap{overflow:auto; max-height:420px; border:1px solid var(--line); border-radius:6px; margin:10px 0 30px;}
-  table{border-collapse:collapse; width:100%; min-width:560px; font-size:13px;}
+  .tablewrap{overflow:auto; max-height:420px; border:1px solid var(--line); border-radius:18px; margin:10px 0 30px;}
+  table{border-collapse:collapse; width:100%; min-width:640px; font-size:13px;}
   th,td{text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); vertical-align:top; white-space:nowrap;}
   th{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.05em; text-transform:uppercase; color:var(--ink-dim);
      background:var(--surface); position:sticky; top:0;}
@@ -133,34 +146,80 @@
   footer{margin-top:40px; padding-top:16px; border-top:1px solid var(--line); font-family:var(--font-mono); font-size:11px; color:var(--ink-dim);}
 
   @media print{
-    body{padding:0;}
-    .topbar .actions, .no-print{display:none !important;}
+    /* Paper-friendly override: the page is permanently dark on screen now, but a printed
+       near-black page would waste toner and be hard to read -- flip the chrome back to a
+       plain light palette for this media query only. Series colors are left exactly as
+       they render on screen (still reasonably distinct hues on white paper); only the
+       neutral chrome and gridlines are overridden here. */
+    :root{
+      --bg:#ffffff; --surface:#ffffff; --surface-2:#f3f3f3; --ink:#111111; --ink-dim:#555555;
+      --line:#cccccc; --mono-bg:#111111; --mono-fg:#ffffff;
+      --chart-surface:#ffffff; --chart-grid:#e5e5e5; --chart-axis:#bbbbbb;
+    }
+    body{padding:0; background:#fff;}
+    .glow, .topnav, .toolbar-card, .no-print{display:none !important;}
     .tablewrap{max-height:none; overflow:visible; border:none;}
     th{position:static;}
-    .chart-card{break-inside:avoid;}
+    .chart-card, .stat, .empty{break-inside:avoid; border:1px solid #ddd;}
   }
   @media (max-width: 480px){
     .stat-grid{grid-template-columns:1fr 1fr;}
   }
+  @media (max-width: 520px){
+    .topnav{border-radius:22px;}
+    .nav-tabs{width:100%; order:3;}
+  }
 </style>
 
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600;700&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
+<div class="glow glow-lime" aria-hidden="true"></div>
+<div class="glow glow-rose" aria-hidden="true"></div>
+
 <div class="wrap">
+  <nav class="topnav">
+    <div class="nav-left">
+      <div class="nav-logo" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="18" height="18" fill="none">
+          <path d="M24 5 L40.5 42 H31.8 L27.3 31.5 H20.7 L16.2 42 H7.5 Z" fill="currentColor"/>
+          <circle cx="24" cy="26.2" r="2.6" fill="var(--surface-2)"/>
+        </svg>
+      </div>
+    </div>
+    <div class="nav-tabs">
+      <a href="#top" class="nav-tab active">Overview</a>
+      <a href="#charts-section" class="nav-tab">Charts</a>
+      <a href="#logtable-section" class="nav-tab">Full Log</a>
+      <a href="/D" class="nav-tab">Research Log</a>
+    </div>
+    <span class="nav-right" id="updatedText"></span>
+  </nav>
+
   <div class="horizon"></div>
   <p class="kicker">ASTRA &middot; SoilSense</p>
-  <h1>Remote Monitor</h1>
-  <p class="subtitle">A continuous, session-independent research log straight from the ASTRA backend over the internet &mdash; no app, no Bluetooth, no need to be anywhere near the field unit. Unlike the farmer-facing 1&ndash;7 day analysis session, this never ends: every reading the node has ever sent is here, for as long as logging keeps running.</p>
+  <h1 id="top">ASTRA LOGGER</h1>
 
-  <div class="topbar">
-    <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
-    <span class="pill" id="updatedText"></span>
-    <div class="actions no-print">
+  <div class="toolbar-card no-print">
+    <div class="conn-group">
+      <span class="pill"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
+    </div>
+    <div class="actions">
       <button class="btn" id="refreshBtn">Refresh now</button>
       <button class="btn" id="printBtn">Print / Save as PDF</button>
       <button class="btn primary" id="xlsxRawBtn">Save Raw (XLSX)</button>
       <button class="btn primary" id="xlsxAvgBtn">Save Averages (XLSX)</button>
+      <div class="dropdown">
+        <button class="btn" id="graphsBtn">Download Graphs &#9662;</button>
+        <div class="dropdown-menu" id="graphsMenu">
+          <button class="dropdown-item" id="dlMoistureBtn">Moisture &amp; Humidity (PNG)</button>
+          <button class="dropdown-item" id="dlTempBtn">Soil &amp; Air Temperature (PNG)</button>
+          <button class="dropdown-item" id="dlEcBtn" style="display:none;">Electrical Conductivity (PNG)</button>
+          <button class="dropdown-item" id="dlLightBtn" style="display:none;">Ambient Light (PNG)</button>
+          <div class="dropdown-sep"></div>
+          <button class="dropdown-item" id="dlAllBtn">All Charts, combined (PNG)</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -173,8 +232,8 @@
   <div id="content" style="display:none;">
     <div class="stat-grid" id="statGrid"></div>
 
-    <h2>Moisture &amp; humidity</h2>
-    <p class="chart-hint">Percent, 0&ndash;100. One 30-minute reading per point.</p>
+    <h2 id="charts-section">Moisture &amp; humidity</h2>
+    <p class="chart-hint">Percent, 0&ndash;100. One reading per 5-minute snapshot.</p>
     <div class="chart-card">
       <div class="legend">
         <span><span class="sw" style="background:var(--s-moisture)"></span>Soil moisture (VWC %)</span>
@@ -184,7 +243,7 @@
     </div>
 
     <h2>Soil &amp; air temperature</h2>
-    <p class="chart-hint">&deg;C. One 30-minute reading per point.</p>
+    <p class="chart-hint">&deg;C. One reading per 5-minute snapshot.</p>
     <div class="chart-card">
       <div class="legend">
         <span><span class="sw" style="background:var(--s-soiltemp)"></span>Soil temp (&deg;C)</span>
@@ -202,28 +261,41 @@
       </div>
     </div>
 
-    <h2>Full reading log</h2>
+    <div id="lightSection" style="display:none;">
+      <h2>Ambient light</h2>
+      <p class="chart-hint">Illuminance in lux (BH1750). Only plotted for readings that actually carried a value.</p>
+      <div class="chart-card">
+        <div class="legend"><span><span class="sw" style="background:var(--s-light)"></span>Light (lux)</span></div>
+        <div class="chart-svg-wrap" id="chartLight"></div>
+      </div>
+    </div>
+
+    <h2 id="logtable-section">Full reading log</h2>
     <p class="chart-hint">Every reading ever logged, oldest first &mdash; this is the raw time series "Save Raw (XLSX)" exports. "Save Averages (XLSX)" exports one row per calendar day instead, plus an all-time row.</p>
     <div class="tablewrap">
       <table id="readingsTable">
-        <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Moisture %</th><th>Soil &deg;C</th><th>Air &deg;C</th><th>Humidity %</th><th>EC &micro;S/cm</th></tr></thead>
+        <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Moisture %</th><th>Soil &deg;C</th><th>Air &deg;C</th><th>Humidity %</th><th>EC &micro;S/cm</th><th>Light lux</th></tr></thead>
         <tbody id="readingsBody"></tbody>
       </table>
     </div>
   </div>
 
-  <footer>ASTRA &middot; Remote Monitor &middot; continuous research log (not the bounded analysis session) &middot; <span id="sourceText">astra-1-uf7q.onrender.com</span> &middot; polls every 30s</footer>
+  <footer>ASTRA &middot; Remote Monitor &middot; continuous research log (not the bounded analysis session) &middot; <span id="sourceText">Firebase Realtime Database</span> &middot; polls every 30s</footer>
 </div>
 
 <script>
 (function(){
   "use strict";
-  var BACKEND_BASE = "https://astra-1-uf7q.onrender.com";
+  // Reads straight from Firebase now, not Render -- Render's free tier has no
+  // persistent disk, confirmed on real hardware that its local research log gets
+  // wiped on every restart/redeploy. Firebase keeps data indefinitely for free.
+  var FIREBASE_BASE = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
   var POLL_MS = 30000;
   var latestReadings = [];
 
   function el(id){ return document.getElementById(id); }
   function fmt(n, d){ if (n === null || n === undefined || isNaN(n)) return "–"; return Number(n).toFixed(d === undefined ? 1 : d); }
+  function fmtLux(n){ if (n === null || n === undefined || isNaN(n)) return "–"; var v = Number(n); return v >= 1000 ? (v/1000).toFixed(1) + "k" : String(Math.round(v)); }
 
   function setConn(state, text){
     var dot = el("connDot");
@@ -232,9 +304,18 @@
   }
 
   async function fetchResearchLog(){
-    var res = await fetch(BACKEND_BASE + "/api/research-log");
+    // Firebase's REST API returns an OBJECT keyed by auto-generated push IDs
+    // (e.g. {"-NxAbc123": {...}, "-NxDef456": {...}}), not an array -- and
+    // literally `null` when the database is empty, not an object with no keys.
+    var res = await fetch(FIREBASE_BASE + "/readings.json");
     if (!res.ok) throw new Error("status " + res.status);
-    return res.json();
+    var data = await res.json();
+    if (!data) return { readings: [] };
+    var readings = Object.keys(data).map(function(k){ return data[k]; });
+    // Push IDs sort chronologically by construction, but sort explicitly by the
+    // server timestamp anyway rather than depend on that implicitly.
+    readings.sort(function(a,b){ return (a.timestamp||0) - (b.timestamp||0); });
+    return { readings: readings };
   }
 
   function mean(values){
@@ -242,10 +323,12 @@
     if (!vals.length) return null;
     return vals.reduce(function(a,b){ return a+b; }, 0) / vals.length;
   }
-  function rangeStr(values, d){
+  function rangeStr(values, d, formatter){
     var vals = values.filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
     if (!vals.length) return "–";
-    return fmt(Math.min.apply(null, vals), d) + "–" + fmt(Math.max.apply(null, vals), d);
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    var fmtfn = formatter || function(x){ return fmt(x, d); };
+    return fmtfn(mn) + "–" + fmtfn(mx);
   }
 
   // All stats computed client-side from the raw log -- this page has no "session"
@@ -256,7 +339,9 @@
     var airT = readings.map(function(r){ return r.air_temp_c; });
     var hum = readings.map(function(r){ return r.humidity_pct; });
     var ec = readings.map(function(r){ return r.ec_uscm; });
+    var light = readings.map(function(r){ return r.light_lux; });
     var ecCount = ec.filter(function(v){ return v !== null && v !== undefined; }).length;
+    var lightCount = light.filter(function(v){ return v !== null && v !== undefined; }).length;
 
     // Simple trend heuristic: average moisture over the most recent ~20% of
     // readings vs. everything before that. Not the EKF-backed trend the bounded
@@ -275,6 +360,7 @@
       avgAirT: mean(airT), rangeAirT: rangeStr(airT, 1),
       avgHum: mean(hum), rangeHum: rangeStr(hum, 1),
       avgEc: ecCount ? mean(ec) : null, rangeEc: ecCount ? rangeStr(ec, 0) : null, ecCount: ecCount,
+      avgLight: lightCount ? mean(light) : null, rangeLight: lightCount ? rangeStr(light, 0, Math.round) : null, lightCount: lightCount,
       trend: trend
     };
   }
@@ -284,7 +370,7 @@
     var s = computeSummary(readings);
     var firstD = fmtDate(s.firstTs), lastD = fmtDate(s.lastTs);
     var tiles = [
-      ["Readings logged", String(s.count), "every 30 min, continuous"],
+      ["Readings logged", String(s.count), "every 5 min, continuous"],
       ["Logging since", firstD.date, firstD.time],
       ["Last reading", lastD.date, lastD.time],
       ["Avg moisture", fmt(s.avgMoisture, 1) + "%", s.rangeMoisture + "%"],
@@ -295,6 +381,9 @@
     if (s.ecCount){
       tiles.push(["Avg EC", fmt(s.avgEc, 0) + " µS/cm", s.rangeEc + " µS/cm"]);
     }
+    if (s.lightCount){
+      tiles.push(["Avg light", fmtLux(s.avgLight) + " lx", s.rangeLight + " lx"]);
+    }
     var html = tiles.map(function(t){
       return '<div class="stat"><div class="label">' + t[0] + '</div><div class="value">' + t[1] + '</div>' +
              (t[2] ? '<div class="range">' + t[2] + '</div>' : '') + '</div>';
@@ -304,7 +393,10 @@
   }
 
   function fmtDate(ts){
-    var d = new Date(ts * 1000);
+    // Firebase's server-generated timestamp ({".sv":"timestamp"}, written by the
+    // Arduino) comes back in epoch MILLISECONDS already -- unlike Render's old
+    // Python time.time() which was seconds, hence no "* 1000" here anymore.
+    var d = new Date(ts);
     return { date: d.toLocaleDateString("en-IN", {day:"2-digit", month:"short", year:"numeric"}),
              time: d.toLocaleTimeString("en-IN", {hour:"2-digit", minute:"2-digit"}) };
   }
@@ -315,7 +407,8 @@
       var dt = fmtDate(r.timestamp);
       return "<tr><td>" + (i+1) + "</td><td>" + dt.date + "</td><td>" + dt.time + "</td><td>" +
         fmt(r.moisture_pct,1) + "</td><td>" + fmt(r.soil_temp_c,1) + "</td><td>" + fmt(r.air_temp_c,1) + "</td><td>" +
-        fmt(r.humidity_pct,1) + "</td><td>" + (r.ec_uscm === null || r.ec_uscm === undefined ? "–" : fmt(r.ec_uscm,0)) + "</td></tr>";
+        fmt(r.humidity_pct,1) + "</td><td>" + (r.ec_uscm === null || r.ec_uscm === undefined ? "–" : fmt(r.ec_uscm,0)) + "</td><td>" +
+        (r.light_lux === null || r.light_lux === undefined ? "–" : fmtLux(r.light_lux)) + "</td></tr>";
     }).join("");
   }
 
@@ -323,12 +416,12 @@
   function renderLineChart(containerId, readings, seriesDefs){
     var container = el(containerId);
     var W = container.clientWidth || 760, H = 200;
-    var padL = 36, padR = 10, padT = 10, padB = 20;
+    var padL = 42, padR = 10, padT = 10, padB = 20;
     var plotW = W - padL - padR, plotH = H - padT - padB;
     var n = readings.length;
 
     var allVals = [];
-    seriesDefs.forEach(function(s){ readings.forEach(function(r){ var v=r[s.key]; if (v!==null && v!==undefined) allVals.push(v); }); });
+    seriesDefs.forEach(function(s){ readings.forEach(function(r){ var v=r[s.key]; if (v!==null && v!==undefined && !isNaN(v)) allVals.push(v); }); });
     if (allVals.length === 0){ container.innerHTML = '<p class="chart-hint">No data yet for this series.</p>'; return; }
     var minV = Math.min.apply(null, allVals), maxV = Math.max.apply(null, allVals);
     if (minV === maxV){ minV -= 1; maxV += 1; }
@@ -338,20 +431,27 @@
     function x(i){ return padL + (n <= 1 ? plotW/2 : (i/(n-1)) * plotW); }
     function y(v){ return padT + plotH - ((v - minV)/(maxV - minV)) * plotH; }
 
+    function axisTickLabel(val){
+      // Lux values can swing 0..100000+, so format large numbers with k suffix.
+      if (Math.abs(val) >= 10000) return (val/1000).toFixed(0) + "k";
+      if (Math.abs(val) >= 1000)  return (val/1000).toFixed(1) + "k";
+      return val.toFixed(0);
+    }
+
     var gridlines = "";
     var steps = 4;
     for (var g=0; g<=steps; g++){
       var gy = padT + (g/steps)*plotH;
       var val = maxV - (g/steps)*(maxV-minV);
       gridlines += '<line class="gridline" x1="'+padL+'" x2="'+(W-padR)+'" y1="'+gy+'" y2="'+gy+'"/>';
-      gridlines += '<text class="axislabel" x="'+(padL-6)+'" y="'+(gy+3)+'" text-anchor="end">'+val.toFixed(0)+'</text>';
+      gridlines += '<text class="axislabel" x="'+(padL-6)+'" y="'+(gy+3)+'" text-anchor="end">'+axisTickLabel(val)+'</text>';
     }
 
     var paths = seriesDefs.map(function(s){
       var d = "";
       readings.forEach(function(r, i){
         var v = r[s.key];
-        if (v === null || v === undefined) return;
+        if (v === null || v === undefined || isNaN(v)) return;
         d += (d === "" ? "M" : "L") + x(i).toFixed(1) + "," + y(v).toFixed(1) + " ";
       });
       return '<path class="seriesline" d="'+d+'" stroke="'+s.color+'"/>';
@@ -370,7 +470,7 @@
     var svgEl = container.querySelector("svg");
     var cross = el(containerId+"_cross");
     var tip = el(containerId+"_tip");
-    svgEl.addEventListener("mousemove", function(evt){
+    function moveHandler(evt){
       var rect = svgEl.getBoundingClientRect();
       var relX = (evt.clientX - rect.left) / rect.width * W;
       var i = Math.round(((relX - padL) / plotW) * (n-1));
@@ -381,13 +481,30 @@
       var dt = fmtDate(readings[i].timestamp);
       var lines = seriesDefs.map(function(s){
         var v = readings[i][s.key];
-        return s.label + ": " + (v===null||v===undefined ? "–" : Number(v).toFixed(1));
-      }).join("<br>");
-      tip.innerHTML = dt.date + " " + dt.time + "<br>" + lines;
-      tip.style.left = (rect.left - container.getBoundingClientRect().left + px) + "px";
-      tip.style.top = (y(seriesDefs[0] && readings[i][seriesDefs[0].key] !== undefined ? readings[i][seriesDefs[0].key] : minV)) + "px";
+        var valStr;
+        if (v === null || v === undefined || isNaN(v)){
+          valStr = "–";
+        } else if (s.luxFmt){
+          valStr = fmtLux(v);
+        } else {
+          valStr = Number(v).toFixed(1);
+        }
+        return s.label + ": " + valStr;
+      });
+      tip.innerHTML = dt.date + " " + dt.time + "<br>" + lines.join("<br>");
+      var containerRect = container.getBoundingClientRect();
+      // Anchor the tooltip vertically at the first series' point (or plot top if missing).
+      var anchorY = padT + plotH;
+      var firstSeries = seriesDefs[0];
+      var firstVal = readings[i][firstSeries.key];
+      if (firstVal !== null && firstVal !== undefined && !isNaN(firstVal)){
+        anchorY = y(firstVal);
+      }
+      tip.style.left = (rect.left - containerRect.left + px) + "px";
+      tip.style.top  = (anchorY) + "px";
       tip.style.opacity = 1;
-    });
+    }
+    svgEl.addEventListener("mousemove", moveHandler);
     svgEl.addEventListener("mouseleave", function(){ cross.style.opacity = 0; tip.style.opacity = 0; });
   }
 
@@ -404,20 +521,26 @@
       {key:"soil_temp_c", color:getVar("--s-soiltemp"), label:"Soil °C"},
       {key:"air_temp_c", color:getVar("--s-airtemp"), label:"Air °C"}
     ]);
-    var hasEC = readings.some(function(r){ return r.ec_uscm !== null && r.ec_uscm !== undefined; });
+    var hasEC = readings.some(function(r){ return r.ec_uscm !== null && r.ec_uscm !== undefined && !isNaN(r.ec_uscm); });
     el("ecSection").style.display = hasEC ? "" : "none";
+    el("dlEcBtn").style.display = hasEC ? "" : "none";
     if (hasEC){
       renderLineChart("chartEC", readings, [{key:"ec_uscm", color:getVar("--s-ec"), label:"EC µS/cm"}]);
+    }
+    var hasLight = readings.some(function(r){ return r.light_lux !== null && r.light_lux !== undefined && !isNaN(r.light_lux); });
+    el("lightSection").style.display = hasLight ? "" : "none";
+    el("dlLightBtn").style.display = hasLight ? "" : "none";
+    if (hasLight){
+      renderLineChart("chartLight", readings, [{key:"light_lux", color:getVar("--s-light"), label:"Light lux", luxFmt:true}]);
     }
   }
 
   async function refresh(manual){
-    // Render's free tier spins the backend down after ~15 min idle; the first
-    // request after that can take up to a minute to get a response while it wakes
-    // back up. Rather than leave a bare "Checking…" sitting there the whole time
-    // (which reads as stuck/broken), say so once it's been a few seconds.
+    // Firebase is always-on (no free-tier sleep/spin-down like Render had), so a
+    // slow response here means a real connectivity issue, not a cold start --
+    // still worth a reassuring hint rather than a bare "Checking…" if it drags on.
     var slowHintTimer = setTimeout(function(){
-      setConn("stale", "Still checking… (backend sleeps when idle, can take up to a minute to wake up)");
+      setConn("stale", "Still checking… (slow connection?)");
     }, 8000);
     try {
       setConn("stale", "Checking…");
@@ -446,6 +569,7 @@
 
   function round1(v){ return (v === null || v === undefined || isNaN(v)) ? "" : Math.round(v*10)/10; }
   function roundEc(v){ return (v === null || v === undefined || isNaN(v)) ? "" : Math.round(v); }
+  function roundLux(v){ return (v === null || v === undefined || isNaN(v)) ? "" : Math.round(v); }
 
   function buildRawRows(readings){
     return readings.map(function(r, i){
@@ -453,19 +577,20 @@
       return {
         "#": i+1, "Date": dt.date, "Time": dt.time,
         "Moisture %": r.moisture_pct, "Soil Temp C": r.soil_temp_c, "Air Temp C": r.air_temp_c,
-        "Humidity %": r.humidity_pct, "EC uS/cm": (r.ec_uscm === null || r.ec_uscm === undefined) ? "" : r.ec_uscm
+        "Humidity %": r.humidity_pct, "EC uS/cm": (r.ec_uscm === null || r.ec_uscm === undefined) ? "" : r.ec_uscm,
+        "Light lux": (r.light_lux === null || r.light_lux === undefined) ? "" : r.light_lux
       };
     });
   }
 
   // One row per calendar day (local time, same locale as the table/charts use),
   // plus a final all-time row -- this is the "research" view: trends over days,
-  // not individual 30-minute readings.
+  // not individual 5-minute readings.
   function buildDailyAverageRows(readings){
     var byDay = {};
     var order = [];
     readings.forEach(function(r){
-      var d = new Date(r.timestamp * 1000);
+      var d = new Date(r.timestamp);  // already milliseconds -- see fmtDate() above
       var key = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
       if (!byDay[key]){ byDay[key] = []; order.push(key); }
       byDay[key].push(r);
@@ -480,6 +605,7 @@
         "Avg Air Temp C": round1(mean(group.map(function(r){ return r.air_temp_c; }))),
         "Avg Humidity %": round1(mean(group.map(function(r){ return r.humidity_pct; }))),
         "Avg EC uS/cm": roundEc(mean(group.map(function(r){ return r.ec_uscm; }))),
+        "Avg Light lux": roundLux(mean(group.map(function(r){ return r.light_lux; }))),
         "Readings": group.length
       };
     });
@@ -490,6 +616,7 @@
       "Avg Air Temp C": round1(mean(readings.map(function(r){ return r.air_temp_c; }))),
       "Avg Humidity %": round1(mean(readings.map(function(r){ return r.humidity_pct; }))),
       "Avg EC uS/cm": roundEc(mean(readings.map(function(r){ return r.ec_uscm; }))),
+      "Avg Light lux": roundLux(mean(readings.map(function(r){ return r.light_lux; }))),
       "Readings": readings.length
     });
     return rows;
@@ -505,23 +632,160 @@
     if (kind === "raw"){
       rows = buildRawRows(latestReadings);
       sheetName = "Raw Readings"; tag = "raw";
-      colWidths = [{wch:4},{wch:12},{wch:8},{wch:11},{wch:11},{wch:10},{wch:12},{wch:11}];
+      colWidths = [{wch:4},{wch:12},{wch:8},{wch:11},{wch:11},{wch:10},{wch:12},{wch:11},{wch:11}];
     } else {
       rows = buildDailyAverageRows(latestReadings);
       sheetName = "Daily Averages"; tag = "averages";
-      colWidths = [{wch:18},{wch:14},{wch:14},{wch:13},{wch:14},{wch:14},{wch:10}];
+      colWidths = [{wch:18},{wch:14},{wch:14},{wch:13},{wch:14},{wch:14},{wch:14},{wch:10}];
     }
     var ws = XLSX.utils.json_to_sheet(rows);
     ws["!cols"] = colWidths;
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    XLSX.utils.writeFile(wb, "astra_research_log_" + tag + ".xlsx");
+    XLSX.writeFile(wb, "astra_research_log_" + tag + ".xlsx");
+  }
+
+  // ---- chart PNG export --------------------------------------------------
+  // The charts are inline SVG, styled by this page's own <style> sheet (CSS
+  // classes + custom properties). An <img> loaded from a Blob URL renders in
+  // an isolated context with no access to that sheet, so a plain serialize-
+  // and-rasterize would come out with unstyled (invisible/black) gridlines,
+  // axes and labels. Fix: clone the SVG and inline a small <style> block with
+  // the *resolved* colors (via getVar()) directly into the clone before
+  // serializing -- the clone is self-contained and renders identically
+  // wherever it's opened, including inside the exported PNG.
+  function svgToStandaloneString(svgEl){
+    var clone = svgEl.cloneNode(true);
+    var styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
+    styleEl.textContent =
+      ".gridline{stroke:" + getVar("--chart-grid") + ";stroke-width:1px;}" +
+      ".axisline{stroke:" + getVar("--chart-axis") + ";stroke-width:1px;}" +
+      ".axislabel{font-family:monospace;font-size:10px;fill:" + getVar("--ink-dim") + ";}" +
+      ".seriesline{fill:none;stroke-width:2px;stroke-linecap:round;stroke-linejoin:round;}";
+    clone.insertBefore(styleEl, clone.firstChild);
+    var cross = clone.querySelector(".crosshair");
+    if (cross) cross.remove();  // leftover hover-state line, irrelevant to a static export
+    return new XMLSerializer().serializeToString(clone);
+  }
+
+  // Rasterizes one chart's current SVG to a <canvas> at 2x scale (crisp when
+  // pasted into a report/slide), with an opaque background (the SVG itself is
+  // transparent) and an optional heading drawn above the chart.
+  function captureChartCanvas(containerId, label){
+    return new Promise(function(resolve, reject){
+      var svgEl = el(containerId).querySelector("svg");
+      if (!svgEl){ resolve(null); return; }
+      var svgBlob = new Blob([svgToStandaloneString(svgEl)], {type:"image/svg+xml;charset=utf-8"});
+      var url = URL.createObjectURL(svgBlob);
+      var img = new Image();
+      img.onload = function(){
+        URL.revokeObjectURL(url);
+        var scale = 2;
+        var vb = svgEl.viewBox.baseVal;
+        var W = vb.width, H = vb.height, labelH = label ? 34 : 0;
+        var canvas = document.createElement("canvas");
+        canvas.width = W * scale;
+        canvas.height = (H + labelH) * scale;
+        var ctx = canvas.getContext("2d");
+        ctx.scale(scale, scale);
+        ctx.fillStyle = getVar("--chart-surface");
+        ctx.fillRect(0, 0, W, H + labelH);
+        if (label){
+          ctx.fillStyle = getVar("--ink");
+          ctx.font = "600 15px -apple-system, sans-serif";
+          ctx.fillText(label, 2, 22);
+        }
+        ctx.drawImage(img, 0, labelH, W, H);
+        resolve(canvas);
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); reject(new Error("could not render this chart as an image")); };
+      img.src = url;
+    });
+  }
+
+  function downloadCanvasAsPNG(canvas, filename){
+    canvas.toBlob(function(blob){
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+    }, "image/png");
+  }
+
+  async function downloadSingleChart(containerId, filename){
+    if (!latestReadings.length){ alert("No chart to download yet."); return; }
+    try {
+      var canvas = await captureChartCanvas(containerId, null);
+      if (!canvas){ alert("That chart hasn't rendered yet -- try again in a moment."); return; }
+      downloadCanvasAsPNG(canvas, filename);
+    } catch (e){
+      alert("Couldn't export that chart: " + e.message);
+    }
+  }
+
+  async function downloadAllCharts(){
+    if (!latestReadings.length){ alert("No charts to download yet."); return; }
+    var specs = [
+      {id:"chartMoisture", label:"Moisture & Humidity"},
+      {id:"chartTemp", label:"Soil & Air Temperature"}
+    ];
+    if (el("ecSection").style.display !== "none"){
+      specs.push({id:"chartEC", label:"Electrical Conductivity"});
+    }
+    if (el("lightSection").style.display !== "none"){
+      specs.push({id:"chartLight", label:"Ambient Light (lux)"});
+    }
+    try {
+      var canvases = [];
+      for (var i = 0; i < specs.length; i++){
+        var c = await captureChartCanvas(specs[i].id, specs[i].label);
+        if (c) canvases.push(c);
+      }
+      if (!canvases.length){ alert("No charts have rendered yet -- try again in a moment."); return; }
+      var scale = 2, gap = 16 * scale;
+      var W = Math.max.apply(null, canvases.map(function(c){ return c.width; }));
+      var H = canvases.reduce(function(sum, c){ return sum + c.height; }, 0) + gap * (canvases.length - 1);
+      var combined = document.createElement("canvas");
+      combined.width = W; combined.height = H;
+      var ctx = combined.getContext("2d");
+      ctx.fillStyle = getVar("--bg");
+      ctx.fillRect(0, 0, W, H);
+      var y = 0;
+      canvases.forEach(function(c){ ctx.drawImage(c, 0, y); y += c.height + gap; });
+      downloadCanvasAsPNG(combined, "astra_research_log_charts.png");
+    } catch (e){
+      alert("Couldn't export the charts: " + e.message);
+    }
   }
 
   el("refreshBtn").addEventListener("click", function(){ refresh(true); });
   el("printBtn").addEventListener("click", function(){ window.print(); });
   el("xlsxRawBtn").addEventListener("click", function(){ exportXLSX("raw"); });
   el("xlsxAvgBtn").addEventListener("click", function(){ exportXLSX("average"); });
+
+  var graphsMenu = el("graphsMenu");
+  el("graphsBtn").addEventListener("click", function(evt){
+    evt.stopPropagation();
+    graphsMenu.classList.toggle("open");
+  });
+  graphsMenu.addEventListener("click", function(evt){ evt.stopPropagation(); });
+  document.addEventListener("click", function(){ graphsMenu.classList.remove("open"); });
+  el("dlMoistureBtn").addEventListener("click", function(){ graphsMenu.classList.remove("open"); downloadSingleChart("chartMoisture", "astra_moisture_humidity.png"); });
+  el("dlTempBtn").addEventListener("click", function(){ graphsMenu.classList.remove("open"); downloadSingleChart("chartTemp", "astra_soil_air_temp.png"); });
+  el("dlEcBtn").addEventListener("click", function(){ graphsMenu.classList.remove("open"); downloadSingleChart("chartEC", "astra_ec.png"); });
+  el("dlLightBtn").addEventListener("click", function(){ graphsMenu.classList.remove("open"); downloadSingleChart("chartLight", "astra_light.png"); });
+  el("dlAllBtn").addEventListener("click", function(){ graphsMenu.classList.remove("open"); downloadAllCharts(); });
+
+  // Re-render charts on resize so the SVG viewBox fills the new card width cleanly
+  // (avoids stretched/blank charts after rotating a phone or resizing a window).
+  var resizeTimer;
+  window.addEventListener("resize", function(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){ if (latestReadings.length) renderCharts(latestReadings); }, 200);
+  });
 
   refresh(false);
   setInterval(function(){ refresh(false); }, POLL_MS);

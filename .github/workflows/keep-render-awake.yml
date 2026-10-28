@@ -1,0 +1,31 @@
+# Pings the ASTRA backend's lightweight /api/status endpoint every 5 minutes so Render's
+# free tier never sees 15 minutes of inactivity and spins the dyno down. That spin-down
+# (and the ~30-60s cold-start wake-up afterwards) is the most likely reason the board's
+# own HTTPS calls to Render (pushReadingOverWiFi, queryBackendDecisionAndLog) come back
+# as "could not reach backend" -- the firmware never blocks longer than a few seconds per
+# push, well short of a cold start finishing, so a sleeping dyno looks identical to a
+# genuinely unreachable one from the board's side.
+#
+# This does NOT touch the board/firmware at all -- it's a server-side fix for a
+# server-side behavior (Render's free-tier sleep policy), running entirely on GitHub's
+# infrastructure. Costs nothing: public repos get unlimited Actions minutes, and each run
+# is a few seconds.
+#
+# Manually run anytime from the Actions tab (workflow_dispatch) to wake the backend on
+# demand, e.g. right before a demo.
+name: Keep Render backend awake
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/status
+        run: |
+          curl -sS -o /dev/null -w "HTTP %{http_code} in %{time_total}s\n" \
+            --max-time 25 \
+            "https://astra-1-uf7q.onrender.com/api/status" || echo "Ping failed/timed out -- likely still waking up from a cold start; next scheduled run (5 min) should land warm."

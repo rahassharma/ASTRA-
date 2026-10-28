@@ -1,0 +1,479 @@
+<title>ASTRA Decision Validator</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Restyled a second time, per the user's new reference image: a dark card-grid dashboard
+     (pill-shaped segmented nav bar, solid dark rounded cards, circular color-coded stat
+     badges, gradient progress bars, a 7-day activity bar chart, "schedule"-style list rows)
+     with soft neon glow blobs (lime-green + rose) behind an otherwise near-black page. This
+     REPLACES the previous glassmorphic/zenso-style pass -- same instruction, new reference.
+     Data logic (fetch, consistency check, labels) is unchanged; only how it's laid out and
+     colored has moved. Status/identity still never rides on color alone: every tag keeps an
+     icon + text label, color is a supporting accent (dataviz skill rule). */
+  :root{
+    --bg:#07070a;
+    --surface:#131318; --surface-2:#1b1b21;
+    --border:rgba(255,255,255,.07); --border-strong:rgba(255,255,255,.15);
+    --ink:#f5f5f7; --ink-dim:rgba(245,245,247,.58); --ink-faint:rgba(245,245,247,.38);
+    --lime:#a3e635; --lime-ink:#0d1403;
+    --cyan:#22d3ee; --cyan-ink:#03171a;
+    --amber:#f5a524; --amber-ink:#1a1002;
+    --rose:#fb7185;
+    --font:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-mono:'SF Mono', 'IBM Plex Mono', Consolas, monospace;
+    color-scheme: dark;
+  }
+
+  *{box-sizing:border-box}
+  html{background:var(--bg);}
+  body{background:var(--bg); color:var(--ink); font-family:var(--font); margin:0; padding-inline:20px; padding-block:26px;
+    -webkit-font-smoothing:antialiased; min-height:100vh; position:relative; overflow-x:hidden;}
+
+  .glow{position:fixed; border-radius:50%; filter:blur(95px); pointer-events:none; z-index:0;}
+  .glow-lime{width:520px; height:520px; top:-170px; left:-170px;
+    background:radial-gradient(circle at 40% 40%, rgba(163,230,53,.5), rgba(163,230,53,0) 70%);}
+  .glow-rose{width:560px; height:560px; bottom:-200px; right:-200px;
+    background:radial-gradient(circle at 60% 60%, rgba(251,113,133,.42), rgba(251,113,133,0) 70%);}
+
+  .wrap{max-width:1040px; margin:0 auto; position:relative; z-index:1;}
+
+  /* ---- pill-shaped segmented top nav ---- */
+  .topnav{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:8px 10px 8px 8px; margin-bottom:26px;}
+  .nav-left{display:flex; align-items:center; gap:10px;}
+  .nav-logo{width:36px; height:36px; border-radius:50%; background:var(--surface-2); color:var(--ink);
+    display:flex; align-items:center; justify-content:center; flex:none;}
+  .nav-tabs{display:flex; gap:2px; background:var(--surface-2); border-radius:999px; padding:4px; overflow-x:auto;}
+  .nav-tab{padding:8px 16px; border-radius:999px; font-size:12.5px; font-weight:600; color:var(--ink-dim);
+    text-decoration:none; white-space:nowrap;}
+  .nav-tab.active{background:var(--ink); color:#07070a;}
+  .nav-right{display:flex; align-items:center; gap:10px;}
+  .conn{display:inline-flex; align-items:center; gap:7px; font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); white-space:nowrap;}
+  .dot{width:7px; height:7px; border-radius:50%; background:var(--ink-faint); flex:none;}
+  .dot.live{background:var(--lime); box-shadow:0 0 10px rgba(163,230,53,.7);}
+  button.btn{font-family:var(--font); font-size:12.5px; font-weight:600;
+    background:var(--surface-2); color:var(--ink); border:1px solid var(--border-strong); border-radius:999px;
+    padding:8px 16px; cursor:pointer;}
+  button.btn:hover{border-color:var(--lime);}
+
+  .page-head{margin:4px 0 24px;}
+  .kicker{font-family:var(--font-mono); font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-faint); margin:0 0 8px;}
+  h1{font-weight:700; font-size:clamp(24px,4.2vw,32px); line-height:1.15; margin:0 0 6px; letter-spacing:-0.01em; color:var(--ink);}
+  .subtitle{color:var(--ink-dim); font-size:14px; margin:0; max-width:70ch; line-height:1.55;}
+
+  /* ---- card grid ---- */
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-bottom:18px;}
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:22px; padding:22px;}
+  .card-wide{margin-bottom:18px;}
+  .card-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:14px;}
+  .card-kicker{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); margin:0;}
+
+  .big-stat{font-size:42px; font-weight:800; letter-spacing:-0.02em; margin:14px 0 2px; line-height:1; color:var(--ink);}
+  .big-stat-label{font-size:12.5px; color:var(--ink-dim); margin:0 0 16px;}
+  .progress-track{height:8px; border-radius:999px; background:var(--surface-2); overflow:hidden; margin-bottom:8px;}
+  .progress-fill{height:100%; border-radius:999px; background:linear-gradient(90deg, var(--cyan), var(--lime)); width:0%; transition:width .4s ease;}
+  .progress-note{font-size:12px; color:var(--ink-faint); margin:0 0 18px;}
+
+  .badge-row{display:flex; gap:10px; flex-wrap:wrap;}
+  .badge{display:flex; align-items:center; gap:8px; background:var(--surface-2); border-radius:14px; padding:8px 12px 8px 8px;}
+  .badge-dot{width:30px; height:30px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    font-size:11px; font-weight:800; flex:none;}
+  .badge-dot.cyan{background:var(--cyan); color:var(--cyan-ink);}
+  .badge-dot.lime{background:var(--lime); color:var(--lime-ink);}
+  .badge-dot.amber{background:var(--amber); color:var(--amber-ink);}
+  .badge .num{font-weight:700; font-size:14px; display:block; color:var(--ink);}
+  .badge .lbl{font-size:10px; color:var(--ink-faint); white-space:nowrap;}
+
+  /* ---- pill-shaped condition chips, inside their card ---- */
+  .pill-row{display:flex; flex-wrap:wrap; gap:8px;}
+  .pill{display:inline-flex; align-items:baseline; gap:6px; border-radius:999px; border:1px solid var(--border);
+    background:var(--surface-2); padding:9px 15px; font-size:13px; white-space:nowrap;}
+  .pill .lbl{font-family:var(--font-mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint);}
+  .pill .val{font-weight:700; font-size:15px; color:var(--ink);}
+
+  /* ---- activity: 7-day bar chart + by-source breakdown ---- */
+  .activity-head{display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:18px;}
+  .chart{display:flex; align-items:flex-end; gap:10px; height:130px; margin-bottom:22px;}
+  .chart-bar{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:8px; height:100%;}
+  .chart-bar-fill{width:100%; max-width:34px; border-radius:8px 8px 4px 4px; background:var(--surface-2); min-height:4px;}
+  .chart-bar-fill.today{background:linear-gradient(180deg, var(--lime), var(--cyan));}
+  .chart-bar-label{font-size:10.5px; color:var(--ink-faint); font-family:var(--font-mono);}
+  .source-list{display:flex; flex-direction:column; gap:11px;}
+  .source-row{display:flex; align-items:center; gap:10px; font-size:13px;}
+  .source-row .sdot{width:9px; height:9px; border-radius:50%; flex:none;}
+  .source-row .sdot.cyan{background:var(--cyan);} .source-row .sdot.lime{background:var(--lime);} .source-row .sdot.amber{background:var(--amber);}
+  .source-row .name{flex:1; color:var(--ink);}
+  .source-row .count{font-weight:700; color:var(--ink); font-family:var(--font-mono); font-size:12.5px;}
+
+  .section-head{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin:28px 0 12px;}
+  h2{font-size:16px; font-weight:700; margin:0; letter-spacing:-0.01em; color:var(--ink);}
+  .section-hint{font-size:12.5px; color:var(--ink-dim); margin:0;}
+
+  .empty{text-align:center; padding:30px 22px;}
+  .empty h3{font-size:16px; margin:0 0 8px; color:var(--ink);}
+  .empty p{color:var(--ink-dim); font-size:13.5px; max-width:52ch; margin:0 auto; line-height:1.6;}
+
+  /* ---- decision log, styled as "schedule" rows ---- */
+  .log{display:flex; flex-direction:column; gap:12px;}
+  .entry{background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:15px 18px;}
+  .entry-top{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin-bottom:8px;}
+  .entry .ts{font-family:var(--font-mono); font-size:11.5px; color:var(--ink-faint); white-space:nowrap;}
+  .tag{display:inline-flex; align-items:center; border-radius:999px; padding:4px 11px; font-family:var(--font-mono);
+    font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; white-space:nowrap; border:1px solid transparent;}
+  .tag.outline{border-color:var(--border-strong); color:var(--ink-dim); background:var(--surface-2);}
+  .tag.filled{background:linear-gradient(135deg, var(--cyan) 0%, var(--lime) 100%); color:#06110a; border-color:transparent;}
+  .tag.flagged{border-color:var(--rose); color:var(--rose); background:rgba(251,113,133,.1);}
+  .tag.source-firmware{border-color:rgba(163,230,53,.4); color:var(--lime); background:rgba(163,230,53,.1);}
+  .tag.source-watering_engine{border-color:rgba(34,211,238,.4); color:var(--cyan); background:rgba(34,211,238,.1);}
+  .tag.source-farmer_override, .tag.source-farmer_response{border-color:rgba(245,165,36,.4); color:var(--amber); background:rgba(245,165,36,.1);}
+  .entry .reason{font-size:13.5px; line-height:1.45; color:var(--ink); margin:2px 0 0;}
+  .entry .ctx{font-family:var(--font-mono); font-size:11px; color:var(--ink-faint); margin:8px 0 0;}
+
+  /* ---- terminal: raw device -> Firebase log lines, bypasses Render entirely ---- */
+  .terminal{background:#05050a; border:1px solid var(--border); border-radius:18px; padding:14px 18px;
+    font-family:var(--font-mono); font-size:12.5px; line-height:1.7; max-height:360px; overflow-y:auto;}
+  .term-line{display:flex; gap:10px; flex-wrap:wrap; padding:4px 0; border-bottom:1px solid rgba(255,255,255,.04);}
+  .term-line:last-child{border-bottom:none;}
+  .term-ts{color:var(--ink-faint); white-space:nowrap; flex:none;}
+  .term-text{color:var(--ink-dim); word-break:break-word;}
+  .term-line.term-autonomy .term-text{color:var(--lime); font-weight:600;}
+  .term-line.term-profile .term-text{color:var(--cyan);}
+  .term-empty{color:var(--ink-dim); font-size:13.5px; line-height:1.6; margin:0; text-align:center; padding:16px 6px;}
+
+  .footer{margin-top:36px; padding-top:16px; border-top:1px solid var(--border); font-family:var(--font-mono); font-size:11px; color:var(--ink-faint);}
+
+  @media (max-width:760px){
+    .grid{grid-template-columns:1fr;}
+  }
+  @media (max-width:520px){
+    .topnav{border-radius:22px;}
+    .nav-tabs{width:100%; order:3;}
+  }
+</style>
+
+<div class="glow glow-lime" aria-hidden="true"></div>
+<div class="glow glow-rose" aria-hidden="true"></div>
+
+<div class="wrap">
+  <nav class="topnav">
+    <div class="nav-left">
+      <div class="nav-logo" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="18" height="18" fill="none">
+          <path d="M24 5 L40.5 42 H31.8 L27.3 31.5 H20.7 L16.2 42 H7.5 Z" fill="currentColor"/>
+          <circle cx="24" cy="26.2" r="2.6" fill="var(--surface-2)"/>
+        </svg>
+      </div>
+    </div>
+    <div class="nav-tabs">
+      <a href="#top" class="nav-tab active">Overview</a>
+      <a href="#conditions-section" class="nav-tab">Conditions</a>
+      <a href="#terminal-section" class="nav-tab">Terminal</a>
+      <a href="#log-section" class="nav-tab">Decision Log</a>
+    </div>
+    <div class="nav-right">
+      <span class="conn"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </nav>
+
+  <div class="page-head" id="top">
+    <p class="kicker">ASTRA &middot; SoilSense</p>
+    <h1>Decision Validator</h1>
+    <p class="subtitle">Every decision ASTRA has made, from every source -- the backend watering engine, farmer overrides, farmer responses to an ask-first prompt, and the node's own offline autonomy and hardware failsafe -- in one chronological log, alongside the actual soil conditions at the time. Use it to check that Core UI's decisions really do match the readings.</p>
+  </div>
+
+  <div id="emptyState" class="card empty" style="display:none;">
+    <h3>No decisions logged yet</h3>
+    <p>This page reads from the same Firebase project the node's firmware and Core_UI.html push to. It fills in once the node makes its first offline-autonomy decision, or once Core_UI.html is open with a live BLE connection and the watering engine ticks.</p>
+  </div>
+
+  <div id="content" style="display:none;">
+    <div class="grid">
+      <div class="card">
+        <p class="card-kicker">Validation overview</p>
+        <p class="big-stat" id="validationPct">–</p>
+        <p class="big-stat-label" id="totalDecisionsLabel">0 decisions logged</p>
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        <p class="progress-note" id="progressNote"></p>
+        <div class="badge-row">
+          <div class="badge"><span class="badge-dot cyan">WE</span><span><span class="num" id="badgeWatering">0</span><span class="lbl">Watering&nbsp;engine</span></span></div>
+          <div class="badge"><span class="badge-dot lime">FW</span><span><span class="num" id="badgeFirmware">0</span><span class="lbl">Offline&nbsp;autonomy</span></span></div>
+          <div class="badge"><span class="badge-dot amber">FA</span><span><span class="num" id="badgeFarmer">0</span><span class="lbl">Farmer&nbsp;actions</span></span></div>
+        </div>
+      </div>
+
+      <div class="card" id="conditions-section">
+        <div class="card-head">
+          <p class="card-kicker">Current conditions</p>
+          <p class="section-hint" id="conditionsAge"></p>
+        </div>
+        <div class="pill-row" id="conditionsRow"></div>
+      </div>
+    </div>
+
+    <div class="card card-wide">
+      <div class="activity-head">
+        <div>
+          <p class="card-kicker">Activity</p>
+          <p class="big-stat-label" style="margin:4px 0 0;">Decisions over the last 7 days</p>
+        </div>
+      </div>
+      <div class="chart" id="activityChart"></div>
+      <p class="card-kicker">By source</p>
+      <div class="source-list" id="bySourceList" style="margin-top:12px;"></div>
+    </div>
+
+    <div class="section-head" id="terminal-section">
+      <h2>Terminal</h2>
+      <p class="section-hint">Board &rarr; Firebase direct, never through Render</p>
+    </div>
+    <div class="card">
+      <p class="big-stat-label" style="margin:0 0 12px;">Crop-profile syncs and offline-autonomy pump decisions, mirrored straight from the board's own serial output the moment they happen -- this fills in even on a board that has never once reached the backend, as long as it can reach Firebase.</p>
+      <div class="terminal" id="terminalBox"></div>
+    </div>
+
+    <div class="section-head" id="log-section">
+      <h2>Decision log</h2>
+      <p class="section-hint">Newest first</p>
+    </div>
+    <div class="log" id="logList"></div>
+  </div>
+
+  <footer class="footer">ASTRA &middot; Decision Validator &middot; Firebase Realtime Database &middot; polls every 20s</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var FIREBASE_BASE = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
+  var POLL_MS = 20000;
+
+  function el(id){ return document.getElementById(id); }
+  function fmt(n, d){ if (n === null || n === undefined || isNaN(n)) return "–"; return Number(n).toFixed(d === undefined ? 1 : d); }
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+    });
+  }
+
+  function setConn(live, text){
+    el("connDot").className = "dot" + (live ? " live" : "");
+    el("connText").textContent = text;
+  }
+
+  // Firebase's REST API returns an OBJECT keyed by auto-generated push IDs (or literally
+  // `null` when empty), the same shape remote_monitor.html already handles for /readings.json.
+  async function fetchCollection(path){
+    var res = await fetch(FIREBASE_BASE + path);
+    if (!res.ok) throw new Error("status " + res.status);
+    var data = await res.json();
+    if (!data) return [];
+    var rows = Object.keys(data).map(function(k){ return data[k]; });
+    rows.sort(function(a,b){ return (a.timestamp||0) - (b.timestamp||0); });
+    return rows;
+  }
+
+  function fmtDateTime(ts){
+    if (!ts) return "–";
+    var d = new Date(ts);
+    return d.toLocaleDateString("en-IN", {day:"2-digit", month:"short"}) + " " +
+           d.toLocaleTimeString("en-IN", {hour:"2-digit", minute:"2-digit", second:"2-digit"});
+  }
+
+  var SOURCE_LABELS = {
+    firmware: "Firmware",
+    watering_engine: "Watering Engine",
+    farmer_override: "Farmer Override",
+    farmer_response: "Farmer Response"
+  };
+  var ACTION_LABELS = {
+    pump_on: "Pump ON", pump_off: "Pump OFF", no_decision: "No decision yet",
+    override_auto: "Override → Auto", override_force: "Override → Force", override_prevent: "Override → Prevent",
+    farmer_response_water: "Farmer said: Water", farmer_response_skip: "Farmer said: Skip"
+  };
+  // Filled pill = the action that actually turns the pump toward ON / forces water; outline
+  // = everything else (OFF, prevent, skip, no-decision, farmer-override-to-auto). This is the
+  // visual identity signal alongside color -- never color alone.
+  var FILLED_ACTIONS = { pump_on:1, override_force:1, farmer_response_water:1 };
+
+  // The actual validation check: for a pump_on/pump_off decision that carried both the
+  // reading and the crop's threshold band, does the number really support the action? Only
+  // meaningful for watering_engine/firmware pump decisions -- overrides and farmer
+  // responses are deliberately exempt (a farmer can choose to water or skip for reasons no
+  // sensor threshold captures, that's not an "inconsistency").
+  function checkConsistency(row){
+    if (row.action !== "pump_on" && row.action !== "pump_off") return null;
+    var m = row.moisture_pct, lo = row.moisture_threshold_low, hi = row.moisture_threshold_high;
+    if (m === null || m === undefined || lo === null || lo === undefined || hi === null || hi === undefined) return null;
+    if (row.action === "pump_on") return m <= lo ? true : false;
+    return m >= hi ? true : false;
+  }
+
+  function groupBySource(decisions){
+    var out = {};
+    decisions.forEach(function(d){ out[d.source] = (out[d.source]||0) + 1; });
+    return out;
+  }
+
+  function renderSummary(decisions, bySource){
+    var checkable = decisions.filter(function(d){ return checkConsistency(d) !== null; });
+    var consistent = checkable.filter(function(d){ return checkConsistency(d) === true; }).length;
+    var flagged = checkable.length - consistent;
+    var pct = checkable.length ? Math.round(consistent / checkable.length * 100) : null;
+
+    el("validationPct").textContent = pct === null ? "–" : pct + "%";
+    el("totalDecisionsLabel").textContent = decisions.length + " decision" + (decisions.length === 1 ? "" : "s") + " logged";
+    el("progressFill").style.width = (pct === null ? 0 : pct) + "%";
+    el("progressNote").textContent = checkable.length
+      ? (flagged + " flagged of " + checkable.length + " checked decision" + (checkable.length === 1 ? "" : "s"))
+      : "No automated checks yet -- these appear once a pump on/off decision carries both a reading and a threshold band.";
+
+    el("badgeWatering").textContent = String(bySource.watering_engine || 0);
+    el("badgeFirmware").textContent = String(bySource.firmware || 0);
+    el("badgeFarmer").textContent = String((bySource.farmer_override || 0) + (bySource.farmer_response || 0));
+  }
+
+  function renderConditions(readings){
+    if (!readings.length){ el("conditionsRow").innerHTML = ""; el("conditionsAge").textContent = ""; return; }
+    var r = readings[readings.length - 1];
+    el("conditionsAge").textContent = "as of " + fmtDateTime(r.timestamp);
+    var tiles = [
+      ["Moisture", fmt(r.moisture_pct,1) + "%"],
+      ["Soil temp", fmt(r.soil_temp_c,1) + "°C"],
+      ["Air temp", fmt(r.air_temp_c,1) + "°C"],
+      ["Humidity", fmt(r.humidity_pct,1) + "%"]
+    ];
+    if (r.ec_uscm !== null && r.ec_uscm !== undefined){ tiles.push(["EC", fmt(r.ec_uscm,0) + " µS/cm"]); }
+    if (r.light_lux !== null && r.light_lux !== undefined){ tiles.push(["Light", fmt(r.light_lux,0) + " lux"]); }
+    el("conditionsRow").innerHTML = tiles.map(function(t){
+      return '<div class="pill"><span class="lbl">'+t[0]+'</span><span class="val">'+t[1]+'</span></div>';
+    }).join("");
+  }
+
+  // Last-7-calendar-days decision counts (local time), plus the by-source breakdown --
+  // purely presentational, derived from the same `decisions` array already fetched above.
+  function renderActivity(decisions, bySource){
+    var now = new Date();
+    var days = [];
+    for (var i = 6; i >= 0; i--){
+      days.push({ date: new Date(now.getFullYear(), now.getMonth(), now.getDate() - i), count: 0 });
+    }
+    decisions.forEach(function(d){
+      if (!d.timestamp) return;
+      var dt = new Date(d.timestamp);
+      for (var j = 0; j < days.length; j++){
+        var day = days[j].date;
+        if (dt.getFullYear() === day.getFullYear() && dt.getMonth() === day.getMonth() && dt.getDate() === day.getDate()){
+          days[j].count++;
+          break;
+        }
+      }
+    });
+    var maxCount = 1;
+    days.forEach(function(d){ if (d.count > maxCount) maxCount = d.count; });
+    var todayKey = days[days.length - 1].date.toDateString();
+    el("activityChart").innerHTML = days.map(function(d){
+      var h = Math.max(6, Math.round(d.count / maxCount * 118));
+      var isToday = d.date.toDateString() === todayKey;
+      var label = d.date.toLocaleDateString("en-IN", {weekday:"short"});
+      var title = label + ": " + d.count + " decision" + (d.count === 1 ? "" : "s");
+      return '<div class="chart-bar">' +
+        '<div class="chart-bar-fill' + (isToday ? " today" : "") + '" style="height:' + h + 'px" title="' + title + '"></div>' +
+        '<span class="chart-bar-label">' + label + '</span></div>';
+    }).join("");
+
+    var rows = [
+      { label: "Watering engine", count: bySource.watering_engine || 0, cls: "cyan" },
+      { label: "Offline autonomy", count: bySource.firmware || 0, cls: "lime" },
+      { label: "Farmer actions", count: (bySource.farmer_override || 0) + (bySource.farmer_response || 0), cls: "amber" }
+    ];
+    el("bySourceList").innerHTML = rows.map(function(r){
+      return '<div class="source-row"><span class="sdot ' + r.cls + '"></span><span class="name">' + r.label + '</span><span class="count">' + r.count + '</span></div>';
+    }).join("");
+  }
+
+  function renderLog(decisions){
+    if (!decisions.length){
+      el("logList").innerHTML = '<p class="section-hint">No decisions logged yet -- these appear once the firmware (offline autonomy / failsafe) or Core_UI.html (watering engine / overrides / farmer responses) pushes one.</p>';
+      return;
+    }
+    var newestFirst = decisions.slice().reverse();
+    el("logList").innerHTML = newestFirst.map(function(d){
+      var sourceLabel = SOURCE_LABELS[d.source] || d.source || "Unknown";
+      var actionLabel = ACTION_LABELS[d.action] || d.action || "–";
+      var filled = FILLED_ACTIONS[d.action];
+      var consistent = checkConsistency(d);
+      var checkTag = consistent === null ? "" :
+        consistent ? '<span class="tag outline">✓ Consistent</span>' : '<span class="tag flagged">⚠ Check this</span>';
+      var ctxParts = [];
+      if (d.crop_name) ctxParts.push(d.crop_name);
+      if (d.moisture_pct !== null && d.moisture_pct !== undefined) ctxParts.push(fmt(d.moisture_pct,1) + "% moisture");
+      if (d.moisture_threshold_low !== null && d.moisture_threshold_low !== undefined && d.moisture_threshold_high !== null && d.moisture_threshold_high !== undefined){
+        ctxParts.push("band " + fmt(d.moisture_threshold_low,1) + "–" + fmt(d.moisture_threshold_high,1) + "%");
+      }
+      return '<div class="entry">' +
+        '<div class="entry-top">' +
+        '<span class="ts">' + fmtDateTime(d.timestamp) + '</span>' +
+        '<span class="tag outline source-' + d.source + '">' + sourceLabel + '</span>' +
+        '<span class="tag ' + (filled ? "filled" : "outline") + '">' + actionLabel + '</span>' +
+        (checkTag || '') +
+        '</div>' +
+        '<p class="reason">' + (d.reason || '') + '</p>' +
+        (ctxParts.length ? '<p class="ctx">' + ctxParts.join(" · ") + '</p>' : '') +
+        '</div>';
+    }).join("");
+  }
+
+  // Raw board -> Firebase text lines (crop-profile syncs, offline-autonomy pump decisions),
+  // pushed straight from the firmware's pushSerialLogToFirebase() -- see that function's
+  // comment in the .ino for why this bypasses Render entirely. Independent of the
+  // decisions/readings collections above: a board can have lines here even if it has
+  // NEVER once reached the backend, as long as it reaches Firebase.
+  function renderTerminal(lines){
+    var box = el("terminalBox");
+    if (!lines.length){
+      box.innerHTML = '<p class="term-empty">No serial log lines yet -- these appear the moment a board with WiFi logging on syncs a crop profile or makes an offline-autonomy pump decision. Goes straight to Firebase, never through Render.</p>';
+      return;
+    }
+    box.innerHTML = lines.map(function(l){
+      var tagCls = l.tag === "autonomy" ? "term-autonomy" : l.tag === "profile" ? "term-profile" : "term-other";
+      return '<div class="term-line ' + tagCls + '">' +
+        '<span class="term-ts">' + fmtDateTime(l.timestamp) + '</span>' +
+        '<span class="term-text">' + escapeHtml(l.line || "") + '</span>' +
+        '</div>';
+    }).join("");
+    box.scrollTop = box.scrollHeight;  // newest line (bottom of a chronological list) in view
+  }
+
+  async function refresh(){
+    try {
+      setConn(false, "Checking…");
+      var readings = await fetchCollection("/readings.json");
+      var decisions = await fetchCollection("/decisions.json");
+      var serialLog = await fetchCollection("/serial_log.json");
+
+      if (!decisions.length && !readings.length && !serialLog.length){
+        el("emptyState").style.display = "";
+        el("content").style.display = "none";
+        setConn(true, "Online — nothing logged yet");
+      } else {
+        el("emptyState").style.display = "none";
+        el("content").style.display = "";
+        var bySource = groupBySource(decisions);
+        renderSummary(decisions, bySource);
+        renderConditions(readings);
+        renderActivity(decisions, bySource);
+        renderTerminal(serialLog);
+        renderLog(decisions);
+        setConn(true, "Online — " + decisions.length + " decisions, " + readings.length + " readings, " + serialLog.length + " log lines");
+      }
+    } catch (e){
+      setConn(false, "Can't reach Firebase (" + e.message + ")");
+    }
+  }
+
+  el("refreshBtn").addEventListener("click", refresh);
+  refresh();
+  setInterval(refresh, POLL_MS);
+})();
+</script>

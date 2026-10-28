@@ -1955,6 +1955,13 @@
     const SAMPLE_INTERVAL_MS = 30 * 60 * 1000; // 30 min per spec -- shorten for demos to see the automatic sampling loop run faster
     const WATERING_POLL_MS = 8000; // poll cadence for /api/watering/decision
     const DEVICE_STATUS_POLL_MS = 8000; // poll cadence for /api/telemetry/live (real BLE-sourced readings only)
+    // Same free Firebase Realtime Database the node's firmware already pushes the
+    // continuous research log to (see FIREBASE_HOST in astra_node_uno_r4_ble_PRODUCTION.ino
+    // and remote_monitor.html) -- here used for a DIFFERENT path, /decisions.json, so every
+    // decision ASTRA makes (backend watering engine, farmer overrides, farmer responses,
+    // plus the firmware's own offline-autonomy/failsafe entries) lands in one unified,
+    // durable, chronologically-sortable log a validation dashboard can read back.
+    const FIREBASE_BASE = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
 
     async function fetchWithFallback(path, options = {}) {
       if (path.startsWith('http')) return fetch(path, options);
@@ -3322,6 +3329,59 @@ const crops = {
     let askFarmerCountdownTimer = null;
     let wateringStatus = null;
 
+    // Best-effort, fire-and-forget audit log: a failed push here must never block or delay
+    // the actual watering control flow -- whatever triggered this call (a relay write, an
+    // override click, a farmer response) has already happened by the time this runs. Posts
+    // to the SAME Firebase project and /decisions.json path the firmware's own
+    // pushDecisionToFirebase() writes offline-autonomy/failsafe decisions to (see
+    // astra_node_uno_r4_ble_PRODUCTION.ino), so both sources land in one unified log.
+    async function pushDecisionToFirebase(entry) {
+      // Same crop.moisture[0]/[1] band currentCropMoistureThreshold() and the on-screen
+      // cards already use -- included on every entry so the validation dashboard can check
+      // "was moisture_pct really outside this crop's band" against the actual numbers,
+      // the same thing the firmware side attaches for its own offline decisions.
+      const cropBand = (state.selectedCrop && crops[state.selectedCrop]) ? crops[state.selectedCrop].moisture : null;
+      try {
+        await fetch(FIREBASE_BASE + '/decisions.json', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({
+            node_id: 'ASTRA-UNO-R4-01',
+            timestamp: { '.sv': 'timestamp' },
+            moisture_pct: state.data.moisture,
+            crop_name: state.selectedCrop || null,
+            moisture_threshold_low: cropBand ? cropBand[0] : null,
+            moisture_threshold_high: cropBand ? cropBand[1] : null
+          }, entry))
+        });
+      } catch (e) {
+        console.warn('[FIREBASE] decision log push failed:', e);
+      }
+    }
+
+    // Logs a new entry only when the engine's actual decision/state/override actually
+    // changed since the last poll -- WATERING_POLL_MS is 8s, so logging every tick
+    // unconditionally would mean ~450 near-duplicate entries per hour even when nothing
+    // is happening. A real change (pump flips, engine enters/leaves asking_farmer, the
+    // override mode changes) is always still captured, which is what validation needs.
+    let lastLoggedDecisionKey = null;
+    function logWateringDecisionIfChanged() {
+      if (!wateringStatus) return;
+      const shouldWater = wateringStatus.last_decision ? wateringStatus.last_decision.should_water : null;
+      const engineState = wateringStatus.state || null;
+      const overrideMode = wateringStatus.override_mode || null;
+      const key = JSON.stringify([shouldWater, engineState, overrideMode]);
+      if (key === lastLoggedDecisionKey) return;
+      lastLoggedDecisionKey = key;
+      pushDecisionToFirebase({
+        source: 'watering_engine',
+        action: shouldWater === true ? 'pump_on' : shouldWater === false ? 'pump_off' : 'no_decision',
+        reason: (wateringStatus.last_decision && wateringStatus.last_decision.reason) || null,
+        engine_state: engineState,
+        override_mode: overrideMode
+      });
+    }
+
     async function pollWateringStatus() {
       try {
         // POST (not GET) here on purpose: astra_backend.py's GET handler for this path is a
@@ -3347,6 +3407,7 @@ const crops = {
       if (wateringStatus && wateringStatus.last_decision) {
         writeRelayIfNeeded(wateringStatus.last_decision.should_water);
       }
+      logWateringDecisionIfChanged();
       renderWatering();
     }
 
@@ -3366,6 +3427,11 @@ const crops = {
       } catch (e) {
         console.warn('watering override failed:', e);
       }
+      pushDecisionToFirebase({
+        source: 'farmer_override',
+        action: 'override_' + mode,
+        reason: 'Farmer set the watering override to "' + mode + '"'
+      });
       pollWateringStatus();
     }
 
@@ -3383,6 +3449,11 @@ const crops = {
       } catch (e) {
         console.warn('farmer-response failed:', e);
       }
+      pushDecisionToFirebase({
+        source: 'farmer_response',
+        action: 'farmer_response_' + (answer ? 'water' : 'skip'),
+        reason: 'Farmer answered the ask-farmer prompt: ' + (answer ? 'water now' : 'skip watering')
+      });
       pollWateringStatus();
     }
 

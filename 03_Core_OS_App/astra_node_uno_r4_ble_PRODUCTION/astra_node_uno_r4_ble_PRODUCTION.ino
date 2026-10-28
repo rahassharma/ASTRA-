@@ -108,9 +108,32 @@ const char* ssid = SECRET_SSID;        // defined in arduino_secrets.h (gitignor
 const char* password = SECRET_PASS;    // defined in arduino_secrets.h (gitignored)
 const char* BACKEND_HOST = "astra-1-uf7q.onrender.com";  // same backend Core_UI.html already talks to
 const uint16_t BACKEND_PORT = 443;                       // HTTPS -- Render only serves TLS
+
+// Separate, OPTIONAL add-on to the WiFi logging above -- off by default, does not change
+// any existing behavior. When true, every snapshot ALSO asks the real backend watering
+// engine (the same WateringDecisionEngine Core_UI.html drives) what it would decide for
+// this exact reading, with no phone/BLE/Core_UI involved at all, and logs that answer to
+// Firebase alongside the reading (source="backend_wifi" in /decisions.json, distinct from
+// this board's own local offline-autonomy hysteresis). The point: the deployed data-
+// collection nodes (outdoor/indoor, already logging thousands of readings) can also prove
+// out whether the actual decision engine behind Core UI makes sensible calls across real
+// field data, continuously, independent of whether anyone's phone is ever connected --
+// i.e. validating that ASTRA/Core UI is useful, not just that this board's own hysteresis
+// is. See queryBackendDecisionAndLog() below. Requires ENABLE_WIFI_LOGGING = true above.
+const bool ENABLE_BACKEND_DECISION_VALIDATION = false;  // opt-in -- flip true to collect this
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000;     // give up after this long so a
                                                           // misconfigured/absent network can
                                                           // never hang BLE/relay setup
+
+// Render's free tier has no persistent disk -- confirmed on real hardware that its
+// local research_log.jsonl gets wiped every time the free instance restarts (idle
+// spin-down or a new deploy), which is often. Remote Monitor's "continuous research
+// log" needs data that actually survives, so every snapshot also goes straight to a
+// free Firebase Realtime Database below, which keeps it indefinitely. Render above is
+// untouched and still gets the reading too (farmer-facing session/watering logic
+// depends on that path) -- this is purely an additional, more durable copy.
+const char* FIREBASE_HOST = "jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
+const uint16_t FIREBASE_PORT = 443;
 
 // ============================================================================
 // BLE GATT SERVER SETUP
@@ -170,7 +193,7 @@ bool bleInitialized = false;
 // --------------------------------|-------------|-------------|---------------------------
 // DHT22 air temp/humidity         | VCC         | 5V          |
 //                                 | GND         | GND         |
-//                                 | DATA        | D3          | needs a 10k ohm pull-up
+//                                 | DATA        | D5          | needs a 10k ohm pull-up
 //                                 |             |             | between DATA and VCC if using
 //                                 |             |             | a bare sensor (most 3-pin
 //                                 |             |             | breakout modules already have
@@ -211,7 +234,17 @@ const unsigned long RELAY_MAX_ON_MS = 30UL * 60UL * 1000UL;  // hardware failsaf
                                                                // is lost while the relay is ON
 unsigned long relayOnSince = 0;
 
-void setRelay(bool on) {
+// decisionReason == nullptr means "don't log this transition to Firebase" -- pass that
+// explicitly from the boot-time sync and from the phone-mirrored write (Core_UI.html logs
+// that one itself, with the backend watering engine's full reason text attached; logging it
+// again here too would just duplicate the same physical event with less context, since the
+// board has no idea why the phone asked for it). Pass a real reason string only from a
+// decision this board actually made on its own: offline autonomy or the relay failsafe
+// below. No default value here on purpose -- Arduino's auto-generated function prototype
+// would otherwise repeat the default-argument specifier and fail to compile ("default
+// argument given for parameter 2... after a previous specification"), so every call site
+// below passes decisionReason explicitly, nullptr included.
+void setRelay(bool on, const char* decisionReason) {
   relayState = on;
   bool pinLevel = RELAY_ACTIVE_LOW ? !on : on;
   digitalWrite(PIN_RELAY, pinLevel ? HIGH : LOW);
@@ -223,6 +256,12 @@ void setRelay(bool on) {
   }
   Serial.print("[RELAY] Pump -> ");
   Serial.println(on ? "ON" : "OFF");
+
+  // The physical actuation above has already happened -- this is purely an additional,
+  // best-effort audit-log entry and never gates or delays the real relay write.
+  if (decisionReason != nullptr) {
+    pushDecisionToFirebase(on, decisionReason);
+  }
 }
 
 
@@ -294,6 +333,7 @@ void saveCropProfileIfChanged(CropProfile incoming) {
 
   if (unchanged) {
     Serial.println("[PROFILE] Crop profile unchanged -- skipping flash write");
+    pushSerialLogToFirebase("[PROFILE] Crop profile unchanged -- skipping flash write", "profile");
   } else {
     EEPROM.put(EEPROM_PROFILE_ADDR, activeProfile);
     Serial.print("[PROFILE] Crop profile saved -- cropId=");
@@ -303,6 +343,13 @@ void saveCropProfileIfChanged(CropProfile incoming) {
     Serial.print(",");
     Serial.print(activeProfile.moistureHigh, 1);
     Serial.println("]");
+
+    // Mirror that same line to Firebase (see pushSerialLogToFirebase() further down for
+    // why this goes straight to Firebase rather than through the backend/Render).
+    String profileLine = "[PROFILE] Crop profile saved -- cropId=" + String(activeProfile.cropId) +
+                          " moisture[" + String(activeProfile.moistureLow, 1) + "," +
+                          String(activeProfile.moistureHigh, 1) + "]";
+    pushSerialLogToFirebase(profileLine, "profile");
   }
 }
 
@@ -313,10 +360,19 @@ void applyAutonomousIrrigation() {
   if (!profileValid) return; // no crop synced yet -- do nothing rather than guess
   if (currentVWC <= activeProfile.moistureLow && !relayState) {
     Serial.println("[AUTO] Soil below crop's moisture threshold -- pump ON (offline autonomy)");
-    setRelay(true);
+    setRelay(true, "Offline autonomy: soil moisture at/below crop's low threshold");
+    // Mirrors straight to Firebase too (see pushSerialLogToFirebase() further down) --
+    // this is the exact event the "Terminal" tab is meant to surface: a pump decision
+    // this board made entirely on its own, with no phone and no backend involved.
+    pushSerialLogToFirebase(
+      "[AUTO] Soil at " + String(currentVWC, 1) + "% <= threshold " +
+      String(activeProfile.moistureLow, 1) + "% -- pump ON (offline autonomy)", "autonomy");
   } else if (currentVWC >= activeProfile.moistureHigh && relayState) {
     Serial.println("[AUTO] Soil at/above crop's moisture threshold -- pump OFF (offline autonomy)");
-    setRelay(false);
+    setRelay(false, "Offline autonomy: soil moisture at/above crop's high threshold");
+    pushSerialLogToFirebase(
+      "[AUTO] Soil at " + String(currentVWC, 1) + "% >= threshold " +
+      String(activeProfile.moistureHigh, 1) + "% -- pump OFF (offline autonomy)", "autonomy");
   }
 }
 
@@ -413,7 +469,7 @@ float readEC(float currentSoilTemp) {
 unsigned long lastSampleTime = 0;
 bool firstSnapshotTaken = false;  // forces the very first snapshot to fire immediately at
                                    // boot instead of waiting a full SAMPLE_INTERVAL_MS first
-const unsigned long SAMPLE_INTERVAL_MS = 30 * 1000;  // TEMP FOR DIAGNOSIS -- was 5 * 60 * 1000 (5 minutes), Claude will revert this after the test
+const unsigned long SAMPLE_INTERVAL_MS = 5 * 60 * 1000;  // 5 minutes
 const unsigned long LIVE_PUSH_INTERVAL_MS = 1500;          // 1.5 seconds for live stream
 
 // ============================================================================
@@ -579,12 +635,18 @@ void pushReadingOverWiFi(const SoilReading &reading) {
   doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
   doc["humidity_pct"] = serialized(String(reading.humidity_percent, 2));
   doc["ec_uscm"] = serialized(String(reading.ec_uscm, 1));
+  doc["light_lux"] = serialized(String(reading.light_lux, 0));
   String body;
   serializeJson(doc, body);
 
   WiFiSSLClient client;
   if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
-    Serial.println("[WIFI] WARN: could not reach backend over HTTPS -- skipping this snapshot's push.");
+    Serial.print("[WIFI] WARN: could not reach backend over HTTPS -- skipping this snapshot's push. ");
+    Serial.print("(WiFi.status()=");
+    Serial.print(WiFi.status());
+    Serial.print(" RSSI=");
+    Serial.print(WiFi.RSSI());
+    Serial.println("dBm -- a cold/sleeping Render free-tier dyno looks identical to this from here; see the keep-render-awake workflow)");
     return;
   }
 
@@ -609,6 +671,342 @@ void pushReadingOverWiFi(const SoilReading &reading) {
 
   Serial.print("[WIFI] Snapshot pushed to /api/sensor-reading -> ");
   Serial.println(statusLine);
+}
+
+// ============================================================================
+// FIREBASE RESEARCH LOG PUSH (OPTIONAL, ADDITIONAL -- see FIREBASE_HOST above)
+// ============================================================================
+// Same best-effort contract as pushReadingOverWiFi() above: never retries in a
+// tight loop, never blocks longer than a few seconds, a bad network just means this
+// one snapshot's Firebase copy is skipped. Posts to Firebase Realtime Database's
+// REST API, which auto-generates a unique key per POST -- exactly like appending
+// one line to an unbounded log, but it actually survives a backend restart.
+void pushReadingToFirebase(const SoilReading &reading) {
+  if (!ENABLE_WIFI_LOGGING) return;
+
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
+    // pushReadingOverWiFi() already tried a reconnect for this same snapshot --
+    // if it's still down, there's nothing more to try here.
+    return;
+  }
+
+  StaticJsonDocument<256> doc;
+  doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
+  doc["soil_temp_c"] = serialized(String(reading.soil_temp_c, 2));
+  doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
+  doc["humidity_pct"] = serialized(String(reading.humidity_percent, 2));
+  doc["ec_uscm"] = serialized(String(reading.ec_uscm, 1));
+  doc["light_lux"] = serialized(String(reading.light_lux, 0));
+  // Ask Firebase to fill in its own server-side clock (epoch milliseconds) rather
+  // than trusting this board's -- there's no RTC/NTP sync here, which is why the
+  // BLE snapshot JSON's own timestamp_unix prints as 4294967295 (uninitialized).
+  JsonObject sv = doc.createNestedObject("timestamp");
+  sv[".sv"] = "timestamp";
+
+  String body;
+  serializeJson(doc, body);
+
+  WiFiSSLClient client;
+  if (!client.connect(FIREBASE_HOST, FIREBASE_PORT)) {
+    Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this snapshot's push.");
+    return;
+  }
+
+  client.println("POST /readings.json HTTP/1.1");
+  client.print("Host: ");
+  client.println(FIREBASE_HOST);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: ");
+  client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+
+  unsigned long waitStart = millis();
+  while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
+    delay(10);
+  }
+  String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
+  client.stop();
+
+  Serial.print("[FIREBASE] Snapshot pushed -> ");
+  Serial.println(statusLine);
+}
+
+// ============================================================================
+// DECISION LOG PUSH (OPTIONAL, ADDITIONAL -- same Firebase project as the research log
+// above, different path: /decisions.json instead of /readings.json)
+// ============================================================================
+// Captures every decision THIS BOARD makes entirely on its own, with no phone involved:
+// offline autonomy (applyAutonomousIrrigation() above) and the relay failsafe -- see the
+// decisionReason comment on setRelay() for why the phone-mirrored write is deliberately
+// NOT logged here (Core_UI.html logs that event itself, with the backend watering engine's
+// actual reason text attached, which this board has no way to know). Same best-effort
+// contract as the research-log push above: never retries, never blocks longer than a few
+// seconds, a bad network just means this one decision's log entry is skipped -- the relay
+// itself has already physically acted by the time this runs (see setRelay()).
+void pushDecisionToFirebase(bool pumpOn, const char* reason) {
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
+
+  StaticJsonDocument<256> doc;
+  doc["node_id"] = "ASTRA-UNO-R4-01";
+  doc["source"] = "firmware";
+  doc["action"] = pumpOn ? "pump_on" : "pump_off";
+  doc["reason"] = reason;
+  doc["moisture_pct"] = serialized(String(currentVWC, 2));
+  if (profileValid) {
+    doc["crop_id"] = activeProfile.cropId;
+    // The actual numbers applyAutonomousIrrigation() just compared against -- included so
+    // a validation dashboard can check the math itself (e.g. "was moisture_pct really <=
+    // moisture_threshold_low when this logged a pump_on") instead of trusting the reason
+    // string alone.
+    doc["moisture_threshold_low"] = serialized(String(activeProfile.moistureLow, 2));
+    doc["moisture_threshold_high"] = serialized(String(activeProfile.moistureHigh, 2));
+  }
+  // Same Firebase-server-clock trick as the research log push -- this board has no
+  // RTC/NTP sync of its own (see pushReadingToFirebase() above).
+  JsonObject sv = doc.createNestedObject("timestamp");
+  sv[".sv"] = "timestamp";
+
+  String body;
+  serializeJson(doc, body);
+
+  WiFiSSLClient client;
+  if (!client.connect(FIREBASE_HOST, FIREBASE_PORT)) {
+    Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this decision log entry.");
+    return;
+  }
+
+  client.println("POST /decisions.json HTTP/1.1");
+  client.print("Host: ");
+  client.println(FIREBASE_HOST);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: ");
+  client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+
+  unsigned long waitStart = millis();
+  while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
+    delay(10);
+  }
+  String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
+  client.stop();
+
+  Serial.print("[FIREBASE] Decision logged -> ");
+  Serial.println(statusLine);
+}
+
+// ============================================================================
+// SERIAL LOG MIRROR (OPTIONAL, ADDITIONAL -- same Firebase project, new path:
+// /serial_log.json)
+// ============================================================================
+// Mirrors specific lines this board already prints to Serial straight to Firebase,
+// as its own text entry -- a literal terminal transcript, not a restructured decision
+// record (that's what pushDecisionToFirebase() above is for). Exists specifically
+// because BOTH decision-logging paths already in this file (queryBackendDecisionAndLog()
+// above, and the backend's own engine-side Firebase push) still depend on this board
+// reaching Render over the internet at least periodically -- if it never does, neither
+// of those ever fires. This path goes straight to Firebase and never touches Render at
+// all, so it works even on a board that has NEVER once reached the backend, as long as
+// it can reach Firebase -- which, unlike Render's free tier, never cold-starts or sleeps.
+// Fired from exactly two places (see call sites): a crop-profile sync
+// (saveCropProfileIfChanged()) and an offline-autonomy pump decision
+// (applyAutonomousIrrigation()) -- the two events the user asked to see in a live
+// terminal view. Same best-effort contract as every other push in this file: never
+// retries, never blocks more than a few seconds, a bad network just means this one
+// line is skipped -- whatever action it describes has already happened by the time
+// this runs.
+void pushSerialLogToFirebase(const String &line, const char* tag) {
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
+
+  StaticJsonDocument<384> doc;
+  doc["node_id"] = "ASTRA-UNO-R4-01";
+  doc["tag"] = tag;  // "profile" (crop-profile sync) or "autonomy" (offline-autonomy decision)
+  doc["line"] = line;
+  JsonObject sv = doc.createNestedObject("timestamp");
+  sv[".sv"] = "timestamp";
+
+  String body;
+  serializeJson(doc, body);
+
+  WiFiSSLClient client;
+  if (!client.connect(FIREBASE_HOST, FIREBASE_PORT)) {
+    Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this serial log line.");
+    return;
+  }
+
+  client.println("POST /serial_log.json HTTP/1.1");
+  client.print("Host: ");
+  client.println(FIREBASE_HOST);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: ");
+  client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+
+  unsigned long waitStart = millis();
+  while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
+    delay(10);
+  }
+  client.stop();
+}
+
+// ============================================================================
+// BACKEND DECISION VALIDATION (OPTIONAL -- see ENABLE_BACKEND_DECISION_VALIDATION above)
+// ============================================================================
+// Asks the REAL backend watering engine what it would decide for this exact reading --
+// not this board's own local hysteresis, the actual WateringDecisionEngine Core_UI.html
+// drives -- with no phone anywhere nearby, then logs that answer to /decisions.json
+// tagged source="backend_wifi". Distinct from both existing decision sources: "firmware"
+// (this board's own offline-autonomy hysteresis, see applyAutonomousIrrigation()) and
+// "watering_engine" (what Core_UI.html observed while a phone happened to be connected).
+// This is what lets the already-running data-collection deployments also validate the
+// actual decision engine's behavior across thousands of real readings, unattended.
+//
+// POSTs to /api/watering/decision (not /api/sensor-reading) -- that route's handler
+// force-ticks the engine immediately with the moisture/temp given and replies with the
+// engine's full status as JSON. Only two fields are needed back (last_decision.should_water
+// and last_decision.reason), and that status also carries a rolling 10-entry history array
+// that would cost real RAM on this board to parse for no benefit here -- so rather than
+// pull in a second JSON document just to decode a response that's mostly not needed, this
+// does a bounded manual read of the body and picks those two fields out with indexOf, same
+// "hand-roll the HTTP, skip the general-purpose parser" style as the rest of this file's
+// network code. Known cosmetic limitation: the backend JSON-escapes non-ASCII characters
+// (e.g. "30.0°C"), and this does not unescape them, so a reason string with a degree
+// sign will log with a literal ° in it -- harmless, just not pretty.
+//
+// Same best-effort contract as every other push in this file: never retries, never blocks
+// more than a few seconds, a bad network just means this one snapshot's validation entry
+// is skipped. Never touches the relay -- this is read-only against the decision engine.
+void queryBackendDecisionAndLog(const SoilReading &reading) {
+  if (!ENABLE_WIFI_LOGGING || !ENABLE_BACKEND_DECISION_VALIDATION) return;
+
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
+    return;  // pushReadingOverWiFi() already tried a reconnect for this same snapshot
+  }
+
+  StaticJsonDocument<256> doc;
+  doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
+  doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
+  if (profileValid) {
+    doc["moisture_threshold_pct"] = serialized(String(activeProfile.moistureLow, 2));
+  }
+  String body;
+  serializeJson(doc, body);
+
+  WiFiSSLClient client;
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
+    Serial.print("[BACKEND] WARN: could not reach decision engine over HTTPS -- skipping this validation entry. ");
+    Serial.print("(WiFi.status()=");
+    Serial.print(WiFi.status());
+    Serial.print(" RSSI=");
+    Serial.print(WiFi.RSSI());
+    Serial.println("dBm)");
+    return;
+  }
+
+  client.println("POST /api/watering/decision HTTP/1.1");
+  client.print("Host: ");
+  client.println(BACKEND_HOST);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: ");
+  client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+
+  unsigned long waitStart = millis();
+  while (client.connected() && !client.available() && (millis() - waitStart) < 8000) {
+    delay(10);
+  }
+  if (!client.available()) {
+    Serial.println("[BACKEND] WARN: no response from decision engine -- skipping this validation entry.");
+    client.stop();
+    return;
+  }
+
+  // Skip past the HTTP response headers -- the blank "\r" line marks the end of them --
+  // then read a bounded chunk of the JSON body that follows.
+  String headerLine;
+  do {
+    headerLine = client.readStringUntil('\n');
+  } while (headerLine.length() > 1 && client.connected());
+
+  const size_t BODY_CAP = 1200;
+  String respBody;
+  respBody.reserve(BODY_CAP);
+  unsigned long bodyWaitStart = millis();
+  while (respBody.length() < BODY_CAP && (millis() - bodyWaitStart) < 3000) {
+    if (client.available()) {
+      respBody += (char)client.read();
+    } else if (!client.connected()) {
+      break;
+    }
+  }
+  client.stop();
+
+  int swIdx = respBody.indexOf("\"should_water\":");
+  if (swIdx < 0) {
+    Serial.println("[BACKEND] WARN: decision engine has no decision yet for this crop/reading -- skipping this validation entry.");
+    return;
+  }
+  bool shouldWater = respBody.startsWith("true", swIdx + 15);
+  String decisionReason = "(reason unavailable)";
+  int reasonIdx = respBody.indexOf("\"reason\":\"", swIdx);
+  if (reasonIdx >= 0) {
+    int start = reasonIdx + 10;
+    int end = respBody.indexOf("\",\"state\"", start);  // "reason" is always followed by "state" in the engine's own decision-entry shape
+    if (end < 0) end = respBody.indexOf("\"", start);
+    if (end > start) decisionReason = respBody.substring(start, end);
+  }
+
+  StaticJsonDocument<256> logDoc;
+  logDoc["node_id"] = "ASTRA-UNO-R4-01";
+  logDoc["source"] = "backend_wifi";
+  logDoc["action"] = shouldWater ? "pump_on" : "pump_off";
+  logDoc["reason"] = decisionReason;
+  logDoc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
+  if (profileValid) {
+    logDoc["crop_id"] = activeProfile.cropId;
+    logDoc["moisture_threshold_low"] = serialized(String(activeProfile.moistureLow, 2));
+    logDoc["moisture_threshold_high"] = serialized(String(activeProfile.moistureHigh, 2));
+  }
+  JsonObject sv = logDoc.createNestedObject("timestamp");
+  sv[".sv"] = "timestamp";
+
+  String logBody;
+  serializeJson(logDoc, logBody);
+
+  WiFiSSLClient fbClient;
+  if (!fbClient.connect(FIREBASE_HOST, FIREBASE_PORT)) {
+    Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this backend-decision log entry.");
+    return;
+  }
+  fbClient.println("POST /decisions.json HTTP/1.1");
+  fbClient.print("Host: ");
+  fbClient.println(FIREBASE_HOST);
+  fbClient.println("Content-Type: application/json");
+  fbClient.print("Content-Length: ");
+  fbClient.println(logBody.length());
+  fbClient.println("Connection: close");
+  fbClient.println();
+  fbClient.print(logBody);
+
+  unsigned long fbWaitStart = millis();
+  while (fbClient.connected() && !fbClient.available() && (millis() - fbWaitStart) < 5000) {
+    delay(10);
+  }
+  String fbStatusLine = fbClient.available() ? fbClient.readStringUntil('\n') : "(no response)";
+  fbClient.stop();
+
+  Serial.print("[BACKEND] Decision engine says ");
+  Serial.print(shouldWater ? "WATER" : "no water");
+  Serial.print(" -> logged (");
+  Serial.print(fbStatusLine);
+  Serial.println(")");
 }
 
 // ============================================================================
@@ -650,7 +1048,7 @@ void setup() {
 
   // Initialize BLE
   setupBLE();
-  setRelay(false);  // sync the relay characteristic + Serial log now that BLE is up
+  setRelay(false, nullptr);  // sync the relay characteristic + Serial log now that BLE is up -- not a decision, not logged
 
   analogReference(AR_DEFAULT);
   analogReadResolution(14);  // use the RA4M1's full native ADC resolution (0-16383)
@@ -666,6 +1064,11 @@ void setup() {
   Serial.println("   Target: 25 readings for analysis");
   Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- snapshots also posted to the backend directly"
                                    : "   WiFi logging: off (BLE-only, as always)");
+  if (ENABLE_BACKEND_DECISION_VALIDATION) {
+    Serial.println("   Backend decision validation: ON -- each snapshot also asks the real decision engine directly and logs its answer");
+  }
+  Serial.println(wifiLoggingReady ? "   Serial log mirror: ON -- crop-profile syncs and offline-autonomy decisions also go straight to Firebase (bypasses Render entirely)"
+                                   : "   Serial log mirror: off (needs WiFi logging on)");
   Serial.println();
 }
 
@@ -699,7 +1102,10 @@ void loop() {
   if (relayCharacteristic.written()) {
     bool wantOn = (relayCharacteristic.value() != 0);
     if (wantOn != relayState) {
-      setRelay(wantOn);
+      // Mirrors the backend watering engine's decision -- Core_UI.html logs this event
+      // itself (with the engine's actual reason text, which this board can't know), so
+      // nullptr here deliberately skips a second, less-informative firmware-side entry.
+      setRelay(wantOn, nullptr);
     }
   }
 
@@ -724,7 +1130,7 @@ void loop() {
   // against a flooded field from a lost connection.
   if (relayState && relayOnSince != 0 && (currentMillis - relayOnSince >= RELAY_MAX_ON_MS)) {
     Serial.println("[RELAY] WARN: max continuous runtime exceeded -- forcing OFF (failsafe)");
-    setRelay(false);
+    setRelay(false, "Hardware failsafe: max continuous runtime exceeded");
   }
 
   // ======== OFFLINE AUTONOMY: no phone connected -- fall back to the last synced crop profile ========
@@ -813,7 +1219,9 @@ void loop() {
     };
 
     addToBuffer(reading);
-    pushReadingOverWiFi(reading);  // optional -- no-op unless ENABLE_WIFI_LOGGING is true
+    pushReadingOverWiFi(reading);        // optional -- no-op unless ENABLE_WIFI_LOGGING is true
+    pushReadingToFirebase(reading);      // the durable copy Remote Monitor actually reads from
+    queryBackendDecisionAndLog(reading); // optional -- no-op unless ENABLE_BACKEND_DECISION_VALIDATION is true
 
     // Build JSON for snapshot
     Serial.print("{\"node_id\":\"ASTRA-UNO-R4-01\",");
