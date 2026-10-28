@@ -851,7 +851,11 @@ void pushSerialLogToFirebase(const String &line, const char* tag) {
   while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
     delay(10);
   }
+  String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
   client.stop();
+
+  Serial.print("[FIREBASE] Serial log line pushed -> ");
+  Serial.println(statusLine);
 }
 
 // ============================================================================

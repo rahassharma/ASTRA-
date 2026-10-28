@@ -2096,6 +2096,38 @@ LATEST_IMD_SNAPSHOT = {
 }
 
 
+FIREBASE_DECISIONS_URL = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app/decisions.json"
+
+
+def _push_engine_decision_to_firebase(should_water, reason, moisture_pct=None, moisture_threshold_low=None):
+    """Mirrors every decision WateringDecisionEngine makes (not just ones a browser happened to
+    observe) straight to Firebase, tagged source="backend_engine" -- independent of whether
+    Core_UI.html/BLE is open. Still only fires when something has actually called tick()/
+    set_override()/farmer_response() on this engine, which on Render currently means a real
+    POST reached this server (from Core_UI.html, or the board's own pushReadingOverWiFi() /
+    queryBackendDecisionAndLog()) -- it does not conjure decisions out of nothing. Best-effort,
+    same contract as the firmware's own Firebase pushes: swallow any failure, never let a
+    logging side-effect break the actual decision-making call that triggered it."""
+    try:
+        body = {
+            "node_id": "ASTRA-UNO-R4-01",
+            "source": "backend_engine",
+            "action": "pump_on" if should_water else "pump_off",
+            "reason": reason,
+            "timestamp": {".sv": "timestamp"},
+        }
+        if moisture_pct is not None:
+            body["moisture_pct"] = moisture_pct
+        if moisture_threshold_low is not None:
+            body["moisture_threshold_low"] = moisture_threshold_low
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(FIREBASE_DECISIONS_URL, data=data, method="POST",
+                                      headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).close()
+    except Exception as e:
+        print(f"[FIREBASE] WARN: could not log engine decision to Firebase: {e}")
+
+
 class WateringDecisionEngine:
     """Stateful rain-aware watering decision tree (see spec). Module-level singleton, ticked
     both by a background thread and by live sensor readings / advisory calls."""
@@ -2120,6 +2152,7 @@ class WateringDecisionEngine:
         # to the generic MOISTURE_THRESHOLD constant before any crop is confirmed.
         self.moisture_threshold = self.MOISTURE_THRESHOLD
         self._lock = threading.Lock()
+        self.last_moisture_pct = None  # see _record_decision()'s Firebase push
 
     def _record_decision(self, should_water, reason, confidence):
         entry = {
@@ -2134,6 +2167,7 @@ class WateringDecisionEngine:
         if len(self.history) > self.HISTORY_LIMIT:
             self.history = self.history[-self.HISTORY_LIMIT:]
         self.last_decision = entry
+        _push_engine_decision_to_firebase(should_water, reason, self.last_moisture_pct, self.moisture_threshold)
         return entry
 
     def set_override(self, mode):
@@ -2195,6 +2229,8 @@ class WateringDecisionEngine:
         (force_tick=True re-evaluates the tree immediately with the given telemetry)."""
         with self._lock:
             now = time.time()
+            if moisture_pct is not None:
+                self.last_moisture_pct = moisture_pct  # see _record_decision()'s Firebase push
 
             # Farmer override lock -- checked first, every time.
             if self.override_mode == "force":

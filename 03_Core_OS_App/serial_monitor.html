@@ -1,0 +1,273 @@
+<title>ASTRA Serial Monitor</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Same dark card-grid dashboard system as decision_validator.html / remote_monitor.html --
+     same token names/values, same topnav/card/glow recipe -- so this reads as the same app,
+     not a bolted-on extra page. This page's own job is narrow: show the board's direct-to-
+     Firebase serial-style log (crop-profile syncs + offline-autonomy pump decisions), full
+     width, with room to filter -- pulled out of decision_validator.html's Overview page
+     where it was previously a cramped single card, into its own page. */
+  :root{
+    --bg:#07070a;
+    --surface:#131318; --surface-2:#1b1b21;
+    --border:rgba(255,255,255,.07); --border-strong:rgba(255,255,255,.15);
+    --ink:#f5f5f7; --ink-dim:rgba(245,245,247,.58); --ink-faint:rgba(245,245,247,.38);
+    --lime:#a3e635; --lime-ink:#0d1403;
+    --cyan:#22d3ee; --cyan-ink:#03171a;
+    --amber:#f5a524; --amber-ink:#1a1002;
+    --rose:#fb7185;
+    --font:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-mono:'SF Mono', 'IBM Plex Mono', Consolas, monospace;
+    color-scheme: dark;
+  }
+
+  *{box-sizing:border-box}
+  html{background:var(--bg);}
+  body{background:var(--bg); color:var(--ink); font-family:var(--font); margin:0; padding-inline:20px; padding-block:26px;
+    -webkit-font-smoothing:antialiased; min-height:100vh; position:relative; overflow-x:hidden;}
+
+  .glow{position:fixed; border-radius:50%; filter:blur(95px); pointer-events:none; z-index:0;}
+  .glow-lime{width:520px; height:520px; top:-170px; left:-170px;
+    background:radial-gradient(circle at 40% 40%, rgba(163,230,53,.5), rgba(163,230,53,0) 70%);}
+  .glow-rose{width:560px; height:560px; bottom:-200px; right:-200px;
+    background:radial-gradient(circle at 60% 60%, rgba(251,113,133,.42), rgba(251,113,133,0) 70%);}
+
+  .wrap{max-width:1040px; margin:0 auto; position:relative; z-index:1;}
+
+  .topnav{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;
+    background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:8px 10px 8px 8px; margin-bottom:26px;}
+  .nav-left{display:flex; align-items:center; gap:10px;}
+  .nav-logo{width:36px; height:36px; border-radius:50%; background:var(--surface-2); color:var(--ink);
+    display:flex; align-items:center; justify-content:center; flex:none;}
+  .nav-tabs{display:flex; gap:2px; background:var(--surface-2); border-radius:999px; padding:4px; overflow-x:auto;}
+  .nav-tab{padding:8px 16px; border-radius:999px; font-size:12.5px; font-weight:600; color:var(--ink-dim);
+    text-decoration:none; white-space:nowrap;}
+  .nav-tab.active{background:var(--ink); color:#07070a;}
+  .nav-right{display:flex; align-items:center; gap:10px;}
+  .conn{display:inline-flex; align-items:center; gap:7px; font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); white-space:nowrap;}
+  .dot{width:7px; height:7px; border-radius:50%; background:var(--ink-faint); flex:none;}
+  .dot.live{background:var(--lime); box-shadow:0 0 10px rgba(163,230,53,.7);}
+  button.btn{font-family:var(--font); font-size:12.5px; font-weight:600;
+    background:var(--surface-2); color:var(--ink); border:1px solid var(--border-strong); border-radius:999px;
+    padding:8px 16px; cursor:pointer;}
+  button.btn:hover{border-color:var(--lime);}
+
+  .page-head{margin:4px 0 24px;}
+  .kicker{font-family:var(--font-mono); font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-faint); margin:0 0 8px;}
+  h1{font-weight:700; font-size:clamp(24px,4.2vw,32px); line-height:1.15; margin:0 0 6px; letter-spacing:-0.01em; color:var(--ink);}
+  .subtitle{color:var(--ink-dim); font-size:14px; margin:0; max-width:70ch; line-height:1.55;}
+
+  .grid{display:grid; grid-template-columns:repeat(3,1fr); gap:18px; margin-bottom:18px;}
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:22px; padding:22px;}
+  .card-kicker{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); margin:0;}
+  .big-stat{font-size:34px; font-weight:800; letter-spacing:-0.02em; margin:12px 0 2px; line-height:1; color:var(--ink);}
+  .big-stat-label{font-size:12px; color:var(--ink-dim); margin:0;}
+
+  .empty{text-align:center; padding:30px 22px;}
+  .empty h3{font-size:16px; margin:0 0 8px; color:var(--ink);}
+  .empty p{color:var(--ink-dim); font-size:13.5px; max-width:52ch; margin:0 auto; line-height:1.6;}
+
+  .filter-row{display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap;}
+  .filter-btn{font-family:var(--font-mono); font-size:11.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
+    background:var(--surface-2); color:var(--ink-dim); border:1px solid var(--border-strong); border-radius:999px;
+    padding:7px 15px; cursor:pointer;}
+  .filter-btn.active{background:var(--ink); color:#07070a; border-color:var(--ink);}
+  .filter-btn .count{opacity:.6; margin-left:5px;}
+
+  .terminal{background:#05050a; border:1px solid var(--border); border-radius:18px; padding:16px 20px;
+    font-family:var(--font-mono); font-size:13px; line-height:1.8; max-height:62vh; min-height:200px; overflow-y:auto;}
+  .term-line{display:flex; gap:12px; flex-wrap:wrap; padding:5px 0; border-bottom:1px solid rgba(255,255,255,.04);}
+  .term-line:last-child{border-bottom:none;}
+  .term-ts{color:var(--ink-faint); white-space:nowrap; flex:none;}
+  .term-tag{font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-radius:999px;
+    padding:2px 9px; flex:none; align-self:flex-start; border:1px solid transparent;}
+  .term-tag.profile{color:var(--cyan); border-color:rgba(34,211,238,.4); background:rgba(34,211,238,.1);}
+  .term-tag.autonomy{color:var(--lime); border-color:rgba(163,230,53,.4); background:rgba(163,230,53,.1);}
+  .term-tag.other{color:var(--ink-dim); border-color:var(--border-strong); background:var(--surface-2);}
+  .term-text{color:var(--ink-dim); word-break:break-word; flex:1 1 320px;}
+  .term-line.autonomy .term-text{color:var(--lime); font-weight:600;}
+  .term-line.profile .term-text{color:var(--cyan);}
+  .term-empty{color:var(--ink-dim); font-size:13.5px; line-height:1.6; margin:0; text-align:center; padding:20px 6px;}
+
+  .footer{margin-top:36px; padding-top:16px; border-top:1px solid var(--border); font-family:var(--font-mono); font-size:11px; color:var(--ink-faint);}
+
+  @media (max-width:760px){ .grid{grid-template-columns:1fr;} }
+  @media (max-width:520px){
+    .topnav{border-radius:22px;}
+    .nav-tabs{width:100%; order:3;}
+  }
+</style>
+
+<div class="glow glow-lime" aria-hidden="true"></div>
+<div class="glow glow-rose" aria-hidden="true"></div>
+
+<div class="wrap">
+  <nav class="topnav">
+    <div class="nav-left">
+      <div class="nav-logo" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="18" height="18" fill="none">
+          <path d="M24 5 L40.5 42 H31.8 L27.3 31.5 H20.7 L16.2 42 H7.5 Z" fill="currentColor"/>
+          <circle cx="24" cy="26.2" r="2.6" fill="var(--surface-2)"/>
+        </svg>
+      </div>
+    </div>
+    <div class="nav-tabs">
+      <a href="decision_validator.html" class="nav-tab">Decision Validator</a>
+      <a href="remote_monitor.html" class="nav-tab">ASTRA Logger</a>
+      <a href="#top" class="nav-tab active">Serial Monitor</a>
+    </div>
+    <div class="nav-right">
+      <span class="conn"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </nav>
+
+  <div class="page-head" id="top">
+    <p class="kicker">ASTRA &middot; SoilSense</p>
+    <h1>Serial Monitor</h1>
+    <p class="subtitle">Crop-profile syncs and offline-autonomy pump decisions, mirrored straight from the board's own serial output the moment they happen, direct to Firebase -- no Render involved. This fills in even on a board that has never once reached the backend, as long as it can reach Firebase. Not the same thing as the Arduino IDE's own Serial Monitor: that shows everything over USB while a laptop is plugged in; this shows just these two event types, from anywhere, as long as the board has WiFi.</p>
+  </div>
+
+  <div id="emptyState" class="card empty" style="display:none;">
+    <h3>No serial log lines yet</h3>
+    <p>These appear the moment a board with WiFi logging on syncs a crop profile, or makes an offline-autonomy pump decision. Needs <code>ENABLE_WIFI_LOGGING</code> on and the board connected to WiFi -- Render doesn't need to be reachable at all for this to fill in.</p>
+  </div>
+
+  <div id="content" style="display:none;">
+    <div class="grid">
+      <div class="card">
+        <p class="card-kicker">Total lines</p>
+        <p class="big-stat" id="statTotal">0</p>
+        <p class="big-stat-label" id="statLast">&ndash;</p>
+      </div>
+      <div class="card">
+        <p class="card-kicker">Profile syncs</p>
+        <p class="big-stat" id="statProfile" style="color:var(--cyan);">0</p>
+        <p class="big-stat-label">Crop profile uploaded / synced</p>
+      </div>
+      <div class="card">
+        <p class="card-kicker">Autonomy decisions</p>
+        <p class="big-stat" id="statAutonomy" style="color:var(--lime);">0</p>
+        <p class="big-stat-label">Offline, no phone or backend involved</p>
+      </div>
+    </div>
+
+    <div class="filter-row">
+      <button class="filter-btn active" data-filter="all">All <span class="count" id="countAll">0</span></button>
+      <button class="filter-btn" data-filter="profile">Profile <span class="count" id="countProfile">0</span></button>
+      <button class="filter-btn" data-filter="autonomy">Autonomy <span class="count" id="countAutonomy">0</span></button>
+    </div>
+    <div class="terminal" id="terminalBox"></div>
+  </div>
+
+  <footer class="footer">ASTRA &middot; Serial Monitor &middot; Firebase Realtime Database &middot; polls every 20s</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var FIREBASE_BASE = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
+  var POLL_MS = 20000;
+  var currentFilter = "all";
+  var lastLines = [];
+
+  function el(id){ return document.getElementById(id); }
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+    });
+  }
+  function setConn(live, text){
+    el("connDot").className = "dot" + (live ? " live" : "");
+    el("connText").textContent = text;
+  }
+  function fmtDateTime(ts){
+    if (!ts) return "–";
+    var d = new Date(ts);
+    return d.toLocaleDateString("en-IN", {day:"2-digit", month:"short"}) + " " +
+           d.toLocaleTimeString("en-IN", {hour:"2-digit", minute:"2-digit", second:"2-digit"});
+  }
+
+  // Same Firebase keyed-object -> sorted-array shape every page in this suite reads.
+  async function fetchCollection(path){
+    var res = await fetch(FIREBASE_BASE + path);
+    if (!res.ok) throw new Error("status " + res.status);
+    var data = await res.json();
+    if (!data) return [];
+    var rows = Object.keys(data).map(function(k){ return data[k]; });
+    rows.sort(function(a,b){ return (a.timestamp||0) - (b.timestamp||0); });
+    return rows;
+  }
+
+  var TAG_LABELS = { profile: "Profile", autonomy: "Autonomy" };
+
+  function renderTerminal(){
+    var box = el("terminalBox");
+    var lines = currentFilter === "all" ? lastLines : lastLines.filter(function(l){ return l.tag === currentFilter; });
+    if (!lines.length){
+      box.innerHTML = '<p class="term-empty">' +
+        (lastLines.length ? "No lines match this filter." : "No serial log lines yet -- these appear the moment a board syncs a crop profile or makes an offline-autonomy pump decision.") +
+        '</p>';
+      return;
+    }
+    box.innerHTML = lines.map(function(l){
+      var tagCls = l.tag === "autonomy" ? "autonomy" : l.tag === "profile" ? "profile" : "other";
+      var tagLabel = TAG_LABELS[l.tag] || (l.tag || "LOG");
+      return '<div class="term-line ' + tagCls + '">' +
+        '<span class="term-ts">' + fmtDateTime(l.timestamp) + '</span>' +
+        '<span class="term-tag ' + tagCls + '">' + escapeHtml(tagLabel) + '</span>' +
+        '<span class="term-text">' + escapeHtml(l.line || "") + '</span>' +
+        '</div>';
+    }).join("");
+    box.scrollTop = box.scrollHeight;  // newest line (bottom of a chronological list) in view
+  }
+
+  function renderStats(lines){
+    var profileCount = lines.filter(function(l){ return l.tag === "profile"; }).length;
+    var autonomyCount = lines.filter(function(l){ return l.tag === "autonomy"; }).length;
+    el("statTotal").textContent = String(lines.length);
+    el("statLast").textContent = lines.length ? "last at " + fmtDateTime(lines[lines.length - 1].timestamp) : "–";
+    el("statProfile").textContent = String(profileCount);
+    el("statAutonomy").textContent = String(autonomyCount);
+    el("countAll").textContent = String(lines.length);
+    el("countProfile").textContent = String(profileCount);
+    el("countAutonomy").textContent = String(autonomyCount);
+  }
+
+  Array.prototype.slice.call(document.querySelectorAll(".filter-btn")).forEach(function(btn){
+    btn.addEventListener("click", function(){
+      currentFilter = btn.getAttribute("data-filter");
+      Array.prototype.slice.call(document.querySelectorAll(".filter-btn")).forEach(function(b){ b.classList.remove("active"); });
+      btn.classList.add("active");
+      renderTerminal();
+    });
+  });
+
+  async function refresh(){
+    try {
+      setConn(false, "Checking…");
+      var lines = await fetchCollection("/serial_log.json");
+      lastLines = lines;
+
+      if (!lines.length){
+        el("emptyState").style.display = "";
+        el("content").style.display = "none";
+        setConn(true, "Online — nothing logged yet");
+      } else {
+        el("emptyState").style.display = "none";
+        el("content").style.display = "";
+        renderStats(lines);
+        renderTerminal();
+        setConn(true, "Online — " + lines.length + " log lines");
+      }
+    } catch (e){
+      setConn(false, "Can't reach Firebase (" + e.message + ")");
+    }
+  }
+
+  el("refreshBtn").addEventListener("click", refresh);
+  refresh();
+  setInterval(refresh, POLL_MS);
+})();
+</script>

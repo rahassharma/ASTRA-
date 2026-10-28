@@ -129,17 +129,6 @@
   .entry .reason{font-size:13.5px; line-height:1.45; color:var(--ink); margin:2px 0 0;}
   .entry .ctx{font-family:var(--font-mono); font-size:11px; color:var(--ink-faint); margin:8px 0 0;}
 
-  /* ---- terminal: raw device -> Firebase log lines, bypasses Render entirely ---- */
-  .terminal{background:#05050a; border:1px solid var(--border); border-radius:18px; padding:14px 18px;
-    font-family:var(--font-mono); font-size:12.5px; line-height:1.7; max-height:360px; overflow-y:auto;}
-  .term-line{display:flex; gap:10px; flex-wrap:wrap; padding:4px 0; border-bottom:1px solid rgba(255,255,255,.04);}
-  .term-line:last-child{border-bottom:none;}
-  .term-ts{color:var(--ink-faint); white-space:nowrap; flex:none;}
-  .term-text{color:var(--ink-dim); word-break:break-word;}
-  .term-line.term-autonomy .term-text{color:var(--lime); font-weight:600;}
-  .term-line.term-profile .term-text{color:var(--cyan);}
-  .term-empty{color:var(--ink-dim); font-size:13.5px; line-height:1.6; margin:0; text-align:center; padding:16px 6px;}
-
   .footer{margin-top:36px; padding-top:16px; border-top:1px solid var(--border); font-family:var(--font-mono); font-size:11px; color:var(--ink-faint);}
 
   @media (max-width:760px){
@@ -167,8 +156,8 @@
     <div class="nav-tabs">
       <a href="#top" class="nav-tab active">Overview</a>
       <a href="#conditions-section" class="nav-tab">Conditions</a>
-      <a href="#terminal-section" class="nav-tab">Terminal</a>
       <a href="#log-section" class="nav-tab">Decision Log</a>
+      <a href="serial_monitor.html" class="nav-tab">Serial Monitor</a>
     </div>
     <div class="nav-right">
       <span class="conn"><span class="dot" id="connDot"></span><span id="connText">Connecting&hellip;</span></span>
@@ -223,15 +212,6 @@
       <div class="source-list" id="bySourceList" style="margin-top:12px;"></div>
     </div>
 
-    <div class="section-head" id="terminal-section">
-      <h2>Terminal</h2>
-      <p class="section-hint">Board &rarr; Firebase direct, never through Render</p>
-    </div>
-    <div class="card">
-      <p class="big-stat-label" style="margin:0 0 12px;">Crop-profile syncs and offline-autonomy pump decisions, mirrored straight from the board's own serial output the moment they happen -- this fills in even on a board that has never once reached the backend, as long as it can reach Firebase.</p>
-      <div class="terminal" id="terminalBox"></div>
-    </div>
-
     <div class="section-head" id="log-section">
       <h2>Decision log</h2>
       <p class="section-hint">Newest first</p>
@@ -250,11 +230,6 @@
 
   function el(id){ return document.getElementById(id); }
   function fmt(n, d){ if (n === null || n === undefined || isNaN(n)) return "–"; return Number(n).toFixed(d === undefined ? 1 : d); }
-  function escapeHtml(s){
-    return String(s).replace(/[&<>"']/g, function(c){
-      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
-    });
-  }
 
   function setConn(live, text){
     el("connDot").className = "dot" + (live ? " live" : "");
@@ -424,35 +399,13 @@
     }).join("");
   }
 
-  // Raw board -> Firebase text lines (crop-profile syncs, offline-autonomy pump decisions),
-  // pushed straight from the firmware's pushSerialLogToFirebase() -- see that function's
-  // comment in the .ino for why this bypasses Render entirely. Independent of the
-  // decisions/readings collections above: a board can have lines here even if it has
-  // NEVER once reached the backend, as long as it reaches Firebase.
-  function renderTerminal(lines){
-    var box = el("terminalBox");
-    if (!lines.length){
-      box.innerHTML = '<p class="term-empty">No serial log lines yet -- these appear the moment a board with WiFi logging on syncs a crop profile or makes an offline-autonomy pump decision. Goes straight to Firebase, never through Render.</p>';
-      return;
-    }
-    box.innerHTML = lines.map(function(l){
-      var tagCls = l.tag === "autonomy" ? "term-autonomy" : l.tag === "profile" ? "term-profile" : "term-other";
-      return '<div class="term-line ' + tagCls + '">' +
-        '<span class="term-ts">' + fmtDateTime(l.timestamp) + '</span>' +
-        '<span class="term-text">' + escapeHtml(l.line || "") + '</span>' +
-        '</div>';
-    }).join("");
-    box.scrollTop = box.scrollHeight;  // newest line (bottom of a chronological list) in view
-  }
-
   async function refresh(){
     try {
       setConn(false, "Checking…");
       var readings = await fetchCollection("/readings.json");
       var decisions = await fetchCollection("/decisions.json");
-      var serialLog = await fetchCollection("/serial_log.json");
 
-      if (!decisions.length && !readings.length && !serialLog.length){
+      if (!decisions.length && !readings.length){
         el("emptyState").style.display = "";
         el("content").style.display = "none";
         setConn(true, "Online — nothing logged yet");
@@ -463,9 +416,8 @@
         renderSummary(decisions, bySource);
         renderConditions(readings);
         renderActivity(decisions, bySource);
-        renderTerminal(serialLog);
         renderLog(decisions);
-        setConn(true, "Online — " + decisions.length + " decisions, " + readings.length + " readings, " + serialLog.length + " log lines");
+        setConn(true, "Online — " + decisions.length + " decisions, " + readings.length + " readings");
       }
     } catch (e){
       setConn(false, "Can't reach Firebase (" + e.message + ")");
