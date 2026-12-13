@@ -61,8 +61,27 @@ class FirebaseTests(unittest.TestCase):
             self.assertNotIn(ref.key, ref.tree)
             ref.tree[ref.key] = json.loads(json.dumps(data))
         elif method == "PATCH":
-            ref.tree[ref.key].update(data)
+            for key, value in data.items():
+                target = self.root.child(path + "/" + key)
+                target.tree[target.key] = value
         return deepcopy(ref.tree.get(ref.key, {}))
+
+    def test_remove_cloud_farm(self):
+        remove = dict(action="remove_farm", farm="workflow-alice", confirm="Field 1", count=1)
+        with patch.object(self.cloud, "remove_farm", side_effect=CloudUnavailable("offline")):
+            with self.assertRaises(CloudUnavailable):
+                self.fleet.admin(remove)
+        self.assertEqual(len(self.fleet.snapshot()["farms"]), 1)
+        accept(self.root, self.token, self.payload)
+        self.fleet.admin(remove)
+        with self.assertRaises(PermissionError):
+            accept(self.root, self.token, self.payload)
+        fresh = Fleet(self.folder / "restarted.db", self.cloud)
+        self.cloud.refresh(fresh)
+        self.assertEqual(self.cloud.status["state"], "Synced")
+        self.assertEqual(fresh.snapshot()["farms"], [])
+        self.assertEqual(fresh.snapshot()["devices"], [])
+        self.assertTrue(fresh.member("alice", dict(action="sync", name="Field 1"))["primary_removed"])
 
     def test_offline_then_empty_render(self):
         for ts in (1000, 1300, 1600):

@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS core_sessions(
 CREATE TABLE IF NOT EXISTS farms(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, district TEXT,
  area REAL, crop TEXT, updated INTEGER);
+CREATE TABLE IF NOT EXISTS removed_farms(id TEXT PRIMARY KEY NOT NULL, removed INTEGER NOT NULL);
+CREATE VIEW IF NOT EXISTS active_farms AS SELECT * FROM farms WHERE id NOT IN (SELECT id FROM removed_farms);
 CREATE TABLE IF NOT EXISTS devices(
  id TEXT PRIMARY KEY, farm TEXT NOT NULL REFERENCES farms(id), model TEXT NOT NULL,
  credential TEXT UNIQUE, enrolled INTEGER NOT NULL, revoked INTEGER,
@@ -93,7 +95,7 @@ def research(db, p, now):
     if type(hours) is not int or key not in SENSORS or hours not in (1, 6, 24):
         raise ValueError("Invalid metric or time range.")
     farm = text(p, "farm", 100, True)
-    farms = many(db, "SELECT id,name,district,crop FROM farms ORDER BY name,id")
+    farms = many(db, "SELECT id,name,district,crop FROM active_farms ORDER BY name,id")
     if farm and not any(r["id"] == farm for r in farms):
         raise ValueError("Unknown farm.")
     nodes = many(
@@ -168,7 +170,10 @@ def new_ticket(db, owner, p, now):
         if not row or (farm and farm != row["farm"]):
             raise ValueError("That device is not assigned to your farm.")
         farm = row["farm"]
-    if farm and not db.execute("SELECT 1 FROM farms WHERE id=? AND owner=?", (farm, owner)).fetchone():
+    if (
+        farm
+        and not db.execute("SELECT 1 FROM active_farms WHERE id=? AND owner=?", (farm, owner)).fetchone()
+    ):
         raise ValueError("Farm unavailable.")
     if category in ("Device replacement", "Device de-enrollment") and not device:
         raise ValueError("Select the device for this request.")
@@ -202,6 +207,27 @@ def update_ticket(db, p, now, owner=None):
             ticket_event(db, ticket, "Admin", t["message"], t["status"], t["updated"])
     ticket_event(db, ticket, "User" if owner else "Admin", message, status, now)
     db.execute("UPDATE support SET message=? WHERE id=?", (message, ticket))
+
+
+def archive_farm(db, farm, now):
+    """Retain historical records but retire every device and job in this farm."""
+    if not db.execute("INSERT OR IGNORE INTO removed_farms VALUES(?,?)", (farm, now)).rowcount:
+        return
+    db.execute(
+        "UPDATE devices SET revoked=?,credential=NULL WHERE farm=? AND revoked IS NULL", (now, farm)
+    )
+    db.execute(
+        """UPDATE jobs SET status='Cancelled',updated=?
+                  WHERE device IN (SELECT id FROM devices WHERE farm=?)
+                    AND status IN ('Queued','Offered','Received')""",
+        (now, farm),
+    )
+    db.execute(
+        """DELETE FROM grants WHERE job IN
+                  (SELECT j.id FROM jobs j JOIN devices d ON j.device=d.id WHERE d.farm=?)""",
+        (farm,),
+    )
+    audit(db, "Farm removed", farm)
 
 
 def store_sample(db, device, now, firmware, mode, vitals):
@@ -239,6 +265,12 @@ class Fleet:
         finally:
             db.close()
 
+    def restore_removals(self, removals):
+        if removals:
+            with self.connect() as db:
+                for farm, removed in removals.items():
+                    archive_farm(db, farm, removed)
+
     def project(self, device, node, missed):
         """Restore Firebase enrollments and import unseen samples, never replay jobs."""
         farm = node["farm"]
@@ -267,6 +299,12 @@ class Fleet:
                 db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
             if row and row["revoked"]:
                 return
+            if db.execute("SELECT 1 FROM removed_farms WHERE id=?", (farm["id"],)).fetchone():
+                db.execute(
+                    "UPDATE devices SET revoked=? WHERE id=?",
+                    (node.get("revoked") or int(time.time()), device),
+                )
+                return
             if node.get("revoked"):
                 db.execute("UPDATE devices SET revoked=? WHERE id=?", (node["revoked"], device))
                 return
@@ -288,7 +326,7 @@ class Fleet:
                 db,
                 """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals,
                                   id IN (SELECT device FROM firebase_links) AS firebase
-                                  FROM devices ORDER BY enrolled DESC""",
+                                  FROM devices WHERE farm IN (SELECT id FROM active_farms) ORDER BY enrolled DESC""",
             )
             for d in devices:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
@@ -297,10 +335,16 @@ class Fleet:
                 sessions=many(
                     db, "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC"
                 ),
-                farms=many(db, "SELECT * FROM farms ORDER BY updated DESC"),
+                farms=many(db, "SELECT * FROM active_farms ORDER BY updated DESC"),
                 devices=devices,
-                jobs=many(db, "SELECT * FROM jobs ORDER BY created DESC"),
-                advice=many(db, "SELECT * FROM advice ORDER BY issued DESC"),
+                jobs=many(
+                    db,
+                    "SELECT * FROM jobs WHERE device IN (SELECT id FROM devices WHERE farm IN (SELECT id FROM active_farms)) ORDER BY created DESC",
+                ),
+                advice=many(
+                    db,
+                    "SELECT * FROM advice WHERE farm IN (SELECT id FROM active_farms) ORDER BY issued DESC",
+                ),
                 support=tickets(db),
                 audit=many(db, "SELECT * FROM audit ORDER BY rowid DESC LIMIT 500"),
                 now=int(time.time()),
@@ -326,6 +370,29 @@ class Fleet:
                 for row in rows:
                     row.update(json.loads(row.pop("vitals")))
                 return {"samples": rows}
+            if action == "remove_farm":
+                farm = text(p, "farm")
+                record = db.execute("SELECT name FROM active_farms WHERE id=?", (farm,)).fetchone()
+                if not record or text(p, "confirm") != record["name"]:
+                    raise ValueError("Type the current farm name exactly to confirm.")
+                count = db.execute(
+                    "SELECT COUNT(*) FROM devices WHERE farm=? AND revoked IS NULL", (farm,)
+                ).fetchone()[0]
+                if count != p.get("count"):
+                    raise ValueError("The device count changed. Refresh the farm list and review again.")
+                linked = [
+                    r[0]
+                    for r in db.execute(
+                        """SELECT d.id FROM devices d JOIN firebase_links l ON d.id=l.device WHERE d.farm=? AND d.revoked IS NULL""",
+                        (farm,),
+                    )
+                ]
+                if linked and not self.cloud:
+                    raise ValueError("Restore Firebase access before removing this farm.")
+                archive_farm(db, farm, now)
+                if self.cloud:
+                    self.cloud.remove_farm(farm, linked, now)
+                return {"removed": farm}
             if action == "farm":
                 farm, owner = uid(), identifier(p, "owner")
                 db.execute(
@@ -344,7 +411,7 @@ class Fleet:
                 return {"id": farm}
             if action == "enroll":
                 device, farm = identifier(p, "device"), text(p, "farm")
-                assignment = db.execute("SELECT * FROM farms WHERE id=?", (farm,)).fetchone()
+                assignment = db.execute("SELECT * FROM active_farms WHERE id=?", (farm,)).fetchone()
                 if not assignment:
                     raise ValueError("Choose a registered farm.")
                 if db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone():
@@ -593,6 +660,10 @@ class Fleet:
                 except (ValueError, TypeError):
                     skipped += 1
                     continue
+                if db.execute(
+                    "SELECT 1 FROM removed_farms WHERE id=?", ("workflow-" + owner,)
+                ).fetchone():
+                    continue
                 count += db.execute(
                     "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
                     ("workflow-" + owner, owner, name, district, area, crop, int(time.time())),
@@ -609,6 +680,11 @@ class Fleet:
         now = int(time.time())
         with self.connect() as db:
             action = p.get("action")
+            removed = bool(db.execute("SELECT 1 FROM removed_farms WHERE id=?", (farm,)).fetchone())
+            if removed and action == "sync":
+                action = "inbox"
+            if removed and action in ("advice", "respond"):
+                raise ValueError("Primary farm removed. Contact support.")
             if action == "sync":
                 db.execute(
                     """INSERT INTO farms VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -626,7 +702,7 @@ class Fleet:
                 )
             elif action == "advice":
                 crop, message = text(p, "crop"), text(p, "message", 2000)
-                assignment = db.execute("SELECT * FROM farms WHERE id=?", (farm,)).fetchone()
+                assignment = db.execute("SELECT * FROM active_farms WHERE id=?", (farm,)).fetchone()
                 if not assignment:
                     raise ValueError("Sync your farm first.")
                 last = db.execute(
@@ -679,8 +755,11 @@ class Fleet:
             for node in nodes:
                 node["vitals"] = json.loads(node["vitals"] or "{}")
             return {
+                "primary_removed": removed,
                 "devices": nodes,
                 "now": now,
-                "farms": many(db, "SELECT id,name FROM farms WHERE owner=? ORDER BY name", (owner,)),
+                "farms": many(
+                    db, "SELECT id,name FROM active_farms WHERE owner=? ORDER BY name", (owner,)
+                ),
                 "support": tickets(db, owner),
             }

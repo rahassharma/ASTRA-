@@ -367,7 +367,7 @@ async function loadPlatform() {
   const enroll = (farm) =>
     fleetForm(
       "Enroll device",
-      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · persistent telemetry, USB updates</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : '<p>Core check-ins only. Firebase fleet is not configured.</p>'}${
+      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · persistent telemetry, USB updates</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : "<p>Core check-ins only. Firebase fleet is not configured.</p>"}${
         farm
           ? `<p>${esc(farm.name)}</p>`
           : choices(
@@ -480,11 +480,36 @@ async function loadPlatform() {
         esc(r.crop),
         f.devices.filter((d) => d.farm === r.id && !d.revoked).length,
         actionButton("details", "Details") +
-          actionButton("enroll", "Enroll device"),
+          actionButton("enroll", "Enroll device") +
+          actionButton("remove-farm", "Remove farm", "danger"),
       ],
       operate: (op, r) => {
         if (op === "details") return showFarm(r);
         if (op === "enroll") return enroll(r);
+        if (op === "remove-farm") {
+          const count = f.devices.filter(
+            (d) => d.farm === r.id && !d.revoked,
+          ).length;
+          return fleetForm(
+            "Remove entire farm?",
+            `<p><strong>${esc(r.name)}</strong> · ${esc(owner(r.owner))}<br>${esc(r.id)}</p>
+             <p>This removes the farm from active views, revokes all <strong>${count}</strong> enrolled devices and cancels pending updates. It does not stop equipment already running.</p>
+             <p>The farmer’s account, support tickets and historical records are retained. Automatic sync will not recreate this farm. This cannot be undone in the portal.</p>
+             <label>Type <strong>${esc(r.name)}</strong> to confirm<input name="confirm" required autocomplete="off" maxlength="100"></label>`,
+            "Remove farm",
+            async ({ confirm }) => {
+              const result = await fleetCall("remove_farm", {
+                farm: r.id,
+                count,
+                confirm,
+              });
+              if ($("#research-farm")?.value === r.id)
+                $("#research-farm").value = "";
+              return result;
+            },
+            true,
+          );
+        }
         if (op === "import")
           return fleetForm(
             "Import workflows",
@@ -541,9 +566,11 @@ async function loadPlatform() {
         when(d.seen),
         actionButton("vitals", "Vitals") +
           (!d.revoked
-            ? (d.firebase ? "" : d.pending
-                ? actionButton("pending", "Pending")
-                : actionButton("update", "Update")) +
+            ? (d.firebase
+                ? ""
+                : d.pending
+                  ? actionButton("pending", "Pending")
+                  : actionButton("update", "Update")) +
               actionButton("revoke", "De-enroll", "danger")
             : ""),
       ],
@@ -742,7 +769,8 @@ async function loadPlatform() {
         );
       },
     });
-  if (f.firebase && name === "devices") panel.insertAdjacentHTML("afterbegin",pingSummary(f.firebase));
+  if (f.firebase && name === "devices")
+    panel.insertAdjacentHTML("afterbegin", pingSummary(f.firebase));
   if (users.error)
     panel.insertAdjacentHTML(
       "afterbegin",
@@ -1088,7 +1116,7 @@ function fleetTrend(series, unit, step) {
 }
 function pingSummary(cloud) {
   if (!cloud) return "";
-  return `<p class="${cloud.state === 'Synced' ? 'meta' : 'notice notice--warning'}">Firebase fleet · ${esc(cloud.state)}${cloud.updated ? ` · Last sync ${when(cloud.updated)}` : ''}</p>`;
+  return `<p class="${cloud.state === "Synced" ? "meta" : "notice notice--warning"}">Firebase fleet · ${esc(cloud.state)}${cloud.updated ? ` · Last sync ${when(cloud.updated)}` : ""}</p>`;
 }
 async function loadResearch() {
   const signal = request.signal,
@@ -1096,11 +1124,14 @@ async function loadResearch() {
   const sensor = $("#research-sensor")?.value || "moisture_pct",
     hours = Number($("#research-hours")?.value || 24),
     farm = $("#research-farm")?.value || "";
-  const { farms, nodes, series, step, now, firebase } = await fleetCall("analytics", {
-    sensor,
-    hours,
-    farm,
-  });
+  const { farms, nodes, series, step, now, firebase } = await fleetCall(
+    "analytics",
+    {
+      sensor,
+      hours,
+      farm,
+    },
+  );
   if (signal.aborted) return;
   const [, label, unit] = nodeChannels.find((c) => c[0] === sensor);
   const names = new Map(farms.map((r) => [r.id, r.name]));

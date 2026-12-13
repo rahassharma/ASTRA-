@@ -64,12 +64,31 @@ class FirebaseFleet:
     def revoke(self, device, now):
         self.request("PATCH", "nodes/d_" + device, dict(revoked=now, credential=None))
 
+    def remove_farm(self, farm, devices, now):
+        # One atomic multi-location update: no partially revoked cloud fleet.
+        nodes = self.request("GET", "nodes")
+        active = {
+            key[2:]
+            for key, node in nodes.items()
+            if key.startswith("d_") and node["farm"]["id"] == farm and not node.get("revoked")
+        }
+        if active != set(devices):
+            raise ValueError("Firebase assignments changed. Sync the fleet before removing this farm.")
+        changes = {"removed_" + farm: now}
+        for device in devices:
+            changes[f"d_{device}/revoked"] = now
+            changes[f"d_{device}/credential"] = None
+        self.request("PATCH", "nodes", changes)
+
     def refresh(self, fleet):
         # One server per fleet. Only poll while a dashboard/member is active.
         if time.monotonic() < self.next_sync or not self.lock.acquire(blocking=False):
             return
         try:
             nodes = self.request("GET", "nodes")
+            fleet.restore_removals(
+                {key[8:]: ts for key, ts in nodes.items() if key.startswith("removed_")}
+            )
             with fleet.connect(False) as db:
                 cursors = dict(db.execute("SELECT device,seq FROM firebase_links"))
             for key, node in nodes.items():

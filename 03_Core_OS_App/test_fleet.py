@@ -33,6 +33,39 @@ class FleetTests(unittest.TestCase):
     def job(self):
         return self.fleet.snapshot()["jobs"][0]
 
+    def test_remove_farm(self):
+        other = self.fleet.admin(dict(action="farm", owner="alice", name="East"))["id"]
+        self.fleet.admin(dict(action="enroll", farm=other, device="unaffected"))
+        self.fleet.heartbeat(self.key, self.payload)
+        self.fleet.admin(dict(action="update", devices=["one"], kind="Diagnostics", target="Extended"))
+        self.fleet.member("alice", dict(action="advice", crop="Rice", message="Advice"))
+        self.fleet.member("alice", dict(action="request", farm="workflow-alice", topic="Question"))
+        remove = dict(action="remove_farm", farm="workflow-alice", confirm="West", count=1)
+        for invalid in [dict(remove, confirm="East"), dict(remove, count=0)]:
+            with self.assertRaises(ValueError):
+                self.fleet.admin(invalid)
+        self.assertEqual(self.job()["status"], "Queued")
+        self.fleet.admin(remove)
+        with self.assertRaises(PermissionError):
+            self.fleet.heartbeat(self.key, self.payload)
+        with self.assertRaises(ValueError):
+            self.enroll("new")
+        with self.assertRaises(ValueError):
+            self.fleet.member("alice", remove)
+        self.assertEqual(self.fleet.import_workflows([dict(user_id="alice")]), (0, 0))
+        inbox = self.fleet.member("alice", dict(action="sync", name="Restored"))
+        self.assertTrue(inbox["primary_removed"])
+        self.assertEqual(len(inbox["support"]), 1)
+        self.assertEqual([f["id"] for f in inbox["farms"]], [other])
+        snapshot = self.fleet.snapshot()
+        self.assertEqual([d["id"] for d in snapshot["devices"]], ["unaffected"])
+        self.assertFalse(snapshot["jobs"] or snapshot["advice"])
+        report = self.fleet.admin(dict(action="analytics", sensor="moisture_pct"))
+        self.assertEqual([r["id"] for r in report["farms"]], [other])
+        with self.fleet.connect(False) as db:
+            self.assertEqual(db.execute("SELECT status FROM jobs").fetchone()[0], "Cancelled")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM samples").fetchone()[0], 1)
+
     def test_analytics(self):
         self.fleet.member("bob", dict(action="sync", name="East"))
         key = self.fleet.admin(dict(action="enroll", farm="workflow-bob", device="two"))["credential"]

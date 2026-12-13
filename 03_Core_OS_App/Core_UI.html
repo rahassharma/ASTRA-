@@ -1095,7 +1095,13 @@
     #memberSetup button {margin:6px 6px 6px 0}
     #memberSetup [hidden], #supportAlert[hidden]{display:none!important}
     #recoverDialog {color:inherit;width:min(420px,95vw);border:none;border-radius:20px;padding:24px;background:var(--card,#fff)}
-    #recoverDialog::backdrop {background:#122c3866}
+    #locationDialog {width:min(440px,94vw);border:none;border-radius:22px;padding:24px;background:var(--bg-mid);color:var(--text-main)}
+    #locationForm label {display:grid;gap:6px;min-width:0;font-weight:600}
+    #locationForm select {width:100%;min-width:0;background:var(--bg-mid);color:inherit;border:1px solid #94a3b8}
+    #locationForm select:focus-visible {outline:2px solid var(--green)}
+    #locationForm .hero-actions {margin-top:6px;justify-content:flex-end}
+    #locationStatus:empty {display:none}
+    #locationDialog::backdrop, #recoverDialog::backdrop {background:#122c3866}
   </style>
 </head>
 
@@ -1121,6 +1127,18 @@
     </div>
   </div>
 
+  <dialog id="locationDialog" aria-labelledby="locationTitle">
+    <form class="list" id="locationForm">
+      <h2 id="locationTitle">Edit farm location</h2>
+      <p>Update weather and market prices for your primary farm. Your crop and soil analysis will stay unchanged.</p>
+      <label>State / Union Territory<select required id="editState"><option value="">Select state</option></select></label>
+      <label>District<select required id="editDistrict"></select></label>
+      <div class="hero-actions">
+        <button type="button" class="ghost-btn" id="cancelLocation">Cancel</button>
+        <button type="submit" class="btn">Save location</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="recoverDialog" aria-labelledby="recoverTitle">
     <form class="list" id="recoverForm">
       <h2 id="recoverTitle">Choose a new password</h2>
@@ -1164,6 +1182,7 @@
               style="width:40px; height:40px; border-radius:50%; border:none; cursor:pointer; background:var(--dark, #16232f); color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center;">?</button>
             <div class="dropdown-menu hidden" id="accountDropdown" style="right:0; left:auto; min-width:220px;">
               <div style="padding:8px 10px 4px; font-weight:700; word-break:break-all;" id="accountEmailText">-</div>
+              <button class="dropdown-item" id="locationShortcut">Edit location</button>
               <button class="dropdown-item" id="supportShortcut">Help &amp; support</button>
               <button class="dropdown-item" id="accountLogoutBtn" data-i18n="auth.btn.log_out">Log Out</button>
             </div>
@@ -1554,6 +1573,10 @@
               <p data-i18n="dashboard.subtitle">After crop selection, ASTRA returns to the main dashboard UI and now
                 keeps tracking that crop using
                 the setup data, daily readings, maturity timing and market context.</p>
+              <div class="hero-actions" style="align-items:center;margin-top:12px">
+                <strong id="farmLocation"></strong><button class="link-btn" id="editLocation">Edit location</button>
+              </div>
+              <p id="locationStatus" role="status"></p>
             </div>
           </div>
         </div>
@@ -2783,6 +2806,8 @@ const crops = {
     }
 
     function logout() {
+      el('locationDialog').close();
+      el('locationStatus').textContent = '';
       clearTimeout(supabaseSyncTimer);
       clearInterval(analysisSampleTimer);
       analysisSampleTimer=null;
@@ -4178,7 +4203,9 @@ const crops = {
       };
     }
 
+    const defaultProfits = Object.fromEntries(Object.entries(crops).map(([name, crop]) => [name, crop.profit]));
     async function fetchBackendData() {
+      const requestedRegion = state.region;
       try {
         const response = await fetchWithFallback('/api/compute-full-advisory', {
           method: 'POST',
@@ -4199,7 +4226,9 @@ const crops = {
         });
 
         if (response.ok) {
-          state.backendData = await response.json();
+          const data = await response.json();
+          if (requestedRegion !== state.region) return;
+          state.backendData = data;
           if (state.backendData.profitability_matrix) {
             state.backendData.profitability_matrix.forEach(c => {
               let foundKey = Object.keys(crops).find(k => k.toLowerCase() === c.crop_key);
@@ -4384,6 +4413,47 @@ const crops = {
 
     }
 
+    function fillDistricts(select, region, district = '') {
+      select.replaceChildren(new Option(t('region.select_district', '— Select District —'), ''));
+      for (const name of regionData[region] || []) select.add(new Option(name, name));
+      select.disabled = !region;
+      select.value = district;
+    }
+
+    const locationDialog = el('locationDialog');
+    const editState = el('editState');
+    const editDistrict = el('editDistrict');
+    for (const name of Object.keys(regionData)) editState.add(new Option(name, name));
+    editState.onchange = () => fillDistricts(editDistrict, editState.value);
+    el('editLocation').onclick = el('locationShortcut').onclick = () => {
+      closeAccountMenu();
+      editState.value = state.region?.state || '';
+      fillDistricts(editDistrict, editState.value, state.region?.district);
+      locationDialog.showModal();
+    };
+    el('cancelLocation').onclick = () => locationDialog.close();
+    el('locationForm').onsubmit = async event => {
+      event.preventDefault();
+      const region = {state: editState.value, district: editDistrict.value};
+      if (!state.loggedIn || !regionData[region.state]?.includes(region.district)) return;
+      locationDialog.close();
+      if (region.state === state.region.state && region.district === state.region.district) return;
+      state.region = region;
+      state.backendData = null;
+      state.integrations.enamData = state.integrations.imdData = null;
+      for (const [name, crop] of Object.entries(crops)) {
+        delete crop.latestPrice;
+        delete crop.market_name;
+        crop.profit = defaultProfits[name];
+      }
+      el('locationStatus').textContent = 'Location saved on this device. Refreshing local data…';
+      render(); // Persist locally and queue the normal workflow + farm sync, without restarting analysis.
+      await fetchBackendData();
+      if (state.region !== region || !state.loggedIn) return;
+      el('locationStatus').textContent = state.backendData ? '' : 'Location saved. Live data unavailable; retry Refresh when connected.';
+      render();
+    };
+
     function renderRegion() {
       buildStepper('stepperRegion');
 
@@ -4402,17 +4472,7 @@ const crops = {
 
       stateSelect.value = state.region.state || '';
 
-      // Populate districts based on state
-      districtSelect.innerHTML = `<option value="">${t('region.select_district', '— Select District —')}</option>`;
-      if (state.region.state && regionData[state.region.state]) {
-        regionData[state.region.state].forEach(district => {
-          const opt = document.createElement('option');
-          opt.value = district;
-          opt.textContent = district;
-          districtSelect.appendChild(opt);
-        });
-      }
-      districtSelect.value = state.region.district || '';
+      fillDistricts(districtSelect, state.region.state, state.region.district);
     }
 
     function renderAnalysis() {
@@ -4647,6 +4707,7 @@ const crops = {
     }
 
     function renderDashboard() {
+      el('farmLocation').textContent = [state.region?.district, state.region?.state].filter(Boolean).join(', ') || 'Location not set';
       if (!state.selectedCrop) {
         el('dashboardHealthScore').textContent = '0';
         el('dashboardHealthSummary').textContent = t('dashboard.nocrop', 'No crop selected yet.');
@@ -4844,6 +4905,7 @@ const crops = {
     let memberKey = '',
       lastFarm = '',
       lastAdvice = '',
+      primaryRemoved = false,
       syncingFarm = false;
     let nextMemberSync = 0;
     async function memberCall(action, data = {}) {
@@ -4879,7 +4941,9 @@ const crops = {
       };
       parent.append(button);
     }
-    function renderInbox({ support, devices = [], farms = [], now }) {
+    function renderInbox({ support, devices = [], farms = [], now, primary_removed = false }) {
+      primaryRemoved = primary_removed;
+      if (primaryRemoved) el('adviceResponse').textContent = 'Primary farm removed from the registry. Contact support for help.';
       const list = el('memberDevices');
       list.textContent = devices.length ? '' : 'No enrolled devices linked to this account.';
       for (const node of devices) {
@@ -4979,6 +5043,7 @@ const crops = {
         (state.integrations.supabaseUserId || state.integrations.supabaseAccessToken);
       if (memberKey !== key) {
         memberKey = key;
+        primaryRemoved = false;
         lastFarm = lastAdvice = '';
         nextMemberSync = 0;
         el('supportAlert').hidden = true;
@@ -5018,7 +5083,7 @@ const crops = {
           renderInbox(await memberCall('inbox'));
         nextMemberSync = Date.now() + 60000;
         if (
-          decisions &&
+          !primaryRemoved && decisions &&
           lastAdvice !== adviceKey &&
           key === memberKey &&
           state.page === 'dashboard' &&
