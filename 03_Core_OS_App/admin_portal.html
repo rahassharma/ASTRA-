@@ -1,837 +1,133 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-accent="terracotta">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="robots" content="noindex, nofollow">
 <title>ASTRA Super Admin</title>
-<style>
-/* Fieldnote design tokens v1.3 — semantic roles, modes, and foundations.
-   Load before components.css. Theme/accent attrs can be on html or a scoped app root. */
-:root {
-  color-scheme: light;
-
-  /* Primitive palette */
-  --palette-paper: #F9F8F6;
-  --palette-white: #FFFFFF;
-  --palette-ink: #171614;
-  --palette-stone-100: #F2EFEA;
-  --palette-stone-200: #E6E2DA;
-  --palette-stone-300: #D2CCC1;
-  --palette-stone-600: #8C867C;
-  --palette-stone-800: #5E5A53;
-  --palette-clay-100: #F7E8E3;
-  --palette-clay-600: #C04B2D;
-  --palette-clay-700: #A53D22;
-
-  /* Semantic surface/text/border roles */
-  --bg: var(--palette-paper);
-  --surface: var(--palette-white);
-  --surface-subtle: var(--palette-stone-100);
-  --surface-raised: #FFFFFF;
-  --border: var(--palette-stone-200);
-  --border-strong: var(--palette-stone-300);
-  --text: var(--palette-ink);
-  --text-secondary: var(--palette-stone-800);
-  --text-muted: var(--palette-stone-600);
-  --accent: var(--palette-clay-600);
-  --accent-hover: var(--palette-clay-700);
-  --accent-soft: var(--palette-clay-100);
-  --focus-ring: #2552B0;
-
-  /* Feedback roles: always pair semantic color with text/icon */
-  --success: #276747;
-  --success-soft: #E7F2EA;
-  --warning: #805509;
-  --warning-soft: #F8EFD9;
-  --danger: #B33A2E;
-  --danger-soft: #F9E8E5;
-  --info: #2D5C91;
-  --info-soft: #E8F0F8;
-
-  /* Typography */
-  --font-serif: Georgia, 'Times New Roman', serif;
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'SFMono-Regular', Consolas, monospace;
-  --text-2xs: .6875rem;
-  --text-xs: .75rem;
-  --text-sm: .875rem;
-  --text-md: 1rem;
-  --text-lg: 1.125rem;
-  --text-xl: 1.25rem;
-  --text-2xl: 1.5rem;
-  --text-3xl: 2rem;
-  --text-4xl: 2.75rem;
-  --text-display: clamp(3.375rem, 7.2vw, 5.5rem);
-  --leading-tight: 1.08;
-  --leading-normal: 1.5;
-  --leading-relaxed: 1.75;
-  --tracking-tight: -.035em;
-  --tracking-label: .13em;
-
-  /* Spacing: 4px base; favor even-numbered rhythm */
-  --space-0: 0;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
-  --space-16: 64px;
-  --space-18: 72px;
-  --space-24: 96px;
-
-  /* Shape, elevation, and motion */
-  --border-width: 1px;
-  --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-card: 20px;
-  --radius-xl: 24px;
-  --radius-pill: 999px;
-  --shadow-soft: 0 22px 60px -36px rgba(25, 22, 18, .32);
-  --shadow-popover: 0 18px 50px -24px rgba(25, 22, 18, .28);
-  --ease-out: cubic-bezier(.16, 1, .3, 1);
-  --duration-fast: 140ms;
-  --duration-normal: 220ms;
-  --duration-slow: 420ms;
-  --z-base: 0;
-  --z-sticky: 20;
-  --z-header: 30;
-  --z-overlay: 50;
-  --z-dialog: 60;
-  --z-toast: 70;
-}
-
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #121110;
-  --surface: #1A1917;
-  --surface-subtle: #23211E;
-  --surface-raised: #292723;
-  --border: #2C2925;
-  --border-strong: #3E3A34;
-  --text: #F4F2EE;
-  --text-secondary: #B0AAA0;
-  --text-muted: #A29B91;
-  --accent: #E26B4B;
-  --accent-hover: #EE7E60;
-  --accent-soft: rgba(226,107,75,.16);
-  --focus-ring: #82A8F6;
-  --success: #8FD0A7; --success-soft: rgba(91,167,116,.17);
-  --warning: #F0C36A; --warning-soft: rgba(204,154,54,.18);
-  --danger: #FF958A; --danger-soft: rgba(194,75,63,.18);
-  --info: #91B9EB; --info-soft: rgba(66,119,177,.2);
-  --shadow-soft: 0 22px 60px -36px rgba(0,0,0,.8);
-  --shadow-popover: 0 18px 50px -24px rgba(0,0,0,.72);
-}
-[data-accent="terracotta"] { --accent:#C04B2D; --accent-hover:#A53D22; --accent-soft:#F7E8E3; }
-[data-theme="dark"][data-accent="terracotta"] { --accent:#E26B4B; --accent-hover:#EE7E60; --accent-soft:rgba(226,107,75,.16); }
-[data-accent="forest"] { --accent:#265C4B; --accent-hover:#1D493B; --accent-soft:#E3EFEA; }
-[data-theme="dark"][data-accent="forest"] { --accent:#52A58A; --accent-hover:#65BA9E; --accent-soft:rgba(82,165,138,.16); }
-[data-accent="cobalt"] { --accent:#2552B0; --accent-hover:#1C418E; --accent-soft:#E4ECFB; }
-[data-theme="dark"][data-accent="cobalt"] { --accent:#6894F2; --accent-hover:#82A8F6; --accent-soft:rgba(104,148,242,.16); }
-[data-accent="ochre"] { --accent:#A56A1B; --accent-hover:#885614; --accent-soft:#F6ECD9; }
-[data-theme="dark"][data-accent="ochre"] { --accent:#DFA24B; --accent-hover:#EBB566; --accent-soft:rgba(223,162,75,.16); }
-
-/* Optional baseline. Use semantic HTML and keep visible focus indicators. */
-*, *::before, *::after { box-sizing: border-box; }
-html { background: var(--bg); scroll-behavior: smooth; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
-h1, h2, h3, .display { font-family: var(--font-serif); font-weight: 400; letter-spacing: var(--tracking-tight); }
-code, pre, .meta { font-family: var(--font-mono); }
-:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-::selection { background: var(--accent-soft); color: var(--text); }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-}
-/* Fieldnote component recipes. Import after tokens.css. Plain HTML/CSS, no framework. */
-.container { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
-.stack { display: grid; gap: 16px; }
-.cluster { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.section { padding-block: clamp(52px, 7vw, 88px); border-top: 1px solid var(--border); }
-.section-heading { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 30px; }
-.section-heading h2 { margin: 8px 0 0; font-size: clamp(34px, 4vw, 50px); line-height: 1.08; }
-.section-heading p { max-width: 420px; margin: 0; color: var(--text-secondary); font-size: 14px; line-height: 1.75; }
-.eyebrow, .meta { color: var(--text-muted); font: 10px/1.5 var(--font-mono); letter-spacing: .13em; text-transform: uppercase; }
-.text-secondary { color: var(--text-secondary); }
-.accent-text { color: var(--accent); }
-
-/* Header/navigation */
-.site-header { position: sticky; z-index: 20; top: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(16px); }
-.site-nav { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 22px; }
-.site-nav__links { display: flex; align-items: center; gap: 24px; color: var(--text-secondary); font-size: 13px; }
-.site-nav__links a { text-decoration: none; }
-.site-nav__links a:hover, .site-nav__links [aria-current="page"] { color: var(--accent); }
-
-/* Actions, tags and status */
-.button { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 10px 17px; border: 1px solid transparent; border-radius: 999px; font: 600 13px/1.2 var(--font-sans); text-decoration: none; cursor: pointer; transition: transform .22s var(--ease-out), color .2s, background .2s, border-color .2s; }
-.button:hover { transform: translateY(-2px); }
-.button--primary { color: var(--bg); background: var(--text); border-color: var(--text); }
-.button--primary:hover { color: #fff; background: var(--accent); border-color: var(--accent); }
-.button--secondary { color: var(--text); background: var(--surface); border-color: var(--border-strong); }
-.button--secondary:hover { color: var(--accent); border-color: var(--accent); }
-.button--quiet { color: var(--text-secondary); background: transparent; }
-.button--quiet:hover { color: var(--accent); background: var(--accent-soft); }
-.button:disabled, .button[aria-disabled="true"] { opacity: .48; cursor: not-allowed; transform: none; }
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; color: var(--accent); background: var(--accent-soft); font: 10px/1.3 var(--font-mono); letter-spacing: .04em; }
-.status { display: inline-flex; align-items: center; gap: 9px; color: var(--text-secondary); font: 11px/1.4 var(--font-mono); }
-.status__dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-
-/* Cards, lists and data */
-.card { height: 100%; padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); transition: transform .25s var(--ease-out), border-color .2s, box-shadow .25s; }
-.card:hover { transform: translateY(-3px); border-color: var(--border-strong); box-shadow: var(--shadow-soft); }
-.card__icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: var(--accent); background: var(--accent-soft); }
-.card__title { margin: 18px 0 8px; font: 400 24px/1.1 var(--font-serif); }
-.card__body { margin: 0; color: var(--text-secondary); font-size: 13px; line-height: 1.75; }
-.grid-2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
-.list-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 15px 0; border-bottom: 1px solid var(--border); }
-.list-row:last-child { border-bottom: 0; }
-.data-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
-.data-table th { padding: 11px 12px; border-bottom: 1px solid var(--border); color: var(--text-muted); font: 10px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
-.data-table td { padding: 14px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
-.data-table tbody tr:hover { background: var(--surface-subtle); }
-
-/* Fields and feedback */
-.field { display: grid; gap: 6px; }
-.field__label { color: var(--text); font-size: 13px; font-weight: 600; }
-.field__hint { color: var(--text-muted); font-size: 11px; line-height: 1.55; }
-.field__control { width: 100%; min-height: 43px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 11px; color: var(--text); background: var(--surface); font: 13px/1.5 var(--font-sans); }
-.field__control::placeholder { color: var(--text-muted); }
-.field__control:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent-soft); outline-offset: 1px; }
-.field__control[aria-invalid="true"] { border-color: #B33A2E; }
-.field__error { color: #B33A2E; font-size: 11px; }
-.notice { padding: 13px 15px; border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 0 12px 12px 0; color: var(--text-secondary); background: var(--surface-subtle); font-size: 13px; line-height: 1.65; }
-.notice--success { border-left-color: #3E8B65; }
-.notice--warning { border-left-color: #C08A32; }
-.notice--error { border-left-color: #B33A2E; }
-
-/* Long-form and states */
-.prose { width: min(100%, 68ch); color: var(--text-secondary); font-size: 16px; line-height: 1.85; }
-.prose h2, .prose h3 { color: var(--text); line-height: 1.2; }
-.prose blockquote { margin: 28px 0; padding-left: 18px; border-left: 3px solid var(--accent); color: var(--text); font: italic 24px/1.5 var(--font-serif); }
-.empty-state { padding: 44px 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); text-align: center; }
-.empty-state__title { margin: 0 0 8px; font: 400 25px var(--font-serif); }
-.empty-state__body { max-width: 44ch; margin: 0 auto 18px; color: var(--text-secondary); font-size: 13px; line-height: 1.7; }
-.skeleton { border-radius: 8px; background: linear-gradient(90deg,var(--surface-subtle),var(--border),var(--surface-subtle)); background-size: 200% 100%; animation: fieldnote-shimmer 1.5s ease-in-out infinite; }
-@keyframes fieldnote-shimmer { to { background-position: -200% 0; } }
-
-@media (max-width: 760px) {
-  .container { width: min(100% - 34px, 600px); }
-  .section-heading { display: block; }
-  .section-heading p { margin-top: 13px; }
-  .grid-2, .grid-3 { grid-template-columns: 1fr; }
-  .site-nav__links { display: none; }
-  .data-table { min-width: 600px; }
-  .data-table-wrap { overflow-x: auto; }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-}
-
-/* Extended patterns: tabs, breadcrumb, pagination, search, metrics, steps, prices, footer. */
-.breadcrumbs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--text-muted); font-size: 12px; }
-.breadcrumbs a { color: var(--text-secondary); text-decoration: none; }
-.breadcrumbs a:hover { color: var(--accent); }
-.breadcrumbs [aria-current="page"] { color: var(--text); }
-.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border); }
-.tabs__tab { min-height: 42px; padding: 10px 13px; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary); background: transparent; white-space: nowrap; cursor: pointer; }
-.tabs__tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 650; }
-.accordion { border-bottom: 1px solid var(--border); }
-.accordion summary { padding: 15px 2px; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; }
-.accordion__content { max-width: 68ch; padding: 0 2px 16px; color: var(--text-secondary); font-size: 13px; line-height: 1.75; }
-.search-field { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); }
-.search-field input { flex: 1; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: inherit; }
-.search-field kbd { color: var(--text-muted); font: 10px var(--font-mono); }
-.pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.pagination a, .pagination button { min-width: 38px; min-height: 38px; display: inline-grid; place-items: center; border: 1px solid var(--border); border-radius: 10px; color: var(--text-secondary); background: var(--surface); text-decoration: none; }
-.pagination [aria-current="page"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-.metric { display: grid; gap: 5px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-.metric__value { font: 32px/1.1 var(--font-serif); }
-.metric__change { color: var(--accent); font-size: 11px; }
-.stepper { display: flex; align-items: center; gap: 8px; }
-.stepper__step { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--text-muted); font: 11px var(--font-mono); }
-.stepper__step[aria-current="step"], .stepper__step[data-complete="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.stepper__line { height: 1px; flex: 1; background: var(--border); }
-.pricing-card { padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
-.pricing-card--featured { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 36%, var(--surface)); }
-.pricing-card__price { font: 38px/1.1 var(--font-serif); }
-.site-footer { padding-block: 30px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 11px; }
-@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
-
-/* Form controls: native inputs remain keyboard/assistive-technology friendly. */
-.field__control select, select.field__control { appearance: auto; }
-.choice { display: flex; align-items: flex-start; gap: 10px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
-.choice input { width: 18px; height: 18px; flex: 0 0 18px; margin: 1px 0 0; accent-color: var(--accent); }
-.choice-group { display: grid; gap: 12px; }
-.switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
-.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.switch__track { width: 42px; height: 24px; display: inline-flex; align-items: center; padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-subtle); transition: background var(--duration-fast), border-color var(--duration-fast); }
-.switch__thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.18); transition: transform var(--duration-fast) var(--ease-out); }
-.switch input:checked + .switch__track { border-color: var(--accent); background: var(--accent); }
-.switch input:checked + .switch__track .switch__thumb { transform: translateX(18px); }
-.switch input:focus-visible + .switch__track { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-.notice--success { color: var(--success); background: var(--success-soft); border-left-color: var(--success); }
-.notice--warning { color: var(--warning); background: var(--warning-soft); border-left-color: var(--warning); }
-.notice--error { color: var(--danger); background: var(--danger-soft); border-left-color: var(--danger); }
-.notice--info { color: var(--info); background: var(--info-soft); border-left-color: var(--info); }
-.segmented { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface-subtle); }
-.segmented > [aria-pressed="true"] { color: var(--accent); border-color: var(--border); background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-.avatar { width: 36px; height: 36px; display: inline-grid; place-items: center; flex: 0 0 auto; overflow: hidden; border: 1px solid var(--border); border-radius: 50%; color: var(--accent); background: var(--accent-soft); font: 13px var(--font-serif); }
-.avatar img { width: 100%; height: 100%; object-fit: cover; }
-.avatar-stack { display: inline-flex; align-items: center; }
-.avatar-stack .avatar + .avatar { margin-left: -8px; border: 2px solid var(--surface); }
-.tooltip { position: relative; }
-.tooltip[data-tooltip]:hover::after, .tooltip[data-tooltip]:focus-visible::after { content: attr(data-tooltip); position: absolute; z-index: var(--z-header); inset: auto auto calc(100% + 8px) 50%; transform: translateX(-50%); width: max-content; max-width: 220px; padding: 6px 9px; border-radius: var(--radius-xs); color: var(--bg); background: var(--text); font: 11px/1.4 var(--font-sans); }
-.divider { height: 1px; border: 0; background: var(--border); }
-/* ---- Admin-portal-only additions on top of Fieldnote (same naming conventions) ---- */
-.button--sm { min-height: 32px; padding: 6px 12px; font-size: 12px; }
-.button--block { width: 100%; }
-.button--danger { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-.button--danger:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
-.pill--success { color: var(--success); background: var(--success-soft); }
-.pill--warning { color: var(--warning); background: var(--warning-soft); }
-.pill--danger { color: var(--danger); background: var(--danger-soft); }
-.status__dot--success { background: var(--success); box-shadow: 0 0 0 4px var(--success-soft); }
-.status__dot--warning { background: var(--warning); box-shadow: 0 0 0 4px var(--warning-soft); }
-.status__dot--danger { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
-
-body { min-height: 100vh; }
-#login-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-#login-screen .card { width: 100%; max-width: 380px; }
-#login-screen h1 { font-size: 24px; margin: 0 0 6px; }
-#login-screen > .card > p { margin: 0 0 22px; }
-#app { display: none; padding-block: 28px 64px; }
-header.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 18px; flex-wrap: wrap; }
-header.topbar h1 { font-size: 22px; margin: 0; }
-.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.data-table-wrap { overflow-x: auto; }
-pre.raw { white-space: pre-wrap; word-break: break-word; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; font-size: 12px; color: var(--text-secondary); max-height: 360px; overflow: auto; }
-.tab-panel-stack { display: grid; gap: 16px; margin-top: 20px; }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px; font-size: 11.5px; color: var(--text-muted); }
-.chart-legend span.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-</style>
+<link rel="stylesheet" href="/admin/tokens.css">
+<link rel="stylesheet" href="/admin/components.css">
+<link rel="stylesheet" href="/admin/panel.css">
+<script defer src="/admin/fleet.js"></script>
+<script defer src="/admin/panel.js"></script>
 </head>
 <body>
+<svg style="display:none" aria-hidden="true"><symbol id="i-users" viewBox="0 0 24 24">  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+  <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+  <circle cx="9" cy="7" r="4" />
+</symbol>
+<symbol id="i-activity" viewBox="0 0 24 24">  <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+</symbol>
+<symbol id="i-database" viewBox="0 0 24 24">  <ellipse cx="12" cy="5" rx="9" ry="3" />
+  <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+  <path d="M3 12a9 3 0 0 0 18 0" />
+</symbol>
+<symbol id="i-cloud-sun" viewBox="0 0 24 24">  <path d="M12 2v2" />
+  <path d="m4.93 4.93 1.41 1.41" />
+  <path d="M20 12h2" />
+  <path d="m19.07 4.93-1.41 1.41" />
+  <path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" />
+  <path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6" />
+</symbol>
+<symbol id="i-moon" viewBox="0 0 24 24">  <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+</symbol>
+<symbol id="i-sun" viewBox="0 0 24 24">  <circle cx="12" cy="12" r="4" />
+  <path d="M12 2v2" />
+  <path d="M12 20v2" />
+  <path d="m4.93 4.93 1.41 1.41" />
+  <path d="m17.66 17.66 1.41 1.41" />
+  <path d="M2 12h2" />
+  <path d="M20 12h2" />
+  <path d="m6.34 17.66-1.41 1.41" />
+  <path d="m19.07 4.93-1.41 1.41" />
+</symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24">  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+  <path d="M21 3v5h-5" />
+  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+  <path d="M8 16H3v5" />
+</symbol>
+<symbol id="i-droplets" viewBox="0 0 24 24">  <path d="M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05" />
+  <path d="M12.56 6.6A11 11 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97" />
+</symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24">  <path d="M5 12h14" />
+  <path d="m12 5 7 7-7 7" />
+</symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24">  <path d="m9 18 6-6-6-6" />
+</symbol>
+<symbol id="i-shield-check" viewBox="0 0 24 24">  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</symbol>
+<symbol id="i-server" viewBox="0 0 24 24">  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</symbol>
+<symbol id="i-download" viewBox="0 0 24 24">  <path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" />
+</symbol>
+<symbol id="i-search" viewBox="0 0 24 24">  <path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" />
+</symbol>
+<symbol id="i-bell" viewBox="0 0 24 24">  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+</symbol>
+<symbol id="i-x" viewBox="0 0 24 24">  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+</symbol>
+</svg>
+<div id="login-screen" class="fieldnote">
+<header class="topbar"><div class="wrap nav"><a class="brand" href="#login-screen"><span class="mark">a.</span><span>ASTRA <span style="font-weight:400;color:var(--text-muted)">/ platform admin</span></span></a><nav class="navlinks" aria-label="Sign-in navigation"><a href="#login-screen">Sign in</a><a href="#access-help">Access requirements</a><a href="#session-help">Sessions</a><a href="#support">Troubleshooting</a></nav><div class="tools"><button class="smallbtn" id="login-accent" title="Cycle accent color">Accent: clay</button><button class="iconbtn" id="login-theme" aria-label="Toggle dark mode">◐</button></div></div></header>
+<main class="wrap">
+<section class="hero"><div class="reveal"><div class="status"><span class="dot"></span> <span id="access-mode">Super Admin · Restricted access</span></div><p class="eyebrow" style="margin:25px 0 0">ASTRA / Platform administration</p><h1>Sign in to<br>your <em>console.</em></h1><p class="lead" id="login-lead">Use your admin secret to manage accounts, farms and devices across ASTRA.</p><form id="login" method="post">
+<div id="secret-field"><label for="secret-input">Admin secret <span class="accent-text">*</span></label><input type="password" id="secret-input" autocomplete="current-password" aria-describedby="error-msg" required></div>
+<div class="error" id="error-msg" role="alert"></div>
+<div class="actions"><button id="sign-in" class="btn btn-primary" type="submit">Sign in <span>↗</span></button><a class="btn btn-secondary" href="#access-help">Access help <span>↘</span></a></div>
+</form><noscript>Enable JavaScript to open the admin console.</noscript>
+<div class="hero-foot"><div><strong>Device fleet</strong><span>Health and updates</span></div><div><strong>Access control</strong><span>Users and permissions</span></div><div><strong>Operations</strong><span>Activity and health</span></div></div></div>
+<div class="hero-visual"><div class="visual grain"><div class="visual-head"><span>System preview</span><span>01 / 04</span></div><div class="device"><div class="device-top"><span class="device-logo">a</span><span>ASTRA / DEVICES</span></div><h3>Platform<br><em class="accent-text">at a glance.</em></h3><p>Accounts, farms and devices in one view.</p><div class="device-chart"><svg viewBox="0 0 170 62" preserveAspectRatio="none"><path d="M0 53 C22 48 26 20 49 30 S82 56 103 29 S141 9 170 16" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M0 53 C22 48 26 20 49 30 S82 56 103 29 S141 9 170 16 L170 62 L0 62Z" fill="var(--accent-soft)" opacity=".65"/></svg></div><div class="device-tags"><i></i><i></i><i></i></div></div><div class="float-note">SAMPLE DATA&nbsp; ↗</div></div></div></section>
+<section class="section" id="access-help"><div class="section-head"><div><div class="eyebrow">01 / Account access</div><h2>Access help.</h2></div><p>The admin console uses a separate credential from the ASTRA app. Never share your admin secret or enter it in a demo.</p></div><div class="grid3"><article class="card"><div class="card-icon">✳</div><h3 id="secret-help">Admin secret</h3><p>Use the secret configured on the ASTRA server. Your farmer account password and Supabase service key cannot sign you in here.</p></article><article class="card"><div class="card-icon">◌</div><h3 id="session-help">Sessions</h3><p>Sessions expire after 12 hours or when the server restarts. If your browser blocks storage, signing in still works until you reload the page.</p></article><article class="card"><div class="card-icon">↗</div><h3 id="support">Troubleshooting</h3><p>If access is disabled, the server operator must set ASTRA_ADMIN_SECRET and restart the backend. Open the /admin route on that server.</p></article></div></section>
+</main></div>
+<div hidden id="app">
+<header class="topbar"><div class="wrap nav"><a class="brand" href="#top" data-tab="overview"><span class="mark">a.</span><span>ASTRA <span style="font-weight:400;color:var(--text-muted)">/ platform admin</span></span></a><nav id="pages" class="navlinks" aria-label="Administration"><a href="#top" data-tab="overview" data-title="Overview">Overview</a>
+<a href="#top" data-tab="users" data-title="Accounts">Accounts</a>
+<a href="#top" data-tab="farms" data-title="Farms">Farms</a>
+<a href="#top" data-tab="devices" data-title="Devices">Devices</a>
+<a href="#top" data-tab="telemetry" data-title="Telemetry">Telemetry</a>
+<a href="#top" data-tab="updates" data-title="Updates">Updates</a>
+<a href="#top" data-tab="advisories" data-title="Advisories">Advisories</a>
+<a href="#top" data-tab="support" data-title="Support">Support</a>
 
-<div id="login-screen">
-  <div class="card">
-    <h1>ASTRA Super Admin</h1>
-    <p class="text-secondary">Single-operator portal. Not for consumer or staff use.</p>
-    <div class="field">
-      <input type="password" id="secret-input" class="field__control" placeholder="Admin secret" autocomplete="off">
-    </div>
-    <button class="button button--primary button--block" id="login-btn" style="margin-top:14px;">Sign in</button>
-    <div class="field__error" id="error-msg" style="min-height:16px;margin-top:10px;"></div>
-  </div>
+<button id="account" aria-expanded="false" aria-controls="account-panel">More</button></nav><div class="tools"><button class="smallbtn" id="accentBtn" title="Cycle accent color">Accent: clay</button><button class="iconbtn" id="theme" aria-label="Toggle dark mode">◐</button><button class="iconbtn" id="menu" aria-label="Navigation" aria-controls="pages" aria-expanded="false">☰</button></div>
+<div id="account-panel" hidden><strong>Super Admin</strong><button data-tab="connections" data-title="Core connections">Core connections</button><button id="find">Search console</button><button id="alerts">Notifications<i hidden></i></button><button data-tab="graphs" data-title="Legacy sensor graphs">Legacy sensor graphs</button><button data-tab="session" data-title="Legacy session">Legacy session</button><button data-tab="crops" data-title="Legacy crop scores">Legacy crop scores</button><button data-tab="market" data-title="Market &amp; weather">Market &amp; weather</button><button data-tab="models" data-title="ML models">ML models</button><button data-tab="activity" data-title="Activity">Activity</button><button id="preferences">Preferences</button><button id="logout-btn">Sign out</button></div></div></header>
+<main id="top" class="wrap">
+<div class="fieldnote" id="intro">
+<section class="hero"><div class="reveal"><div class="status"><span class="dot"></span> Super Admin · <span id="environment">Connecting</span></div><p class="eyebrow" style="margin:25px 0 0">ASTRA / Platform administration</p><h1>Platform<br><em>overview.</em></h1><p class="lead">Manage every ASTRA account, farm and device. Inspect node telemetry, monitor BLE and autonomous operation, deliver updates and follow up on crop advisories.</p><div class="actions"><a class="btn btn-primary" href="#top" data-tab="devices">Manage devices <span>↘</span></a><a class="btn btn-secondary" href="#top" data-tab="users">View accounts <span>↗</span></a></div><div class="hero-foot"><div><strong id="latest-0">—</strong><span>Accounts</span></div><div><strong id="latest-1">—</strong><span>Registered farms</span></div><div><strong id="latest-2">—</strong><span>Enrolled devices</span></div></div></div>
+<div class="hero-visual"><div class="visual grain"><div class="visual-head"><span>Fleet status</span><span>ASTRA / NETWORK</span></div><div class="device"><div class="device-top"><span class="device-logo">a</span><span>ASTRA / DEVICES</span></div><h3>Device fleet<br><em class="accent-text" id="online-count">—</em></h3><p id="sensor-note">Checking fleet status.</p><div class="device-chart"><svg viewBox="0 0 170 62" preserveAspectRatio="none" aria-hidden="true"></svg></div><div class="device-tags"><i></i><i></i><i></i></div></div><a class="float-note" href="#top" data-tab="telemetry">TELEMETRY&nbsp; ↗</a></div></div></section>
+<section class="section" id="operations"><div class="section-head"><div><div class="eyebrow">01 / Operations</div><h2>Operations.</h2></div><p>Connectivity is based on authenticated check-ins, not the last time a user opened ASTRA. An offline board may still be running autonomously.</p></div><div class="grid3"><article class="card report-card"><div class="card-icon">✳</div><h3><a href="#top" data-tab="telemetry">Node telemetry</a></h3><p id="report-0">Loading…</p></article><article class="card report-card"><div class="card-icon">◌</div><h3><a href="#top" data-tab="telemetry" data-title="Telemetry">Telemetry</a>
+<a href="#top" data-tab="updates">Update delivery</a></h3><p id="report-1">Loading…</p></article><article class="card report-card"><div class="card-icon">↗</div><h3><a href="#top" data-tab="support">Setup assistance</a></h3><p id="report-2">Loading…</p></article></div></section>
 </div>
-
-<div id="app">
-  <div class="container">
-    <header class="topbar">
-      <div>
-        <h1>ASTRA Super Admin</h1>
-        <p class="meta" style="margin:4px 0 0;">Full oversight of users, data, crop status and system state &mdash; not reachable from the consumer app.</p>
-      </div>
-      <div class="cluster">
-        <div class="segmented" role="group" aria-label="Theme">
-          <button type="button" class="button--sm" aria-pressed="true" data-theme-choice="light" style="border-radius:999px;border:0;background:transparent;padding:6px 12px;cursor:pointer;">Light</button>
-          <button type="button" class="button--sm" aria-pressed="false" data-theme-choice="dark" style="border-radius:999px;border:0;background:transparent;padding:6px 12px;cursor:pointer;">Dark</button>
-        </div>
-        <button class="button button--quiet button--sm" id="logout-btn">Log out</button>
-      </div>
-    </header>
-
-    <div class="tabs" role="tablist">
-      <button class="tabs__tab" role="tab" data-tab="overview" aria-selected="true">Overview</button>
-      <button class="tabs__tab" role="tab" data-tab="users" aria-selected="false">Users &amp; Access</button>
-      <button class="tabs__tab" role="tab" data-tab="activity" aria-selected="false">Activity Log</button>
-      <button class="tabs__tab" role="tab" data-tab="graphs" aria-selected="false">Graphs</button>
-      <button class="tabs__tab" role="tab" data-tab="crops" aria-selected="false">Crop Status</button>
-      <button class="tabs__tab" role="tab" data-tab="session" aria-selected="false">Session Data</button>
-      <button class="tabs__tab" role="tab" data-tab="market" aria-selected="false">Market &amp; Weather</button>
-      <button class="tabs__tab" role="tab" data-tab="models" aria-selected="false">ML Models</button>
-    </div>
-
-    <div id="tab-overview" class="tab-content tab-panel-stack"></div>
-    <div id="tab-users" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-activity" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-graphs" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-crops" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-session" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-market" class="tab-content tab-panel-stack" style="display:none"></div>
-    <div id="tab-models" class="tab-content tab-panel-stack" style="display:none"></div>
-  </div>
+<div id="readings"><div class="heading"><div><div id="date" class="eyebrow"><span></span></div><h1 id="title"></h1></div>
+<div class="cluster"><button class="button button--secondary" id="refresh"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg>Refresh</button><button class="button button--primary" id="export">Export data <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></button></div></div>
+<div class="summary"><button class="link" data-tab="connections">Core connections ↗</button><button class="status" id="status"><i class="status__dot" hidden></i>System health <svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button><span id="connection"></span><span id="updated" aria-live="polite"></span></div>
+<section hidden id="tab-connections"></section>
+<section hidden id="tab-overview"></section>
+<section hidden id="tab-farms"></section>
+<section hidden id="tab-telemetry"></section>
+<section hidden id="tab-devices"></section>
+<section hidden id="tab-updates"></section>
+<section hidden id="tab-advisories"></section>
+<section hidden id="tab-support"></section>
+<section hidden id="tab-users"></section>
+<section hidden id="tab-activity"></section>
+<section hidden id="tab-graphs"></section>
+<section hidden id="tab-crops"></section>
+<section hidden id="tab-session"></section>
+<section hidden id="tab-market"></section>
+<section hidden id="tab-models"></section>
 </div>
-
-<script>
-(function(){
-  var TOKEN_KEY = 'astra_admin_token';
-  var THEME_KEY = 'astra_admin_theme';
-  var overviewCache = null;
-
-  // ---------- Theme ----------
-  function applyTheme(mode){
-    document.documentElement.setAttribute('data-theme', mode);
-    document.documentElement.setAttribute('data-accent', 'terracotta');
-    document.querySelectorAll('[data-theme-choice]').forEach(function(btn){
-      var active = btn.getAttribute('data-theme-choice') === mode;
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
-    try { localStorage.setItem(THEME_KEY, mode); } catch(e){}
-  }
-  (function initTheme(){
-    var saved = 'light';
-    try { saved = localStorage.getItem(THEME_KEY) || 'light'; } catch(e){}
-    applyTheme(saved);
-  })();
-  document.querySelectorAll('[data-theme-choice]').forEach(function(btn){
-    btn.addEventListener('click', function(){ applyTheme(btn.getAttribute('data-theme-choice')); });
-  });
-  function cssVar(name){
-    var v = getComputedStyle(document.documentElement).getPropertyValue(name);
-    return (v || '').trim() || '#999999';
-  }
-
-  function getToken(){ return sessionStorage.getItem(TOKEN_KEY) || ''; }
-  function setToken(t){ sessionStorage.setItem(TOKEN_KEY, t); }
-  function clearToken(){ sessionStorage.removeItem(TOKEN_KEY); }
-
-  function api(path, body){
-    body = body || {};
-    body.admin_token = getToken();
-    return fetch(path, {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(body)
-    }).then(function(r){
-      return r.json().then(function(data){
-        if (r.status === 401){ showLogin('Session expired. Please sign in again.'); throw new Error('unauthorized'); }
-        return data;
-      });
-    });
-  }
-
-  function esc(s){
-    if (s === null || s === undefined) return '<span class="text-muted">&mdash;</span>';
-    return String(s).replace(/[&<>"']/g, function(c){
-      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
-    });
-  }
-  function fmtDate(s){
-    if (!s) return '<span class="text-muted">never</span>';
-    try { return new Date(s).toLocaleString(); } catch(e){ return esc(s); }
-  }
-  function iso(epochSeconds){ return new Date(epochSeconds*1000).toISOString(); }
-
-  function showLogin(err){
-    clearToken();
-    document.getElementById('app').style.display = 'none';
-    document.getElementById('login-screen').style.display = 'flex';
-    document.getElementById('error-msg').textContent = err || '';
-  }
-  function showApp(){
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('app').style.display = 'block';
-    loadOverview();
-  }
-
-  document.getElementById('login-btn').addEventListener('click', function(){
-    var secret = document.getElementById('secret-input').value;
-    var errEl = document.getElementById('error-msg');
-    errEl.textContent = '';
-    fetch('/api/admin/login', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({secret: secret})
-    }).then(function(r){ return r.json().then(function(d){ return {status:r.status, data:d}; }); })
-      .then(function(res){
-        if (res.data && res.data.ok){
-          setToken(res.data.token);
-          document.getElementById('secret-input').value = '';
-          showApp();
-        } else {
-          errEl.textContent = (res.data && res.data.error) || 'Login failed.';
-        }
-      }).catch(function(){ errEl.textContent = 'Could not reach the server.'; });
-  });
-  document.getElementById('secret-input').addEventListener('keydown', function(e){
-    if (e.key === 'Enter') document.getElementById('login-btn').click();
-  });
-  document.getElementById('logout-btn').addEventListener('click', function(){
-    api('/api/admin/logout').catch(function(){}).then(function(){ showLogin(''); });
-  });
-
-  var tabButtons = document.querySelectorAll('.tabs__tab');
-  tabButtons.forEach(function(btn){
-    btn.addEventListener('click', function(){
-      tabButtons.forEach(function(b){ b.setAttribute('aria-selected','false'); });
-      btn.setAttribute('aria-selected','true');
-      document.querySelectorAll('.tab-content').forEach(function(t){ t.style.display='none'; });
-      var name = btn.getAttribute('data-tab');
-      document.getElementById('tab-' + name).style.display = 'grid';
-      if (name === 'users') loadUsers();
-      if (name === 'activity') loadActivityLog();
-      if (name === 'graphs') loadGraphs();
-      if (name === 'crops') loadCropStatus();
-      if (name === 'session' || name === 'market' || name === 'models') renderFromOverview(name);
-    });
-  });
-
-  function metric(label, valueHtml){
-    return '<div class="metric"><div class="eyebrow">' + esc(label) + '</div><div class="metric__value">' + valueHtml + '</div></div>';
-  }
-  function pill(kind, text){
-    // kind: 'success' | 'warning' | 'danger' | '' (neutral/accent)
-    return '<span class="pill' + (kind ? ' pill--' + kind : '') + '">' + esc(text) + '</span>';
-  }
-
-  // ---------- Overview ----------
-  function loadOverview(){
-    ['overview','session','market','models'].forEach(function(t){
-      document.getElementById('tab-' + t).innerHTML = '<p class="text-secondary">Loading&hellip;</p>';
-    });
-    api('/api/admin/overview').then(function(data){
-      overviewCache = data;
-      renderOverview(data);
-      renderFromOverview('session');
-      renderFromOverview('market');
-      renderFromOverview('models');
-    }).catch(function(e){
-      if (e.message !== 'unauthorized'){
-        document.getElementById('tab-overview').innerHTML = '<div class="card">Failed to load overview.</div>';
-      }
-    });
-  }
-
-  function renderOverview(data){
-    var auth = data.admin_auth || {};
-    var we = data.watering_engine || {};
-    var html = '';
-    if (!auth.admin_secret_configured || !auth.supabase_service_role_configured){
-      html += '<div class="notice notice--warning">' +
-        (!auth.admin_secret_configured ? 'ASTRA_ADMIN_SECRET is not set on this server &mdash; the login above only works once it is. ' : '') +
-        (!auth.supabase_service_role_configured ? 'SUPABASE_SERVICE_ROLE_KEY is not set &mdash; the Users &amp; Access tab cannot reach Supabase until it is. ' : '') +
-        'Set these as environment variables on Render, never in the code.</div>';
-    }
-    html += '<div class="card"><h2 style="font-size:17px;margin:0 0 4px;">System snapshot</h2><p class="text-secondary" style="font-size:13px;margin:0 0 14px;">Live status across every subsystem this operator view can see.</p>';
-    html += '<div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">';
-    html += metric('Admin secret', auth.admin_secret_configured ? pill('success','configured') : pill('danger','NOT SET'));
-    html += metric('Supabase service role', auth.supabase_service_role_configured ? pill('success','configured') : pill('danger','NOT SET'));
-    html += metric('Active admin sessions', esc(auth.active_admin_sessions));
-    html += metric('Watering engine state', esc(we.state || (we.error ? 'error' : 'unknown')));
-    html += '</div></div>';
-    document.getElementById('tab-overview').innerHTML = html;
-  }
-
-  function renderFromOverview(which){
-    if (!overviewCache) return;
-    var data = overviewCache;
-    if (which === 'session'){
-      var s = data.active_session || {};
-      var html = '<div class="notice notice--info">' + esc(s.note || 'ASTRA currently tracks one global active session; there is no per-farmer data isolation yet.') + '</div>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 14px;">Active analysis session</h2>';
-      if (s.error){
-        html += '<p class="text-secondary">Could not read session: ' + esc(s.error) + '</p>';
-      } else {
-        html += '<div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">';
-        html += metric('Session ID', esc(s.session_id));
-        html += metric('Target days', esc(s.target_days));
-        html += metric('Readings collected', esc(s.readings_collected) + ' / ' + esc(s.target_readings));
-        html += metric('Complete?', s.is_complete ? pill('success','yes') : pill('warning','in progress'));
-        html += metric('Started', fmtDate(s.start_time ? iso(s.start_time) : null));
-        html += '</div>';
-      }
-      html += '</div>';
-      var we = data.watering_engine || {};
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Watering decision engine</h2><pre class="raw">' + esc(JSON.stringify(we, null, 2)) + '</pre></div>';
-      document.getElementById('tab-session').innerHTML = html;
-    }
-    if (which === 'market'){
-      var m = data.market_weather_cache || {};
-      var html = '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">IMD / market data cache</h2>';
-      html += '<div class="cluster" style="margin-bottom:12px;"><button class="button button--secondary button--sm" id="force-refresh-btn">Force refresh IMD now</button><span id="refresh-status" class="meta"></span></div>';
-      html += '<pre class="raw">' + esc(JSON.stringify(m, null, 2)) + '</pre></div>';
-      document.getElementById('tab-market').innerHTML = html;
-      var btn = document.getElementById('force-refresh-btn');
-      if (btn) btn.addEventListener('click', function(){
-        btn.disabled = true;
-        api('/api/admin/force-refresh-imd').then(function(r){
-          document.getElementById('refresh-status').textContent = r.ok ? 'Refresh started.' : (r.error || 'Failed.');
-          setTimeout(function(){ btn.disabled = false; }, 2000);
-        }).catch(function(){ btn.disabled = false; });
-      });
-    }
-    if (which === 'models'){
-      var ml = data.ml_models || {};
-      var html = '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Crop &amp; ML model outputs</h2>';
-      if (ml.note) html += '<div class="notice notice--info" style="margin-bottom:14px;">' + esc(ml.note) + '</div>';
-      html += '<div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:14px;">';
-      html += metric('Crops in database', (ml.crops_in_database||[]).length);
-      html += metric('Cached model files', (ml.cached_model_files||[]).length);
-      html += '</div>';
-      html += '<pre class="raw">' + esc(JSON.stringify(ml, null, 2)) + '</pre></div>';
-      document.getElementById('tab-models').innerHTML = html;
-    }
-  }
-
-  // ---------- Users & Access ----------
-  function loadUsers(){
-    document.getElementById('tab-users').innerHTML = '<p class="text-secondary">Loading users from Supabase&hellip;</p>';
-    api('/api/admin/users', {page:1, per_page:200}).then(function(res){
-      var limitNote = '<div class="notice notice--info"><strong>What\'s real here vs. not yet:</strong> the login time shown is Supabase\'s own ' +
-        '<code>last_sign_in_at</code> &mdash; the single most recent login, not a full history of every login. There is no per-user ' +
-        'event log (actions, sensor readings, decisions) anywhere in ASTRA today; the backend has no <code>user_id</code> concept at ' +
-        'all, it tracks one shared active session for whichever device is connected. A real "every login, every action, per user" ' +
-        'audit trail needs a logging table plus threading a user_id through every request &mdash; say the word if you want that built next.</div>';
-      if (!res.ok){
-        document.getElementById('tab-users').innerHTML = limitNote + '<div class="card">Could not load users: ' + esc(JSON.stringify(res.error || res)) + '</div>';
-        return;
-      }
-      var rows = (res.users || []).map(function(u){
-        return '<tr>' +
-          '<td>' + esc(u.email) + '<div class="meta" style="margin-top:2px;">' + esc(u.id) + '</div></td>' +
-          '<td>' + fmtDate(u.last_sign_in_at) + '</td>' +
-          '<td>' + fmtDate(u.created_at) + '</td>' +
-          '<td>' + (u.email_confirmed_at ? pill('success','verified') : pill('warning','unverified')) + '</td>' +
-          '<td>' + (u.banned_until ? pill('danger','banned') : pill('success','active')) + '</td>' +
-          '<td class="row-actions">' +
-            '<button class="button button--secondary button--sm reset-pw" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Reset pwd</button>' +
-            '<button class="button button--secondary button--sm edit-user" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '" data-banned="' + (u.banned_until ? 1 : 0) + '">Edit</button>' +
-            '<button class="button button--danger button--sm delete-user" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Delete</button>' +
-          '</td>' +
-        '</tr>';
-      }).join('');
-      var html = limitNote + '<div class="card"><h2 style="font-size:17px;margin:0 0 4px;">Users &amp; Access</h2>' +
-        '<p class="text-secondary" style="font-size:13px;margin:0 0 14px;">' + res.count + ' account(s) via Supabase Admin API.</p>' +
-        '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Email</th><th>Last login</th><th>Created</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead>' +
-        '<tbody>' + (rows || '<tr><td colspan="6" class="text-secondary">No users found.</td></tr>') + '</tbody></table></div></div>';
-      document.getElementById('tab-users').innerHTML = html;
-
-      document.querySelectorAll('.reset-pw').forEach(function(btn){
-        btn.addEventListener('click', function(){
-          var id = btn.getAttribute('data-id');
-          var email = btn.getAttribute('data-email');
-          var pw = prompt('New password for ' + email + ' (min 6 characters):');
-          if (!pw) return;
-          btn.disabled = true;
-          api('/api/admin/reset-password', {user_id:id, new_password:pw}).then(function(r){
-            alert(r.ok ? 'Password reset for ' + email : 'Failed: ' + JSON.stringify(r.error));
-            btn.disabled = false;
-          }).catch(function(){ btn.disabled = false; });
-        });
-      });
-
-      document.querySelectorAll('.edit-user').forEach(function(btn){
-        btn.addEventListener('click', function(){
-          var id = btn.getAttribute('data-id');
-          var email = btn.getAttribute('data-email');
-          var isBanned = btn.getAttribute('data-banned') === '1';
-          var newEmail = prompt('New email for ' + email + ' (leave blank to keep unchanged):', '');
-          var banMsg = isBanned
-            ? 'This account is currently BANNED.\nOK = unban it.\nCancel = leave it banned.'
-            : 'OK = ban this account.\nCancel = leave it active, no change.';
-          var clickedOK = confirm(banMsg);
-          var fields = {};
-          if (newEmail) fields.email = newEmail;
-          if (clickedOK) fields.ban_duration = isBanned ? 'none' : '876000h';
-          if (Object.keys(fields).length === 0) return;
-          btn.disabled = true;
-          api('/api/admin/update-user', Object.assign({user_id:id}, fields)).then(function(r){
-            alert(r.ok ? 'Updated ' + email : 'Failed: ' + JSON.stringify(r.error));
-            loadUsers();
-          }).catch(function(){ btn.disabled = false; });
-        });
-      });
-
-      document.querySelectorAll('.delete-user').forEach(function(btn){
-        btn.addEventListener('click', function(){
-          var id = btn.getAttribute('data-id');
-          var email = btn.getAttribute('data-email');
-          var typed = prompt('This PERMANENTLY deletes the account for ' + email + ' from Supabase Auth. This cannot be undone.\n\nType the email exactly to confirm:');
-          if (typed !== email){ if (typed !== null) alert('Email did not match — nothing deleted.'); return; }
-          btn.disabled = true;
-          api('/api/admin/delete-user', {user_id:id}).then(function(r){
-            alert(r.ok ? 'Deleted ' + email : 'Failed: ' + JSON.stringify(r.error));
-            loadUsers();
-          }).catch(function(){ btn.disabled = false; });
-        });
-      });
-    }).catch(function(e){
-      if (e.message !== 'unauthorized'){
-        document.getElementById('tab-users').innerHTML = '<div class="card">Failed to load users.</div>';
-      }
-    });
-  }
-
-  // ---------- Activity Log ----------
-  function loadActivityLog(){
-    document.getElementById('tab-activity').innerHTML = '<p class="text-secondary">Loading activity log&hellip;</p>';
-    api('/api/admin/activity-log', {limit:200}).then(function(res){
-      var html = '<div class="notice notice--info">' + esc(res.note || 'Raw request log, not yet per-user.') + '</div>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 4px;">Recent backend requests</h2><p class="text-secondary" style="font-size:13px;margin:0 0 14px;">' + res.count + ' most recent (newest first).</p>';
-      if (!res.entries || !res.entries.length){
-        html += '<p class="text-secondary">No requests logged yet.</p>';
-      } else {
-        html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Client IP</th></tr></thead><tbody>' +
-          res.entries.map(function(e){
-            return '<tr><td>' + fmtDate(iso(e.ts)) + '</td><td>' + esc(e.method) + '</td><td><code>' + esc(e.path) + '</code></td><td>' + esc(e.ip) + '</td></tr>';
-          }).join('') + '</tbody></table></div>';
-      }
-      html += '</div>';
-      document.getElementById('tab-activity').innerHTML = html;
-    }).catch(function(e){
-      if (e.message !== 'unauthorized') document.getElementById('tab-activity').innerHTML = '<div class="card">Failed to load.</div>';
-    });
-  }
-
-  // ---------- Charts (hand-rolled SVG, colored from the live theme's own tokens) ----------
-  function svgLineChart(series, opts){
-    opts = opts || {};
-    var W = opts.width || 640, H = opts.height || 200;
-    var padL = 50, padR = 14, padT = 14, padB = 10;
-    var innerW = W - padL - padR, innerH = H - padT - padB;
-    var allPoints = series.reduce(function(a,s){ return a.concat(s.points); }, []);
-    if (!allPoints.length) return '<p class="text-secondary">No data yet.</p>';
-    var xs = allPoints.map(function(p){return p.x;});
-    var ys = allPoints.map(function(p){return p.y;});
-    var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
-    var yMin = opts.yMin !== undefined ? opts.yMin : Math.min.apply(null, ys);
-    var yMax = opts.yMax !== undefined ? opts.yMax : Math.max.apply(null, ys);
-    if (yMax === yMin){ yMax += 1; yMin -= 1; }
-    if (xMax === xMin){ xMax += 1; }
-    function sx(x){ return padL + (x - xMin) / (xMax - xMin) * innerW; }
-    function sy(y){ return padT + innerH - (y - yMin) / (yMax - yMin) * innerH; }
-
-    var gridColor = cssVar('--border');
-    var mutedColor = cssVar('--text-muted');
-    var gridLines = '';
-    var gridCount = 4;
-    for (var i=0;i<=gridCount;i++){
-      var gy = padT + innerH - (i/gridCount)*innerH;
-      var val = yMin + (i/gridCount)*(yMax-yMin);
-      gridLines += '<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(padL+innerW)+'" y2="'+gy.toFixed(1)+'" stroke="'+gridColor+'" stroke-width="1"/>';
-      gridLines += '<text x="'+(padL-8)+'" y="'+(gy+4).toFixed(1)+'" text-anchor="end" font-size="10" fill="'+mutedColor+'">'+val.toFixed(1)+'</text>';
-    }
-
-    var paths = series.map(function(s){
-      if (!s.points.length) return '';
-      var d = s.points.map(function(p,i){ return (i===0?'M':'L') + sx(p.x).toFixed(1) + ',' + sy(p.y).toFixed(1); }).join(' ');
-      return '<path d="'+d+'" fill="none" stroke="'+s.color+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
-    }).join('');
-
-    var legend = series.map(function(s){
-      return '<span><span class="swatch" style="background:'+s.color+';"></span>'+esc(s.label)+'</span>';
-    }).join('');
-
-    return '<div>' + (series.length>1 ? '<div class="chart-legend">'+legend+'</div>' : '') +
-      '<svg width="100%" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">' + gridLines + paths + '</svg></div>';
-  }
-
-  function svgBarChart(items, opts){
-    opts = opts || {};
-    if (!items.length) return '<p class="text-secondary">No data yet.</p>';
-    var W = opts.width || 640;
-    var rowH = 24, gap = 7;
-    var H = items.length * (rowH+gap) + 8;
-    var padL = 170, padR = 50;
-    var innerW = W - padL - padR;
-    var trackColor = cssVar('--surface-subtle');
-    var textColor = cssVar('--text');
-    var mutedColor = cssVar('--text-muted');
-    var bars = items.map(function(it, i){
-      var y = 6 + i*(rowH+gap);
-      var w = Math.max(2, it.value * innerW);
-      return '<text x="'+(padL-8)+'" y="'+(y+rowH/2+4)+'" text-anchor="end" font-size="11.5" fill="'+textColor+'">'+esc(it.label)+'</text>' +
-        '<rect x="'+padL+'" y="'+y+'" width="'+innerW+'" height="'+rowH+'" rx="4" fill="'+trackColor+'"/>' +
-        '<rect x="'+padL+'" y="'+y+'" width="'+w.toFixed(1)+'" height="'+rowH+'" rx="4" fill="'+it.color+'"/>' +
-        '<text x="'+(padL+innerW+8)+'" y="'+(y+rowH/2+4)+'" font-size="11.5" fill="'+mutedColor+'">'+(it.value*100).toFixed(0)+'%</text>';
-    }).join('');
-    return '<svg width="100%" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">'+bars+'</svg>';
-  }
-
-  // ---------- Graphs ----------
-  function loadGraphs(){
-    document.getElementById('tab-graphs').innerHTML = '<p class="text-secondary">Loading sensor history&hellip;</p>';
-    api('/api/admin/readings-history', {limit:200}).then(function(res){
-      var readings = res.readings || [];
-      if (!readings.length){
-        document.getElementById('tab-graphs').innerHTML = '<div class="card"><h2 style="font-size:17px;">Sensor history</h2><p class="text-secondary">No readings recorded yet in the active session.</p></div>';
-        return;
-      }
-      function series(key, colorVar, label){
-        return [{label:label, color:cssVar(colorVar), points: readings.filter(function(r){return r[key]!=null;}).map(function(r){ return {x:r.timestamp, y:r[key]}; })}];
-      }
-      var t0 = readings[0].timestamp, tLast = readings[readings.length-1].timestamp;
-      var html = '<p class="meta">Showing the last ' + readings.length + ' readings: ' + fmtDate(iso(t0)) + ' &rarr; ' + fmtDate(iso(tLast)) + '</p>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Soil moisture (%)</h2>' + svgLineChart(series('moisture_pct','--info','Moisture %'), {yMin:0,yMax:100}) + '</div>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Soil &amp; air temperature (&deg;C)</h2>' + svgLineChart(
-        series('soil_temp_c','--accent','Soil temp').concat(series('air_temp_c','--warning','Air temp')), {}) + '</div>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Humidity (%)</h2>' + svgLineChart(series('humidity_pct','--success','Humidity %'), {yMin:0,yMax:100}) + '</div>';
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 10px;">Electrical conductivity (&micro;S/cm)</h2>' + svgLineChart(series('ec_uscm','--accent','EC'), {}) + '</div>';
-      document.getElementById('tab-graphs').innerHTML = html;
-    }).catch(function(e){
-      if (e.message !== 'unauthorized') document.getElementById('tab-graphs').innerHTML = '<div class="card">Failed to load.</div>';
-    });
-  }
-
-  // ---------- Crop Status ----------
-  function loadCropStatus(){
-    document.getElementById('tab-crops').innerHTML = '<p class="text-secondary">Loading crop status&hellip;</p>';
-    api('/api/admin/crop-status').then(function(res){
-      if (!res.has_live_reading){
-        document.getElementById('tab-crops').innerHTML = '<div class="card"><h2 style="font-size:17px;">Crop status</h2><p class="text-secondary">' + esc(res.note || 'No live reading yet.') + '</p></div>';
-        return;
-      }
-      var inputs = res.inputs || {};
-      var html = '<div class="card"><h2 style="font-size:17px;margin:0 0 14px;">Live conditions used</h2><div class="grid-2" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));">' +
-        metric('Moisture', inputs.moisture_pct != null ? inputs.moisture_pct.toFixed(1) + '%' : '&mdash;') +
-        metric('Soil temp', inputs.soil_temp_c != null ? inputs.soil_temp_c.toFixed(1) + '&deg;C' : '&mdash;') +
-        metric('Air temp', inputs.air_temp_c != null ? inputs.air_temp_c.toFixed(1) + '&deg;C' : '&mdash;') +
-        metric('Humidity', inputs.humidity_pct != null ? inputs.humidity_pct.toFixed(1) + '%' : '&mdash;') +
-        metric('EC', inputs.ec_uscm != null ? inputs.ec_uscm.toFixed(0) + ' &micro;S/cm' : '&mdash;') +
-        '</div><p class="meta" style="margin-top:12px;">Soil pH has no live sensor &mdash; fixed at ' + esc(inputs.assumed_soil_ph) + ' for this scoring.</p></div>';
-
-      var bars = (res.crops || []).filter(function(c){ return c.fitness_0_1 != null; }).map(function(c){
-        var color = c.fitness_0_1 >= 0.7 ? cssVar('--success') : (c.fitness_0_1 >= 0.4 ? cssVar('--warning') : cssVar('--danger'));
-        return {label:c.name, value:c.fitness_0_1, color:color};
-      });
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 4px;">Agronomic fitness by crop</h2><p class="text-secondary" style="font-size:12.5px;margin:0 0 14px;">0&ndash;100%, blending moisture / temp / pH / EC closeness to each crop\'s optimal range against the live reading above.</p>' + svgBarChart(bars, {}) + '</div>';
-
-      var risks = res.disease_risks || [];
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 14px;">Active disease risk alerts</h2>';
-      if (!risks.length){
-        html += '<p class="text-secondary">No active risk triggers for current air temp / humidity / moisture.</p>';
-      } else {
-        html += '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Pathogen</th><th>Risk</th><th>Severity</th><th>Action</th></tr></thead><tbody>' +
-          risks.map(function(r){
-            var kind = (r.risk_level && r.risk_level.indexOf('HIGH') >= 0) ? 'danger' : 'warning';
-            return '<tr><td>' + esc(r.pathogen) + '</td><td>' + pill(kind, r.risk_level) + '</td><td>' + esc(r.severity_index) + '</td><td>' + esc(r.action) + '</td></tr>';
-          }).join('') + '</tbody></table></div>';
-      }
-      html += '</div>';
-
-      html += '<div class="card"><h2 style="font-size:17px;margin:0 0 14px;">Mandi reference prices</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Crop</th><th>Mandi price (&#8377;)</th><th>EC limit</th></tr></thead><tbody>' +
-        (res.crops || []).map(function(c){ return '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.mandi_price) + '</td><td>' + esc(c.ec_limit) + '</td></tr>'; }).join('') +
-        '</tbody></table></div></div>';
-
-      document.getElementById('tab-crops').innerHTML = html;
-    }).catch(function(e){
-      if (e.message !== 'unauthorized') document.getElementById('tab-crops').innerHTML = '<div class="card">Failed to load.</div>';
-    });
-  }
-
-  // Boot: if we already have a token this tab, skip the login screen and verify it
-  // by making an authenticated call; on 401 the api() helper drops back to login.
-  if (getToken()){
-    showApp();
-  }
-})();
-</script>
-
-</body>
-</html>
+<footer class="footer"><span>ASTRA · ADMIN CONSOLE</span><a href="#top">Back to top ↑</a></footer>
+</main></div>
+<dialog aria-labelledby="action-name"><form id="action"></form></dialog><dialog id="popup" aria-labelledby="popup-title"></dialog><div id="toast" hidden role="status"></div>
+</body></html>

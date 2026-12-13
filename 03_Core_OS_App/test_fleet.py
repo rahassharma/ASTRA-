@@ -1,0 +1,187 @@
+"""Fleet isolation and lifecycle tests. No network or hardware required."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fleet import Fleet
+
+
+class FleetTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.fleet = Fleet(Path(directory.name) / "fleet.sqlite3")
+        self.fleet.member("alice", dict(action="sync", name="West", crop="Rice"))
+        self.key = self.enroll("one")
+        self.payload = dict(
+            device="one",
+            firmware="1.0",
+            mode="Autonomous",
+            relay=False,
+            rssi=-52,
+            moisture_pct=42.3,
+            diagnostics="Standard",
+        )
+
+    def enroll(self, device):
+        return self.fleet.admin(dict(action="enroll", farm="workflow-alice", device=device))[
+            "credential"
+        ]
+
+    def job(self):
+        return self.fleet.snapshot()["jobs"][0]
+
+    def test_enrollment_isolation_and_revoke(self):
+        other = self.enroll("two")
+        self.assertNotIn(self.key, json.dumps(self.fleet.snapshot()))
+        self.assertNotIn("credential", json.dumps(self.fleet.snapshot()))
+        with self.assertRaises(PermissionError):
+            self.fleet.heartbeat(other, self.payload)
+        with self.assertRaises(ValueError):
+            self.fleet.heartbeat(self.key, dict(self.payload, moisture_pct=101))
+        self.fleet.admin(dict(action="update", devices=["one"], kind="Diagnostics", target="Extended"))
+        self.fleet.admin(dict(action="revoke", device="one", reason="Retired"))
+        with self.assertRaises(PermissionError):
+            self.fleet.heartbeat(self.key, self.payload)
+        self.assertEqual(self.job()["status"], "Cancelled")
+        self.assertEqual(self.fleet.heartbeat(other, dict(self.payload, device="two")), {})
+
+    def test_atomic_bulk_and_ack(self):
+        self.enroll("two")
+        rollout = dict(action="update", devices=["one", "two"], kind="Diagnostics", target="Extended")
+        with self.assertRaises(ValueError):
+            self.fleet.admin(dict(rollout, devices=["one", "missing"]))
+        self.assertEqual(self.fleet.snapshot()["jobs"], [])
+        batch = self.fleet.admin(rollout)["batch"]
+        offer = self.fleet.heartbeat(self.key, self.payload)
+        self.assertEqual(offer["target"], "Extended")
+        self.assertEqual(self.fleet.heartbeat(self.key, self.payload), offer)
+        self.assertEqual(
+            self.fleet.heartbeat(self.key, dict(self.payload, ack=offer["id"], diagnostics="Extended")),
+            {},
+        )
+        jobs = self.fleet.snapshot()["jobs"]
+        self.assertEqual({j["batch"] for j in jobs}, {batch})
+        self.assertEqual({j["device"]: j["status"] for j in jobs}, {"one": "Applied", "two": "Queued"})
+        self.assertEqual(self.fleet.heartbeat(self.key, self.payload)["target"], "Extended")
+
+    def test_firmware_receipt_is_not_installation(self):
+        self.fleet.admin(
+            dict(
+                action="update",
+                devices=["one"],
+                kind="Firmware",
+                target="1.1",
+                url="https://example.org/release.bin",
+                digest="0" * 64,
+            )
+        )
+        self.assertEqual(self.job()["status"], "Queued")
+        offer = self.fleet.heartbeat(self.key, self.payload)
+        self.assertEqual(self.job()["status"], "Offered")
+        self.fleet.heartbeat(self.key, dict(self.payload, ack=offer["id"]))
+        self.assertEqual(self.job()["status"], "Received")
+        self.fleet.heartbeat(self.key, dict(self.payload, firmware="1.1"))
+        self.assertEqual(self.job()["status"], "Applied")
+        self.assertEqual(Fleet(self.fleet.path).snapshot()["devices"][0]["vitals"]["moisture_pct"], 42.3)
+
+    def test_advisory_owner_and_deduplication(self):
+        msg = dict(action="advice", crop="Rice", message="Review field drainage")
+        item = self.fleet.member("alice", msg)["advisory"]
+        self.assertEqual(self.fleet.member("alice", msg)["advisory"], item)
+        response = dict(action="respond", id=item["id"], response="Deferred")
+        with self.assertRaises(ValueError):
+            self.fleet.member("bob", response)
+        self.fleet.member("alice", response)
+        self.assertEqual(self.fleet.snapshot()["advice"][0]["response"], "Deferred")
+        with self.assertRaises(ValueError):
+            self.fleet.member("alice", response)
+
+    def test_support_is_private(self):
+        ticket = self.fleet.member("alice", dict(action="request", topic="Pair board"))["support"][0]
+        self.fleet.admin(
+            dict(action="assist", owner="alice", ticket=ticket["id"], message="Enable Bluetooth")
+        )
+        self.assertEqual(self.fleet.member("bob", dict(action="inbox"))["support"], [])
+        ack = dict(action="acknowledge", id=ticket["id"])
+        with self.assertRaises(ValueError):
+            self.fleet.member("bob", ack)
+        self.fleet.member("alice", ack)
+        self.assertEqual(self.fleet.snapshot()["support"][0]["status"], "Acknowledged")
+
+    def test_history_and_board_compatibility(self):
+        self.fleet.admin(dict(action="enroll", device="esp", model="ESP32", farm="workflow-alice"))
+        with self.assertRaises(ValueError):
+            self.fleet.admin(
+                dict(
+                    action="update",
+                    devices=["one", "esp"],
+                    kind="Firmware",
+                    target="2.0",
+                    url="https://example.org/release.bin",
+                    digest="0" * 64,
+                )
+            )
+        self.fleet.heartbeat(self.key, self.payload)
+        self.assertEqual(self.fleet.admin(dict(action="history", device="esp"))["samples"], [])
+        rows = self.fleet.admin(dict(action="history", device="one"))["samples"]
+        self.assertEqual(rows[0]["rssi"], -52)
+        self.assertNotIn("credential", rows[0])
+
+    def test_node09_reporting(self):
+        report = dict(
+            self.payload,
+            firmware="2.0.0-09",
+            adc_raw=11984,
+            adc_dry=16288,
+            adc_wet=7680,
+            humidity_ok=False,
+            air_ok=True,
+            ble_connected=False,
+            profile=True,
+            crop_id=1,
+            vwc_low=32,
+            vwc_high=56,
+            relay_limit_s=1800,
+            snapshot_ms=300000,
+            ble_ms=1500,
+            ec_adc=1200,
+            ec_v=0.3662,
+            secret="never store this",
+        )
+        self.fleet.heartbeat(self.key, report)
+        vitals = self.fleet.snapshot()["devices"][0]["vitals"]
+        sample = self.fleet.admin(dict(action="history", device="one"))["samples"][0]
+        for field in (
+            "adc_raw",
+            "adc_dry",
+            "adc_wet",
+            "humidity_ok",
+            "air_ok",
+            "ble_connected",
+            "crop_id",
+            "vwc_low",
+            "vwc_high",
+            "relay_limit_s",
+            "snapshot_ms",
+            "ble_ms",
+            "ec_adc",
+            "ec_v",
+        ):
+            self.assertEqual(vitals[field], report[field])
+            self.assertEqual(sample[field], report[field])
+        self.assertNotIn("secret", sample)
+        with self.assertRaises(ValueError):
+            self.fleet.heartbeat(self.key, dict(report, adc_raw=16384))
+
+    def test_import_projection(self):
+        rows = [dict(user_id="bob", name="South", area="1.2", integrations={"key": "SECRET"})]
+        self.assertEqual(self.fleet.import_workflows(rows), (1, 0))
+        self.assertEqual(self.fleet.import_workflows(rows), (0, 0))
+        self.assertNotIn("SECRET", json.dumps(self.fleet.snapshot()))
+
+
+if __name__ == "__main__":
+    unittest.main()

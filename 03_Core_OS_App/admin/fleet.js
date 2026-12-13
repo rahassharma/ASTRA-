@@ -1,0 +1,1007 @@
+"use strict";
+// The fleet and its account directory are independent of ACTIVE_SESSION.
+const pendingStates = ["Queued", "Offered", "Received"];
+const fleetCall = (action, params = {}) =>
+  api("/api/admin/fleet", { action, ...params });
+const when = (t) => (t ? fmtDate(iso(t)) : "—");
+function deviceStatus(d, now) {
+  if (d.revoked) return "De-enrolled";
+  if (!d.seen) return "Awaiting check-in";
+  return now - d.seen <= 720 ? "Online" : "Offline";
+}
+function badge(state) {
+  const good = [
+    "Online",
+    "Applied",
+    "Followed",
+    "Acknowledged",
+    "Active",
+    "Verified",
+  ];
+  const bad = ["Failed", "De-enrolled", "Banned", "Declined"];
+  return pill(
+    good.includes(state)
+      ? "success"
+      : bad.includes(state)
+        ? "danger"
+        : "warning",
+    state,
+  );
+}
+function clearPlatform() {
+  for (let i = 0; i < 3; i++) {
+    $("#latest-" + i).textContent = "—";
+    $("#report-" + i).textContent = "No data loaded.";
+  }
+  $("#online-count").textContent = "—";
+  $("#sensor-note").textContent = "Registry unavailable.";
+  $("#intro .device-chart svg").replaceChildren();
+}
+async function directory() {
+  const accounts = new Map();
+  for (let i = 1; ; i++) {
+    const { users } = await api("/api/admin/users", { page: i, per_page: 100 });
+    const before = accounts.size;
+    users.forEach((user) => accounts.set(user.id, user));
+    if (users.length < 100) break;
+    if (before === accounts.size) throw Error("Account pagination stalled.");
+  }
+  return [...accounts.values()];
+}
+function platformIntro(f) {
+  const enrolled = f.devices.filter((d) => !d.revoked),
+    online = enrolled.filter((d) => deviceStatus(d, f.now) === "Online").length;
+  const offline = enrolled.filter(
+    (d) => deviceStatus(d, f.now) === "Offline",
+  ).length;
+  const pending = f.jobs.filter((j) => pendingStates.includes(j.status)).length;
+  const open = f.support.filter((t) => t.status === "Requested").length;
+  [
+    f.directoryError ? "—" : f.users.length,
+    f.farms.length,
+    enrolled.length,
+  ].forEach((n, i) => ($("#latest-" + i).textContent = n));
+  $("#online-count").textContent = `${online} online`;
+  $("#sensor-note").textContent =
+    `${offline} offline · ${enrolled.length - online - offline} not yet seen.`;
+  $("#report-0").textContent =
+    `${online} online, ${offline} offline. Inspect the latest vitals and operating mode of each device.`;
+  $("#report-1").textContent =
+    `${pending} pending, ${f.jobs.filter((j) => j.status === "Failed").length} failed. Track each delivery by device and batch.`;
+  $("#report-2").textContent =
+    `${open} open requests. Send setup instructions and check acknowledgements.`;
+  const svg = $("#intro .device-chart svg");
+  // Actual fleet check-in distribution across the last hour, not invented telemetry.
+  const bins = Array(12).fill(0);
+  for (const d of enrolled) {
+    const age = Math.max(0, f.now - d.seen);
+    if (d.seen && age < 3600) bins[11 - Math.floor(age / 300)]++;
+  }
+  const max = Math.max(1, ...bins);
+  svg.setAttribute("aria-hidden", "false");
+  svg.setAttribute("role", "img");
+  svg.setAttribute(
+    "aria-label",
+    "Last check-ins by five-minute bucket, oldest first: " + bins.join(", "),
+  );
+  svg.innerHTML =
+    "<title>Latest check-ins · past hour</title>" +
+    bins
+      .map(
+        (n, i) =>
+          `<rect x="${i * 14}" y="${60 - (56 * n) / max}" width="10" height="${(56 * n) / max}" rx="2" fill="var(--accent)"><title>${n} devices</title></rect>`,
+      )
+      .join("");
+}
+const actionButton = (action, label, kind = "secondary") =>
+  `<button type="button" class="button button--${kind} button--sm" data-op="${action}">${label}</button>`;
+const inputField = (name, label, attrs = "") =>
+  `<label>${label}<input required name="${name}" ${attrs}></label>`;
+function choices(name, label, items) {
+  return `<label>${label}<select name="${name}" required><option value="">Select…</option>${items.map(([id, title]) => `<option value="${esc(id)}">${esc(title)}</option>`).join("")}</select></label>`;
+}
+function deviceVitals(d, now) {
+  const v = d.vitals || {};
+  const measure = (n, u) => (n == null ? "Not reported" : `${esc(n)} ${u}`);
+  const flag = (x) => (x == null ? "Not reported" : x ? "Yes" : "No");
+  const fields = [
+    ["Connectivity", deviceStatus(d, now)],
+    ["Mode", esc(d.mode)],
+    ["Board", esc(d.model)],
+    ["Firmware", esc(d.firmware)],
+    ["Signed OTA", v.ota ? "Enabled" : "Not advertised"],
+    ["Last seen", when(d.seen)],
+    [
+      "Age at refresh",
+      d.seen ? Math.max(0, Math.floor((now - d.seen) / 60)) + " min" : "—",
+    ],
+    ["Enrolled", when(d.enrolled)],
+    ["Wi-Fi signal", measure(v.rssi, "dBm")],
+    ["Uptime", measure(v.uptime_s, "seconds")],
+    ["Battery", measure(v.battery_pct, "%")],
+    ["Relay on", flag(v.relay)],
+    ["Profile loaded", flag(v.profile)],
+    ["Diagnostics", esc(v.diagnostics)],
+    ["Buffer", measure(v.buffer, "samples")],
+    ["Free heap", measure(v.free_heap, "bytes")],
+    ["Moisture", measure(v.moisture_pct, "%")],
+    [
+      "Soil temperature",
+      v.soil_ok === false ? "Sensor fallback" : measure(v.soil_temp_c, "°C"),
+    ],
+    [
+      "Air temperature",
+      v.air_ok === false ? "Sensor fallback" : measure(v.air_temp_c, "°C"),
+    ],
+    [
+      "Humidity",
+      !channelOk(v, "humidity_ok")
+        ? "Sensor fallback"
+        : measure(v.humidity_pct, "%"),
+    ],
+    ["Conductivity", measure(v.ec_uscm, "µS/cm")],
+    [
+      "Illuminance",
+      v.light_ok === false ? "No sensor" : measure(v.light_lux, "lux"),
+    ],
+  ];
+  return `<p>Last reported values. Online means a check-in within 12 minutes.</p><div class="vitals">${fields.map(([label, val]) => `<div class="meta-line"><span>${label}</span><strong>${val}</strong></div>`).join("")}</div>`;
+}
+function fleetForm(title, fields, submit, run, danger = false) {
+  openPanel(
+    title,
+    `<form id="fleet-form">${fields}<p role="alert" class="error"></p><div class="line"><button class="button button--secondary" type="button">Cancel</button><button type="submit" class="button button--${danger ? "danger" : "primary"}">${submit}</button></div></form>`,
+  );
+  const form = $("#fleet-form");
+  form.querySelector("button").onclick = () => popup.close();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.submitter || form.querySelector("[type=submit]");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const params = Object.fromEntries(new FormData(form));
+    try {
+      const result = await run(params);
+      if (!form.isConnected || !popup.open) return;
+      popup.close();
+      if (result?.credential) {
+        openPanel(
+          "Device credential",
+          `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. This credential is shown once. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
+        );
+      } else
+        toast(
+          result?.batch
+            ? `Batch ${result.batch} queued`
+            : result?.imported != null
+              ? `${result.imported} farms imported · ${result.skipped} invalid`
+              : "Changes saved",
+        );
+      refresh();
+    } catch (err) {
+      form.querySelector(".error").textContent = err.message;
+      btn.disabled = false;
+    }
+  };
+}
+function rollout(devices) {
+  if (!devices.length) return;
+  fleetForm(
+    "Push update",
+    `<p>${devices.length} selected · ${[...new Set(devices.map((d) => esc(d.model)))].join(", ")}</p><details><summary>Review targets</summary>${devices.map((d) => esc(d.id)).join(", ")}</details>
+ <label>Update type<select name="kind"><option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option><option value="OTA">Signed OTA · install</option></select></label><div id="update-fields"></div>
+ <p>Offline devices receive the update on their next check-in. A batch is rejected if any target has a pending update.</p>`,
+    "Queue update",
+    (p) => fleetCall("update", { ...p, devices: devices.map((d) => d.id) }),
+  );
+  const type = $("#fleet-form select");
+  type.onchange = () =>
+    ($("#update-fields").innerHTML =
+      type.value === "OTA"
+        ? `<div class="notice">${preview ? "Simulation only. " : ""}Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
+        : type.value === "Diagnostics"
+          ? `<label>Reporting level<select name="target"><option>Extended</option><option>Standard</option></select></label><p>Extended adds buffer counts on UNO or free heap on ESP32. This does not change pump control.</p>`
+          : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`);
+  type.onchange();
+}
+function fleetTable(
+  panel,
+  {
+    title,
+    description,
+    tools = "",
+    columns,
+    rows,
+    render,
+    status,
+    filters = [],
+    search,
+    operate,
+    bulk = false,
+  },
+) {
+  const selected = new Set();
+  let current = 0,
+    visible = [];
+  const size = 25;
+  const eligibleDevice = (d) => !d.revoked && !d.pending;
+  const oldQuery = panel.querySelector("input[type=search]")?.value || "";
+  const oldFilter = panel.querySelector("select")?.value || "";
+  panel.innerHTML = `<div class="card registry"><div class="line"><h2>${title}</h2><div class="cluster">${tools}</div></div><p>${description}</p>
+ <div class="cluster filters"><input type="search" aria-label="Search ${title}" placeholder="Search ${title.toLowerCase()}">${filters.length ? `<select aria-label="Filter status"><option value="">All statuses</option>${filters.map((x) => `<option>${x}</option>`).join("")}</select>` : ""}${bulk ? '<button id="bulk" class="button button--primary button--sm" disabled>Push update</button>' : ""}</div>
+ <div class="data-table-wrap"><table class="data-table" aria-label="${title}"><thead><tr>${bulk ? '<th><input type="checkbox" aria-label="Select all filtered devices"></th>' : ""}${columns.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody></tbody></table></div><div class="line pager"><button class="smallbtn" data-op="prev">Previous</button><span class="meta"></span><button class="smallbtn" data-op="next">Next</button></div></div>`;
+  const query = panel.querySelector("input[type=search]"),
+    filter = panel.querySelector("select"),
+    all = panel.querySelector("th input");
+  query.value = oldQuery;
+  if (filter) filter.value = oldFilter;
+  const cellList = panel.querySelector("tbody");
+  function paint() {
+    const q = query.value.trim().toLowerCase();
+    visible = rows.filter(
+      (r) =>
+        (!filter?.value || status(r) === filter.value) &&
+        search(r).toLowerCase().includes(q),
+    );
+    const start = current * size;
+    cellList.innerHTML =
+      visible
+        .slice(start, start + size)
+        .map(
+          (r, i) =>
+            `<tr data-row="${start + i}">${bulk ? `<td><input type="checkbox" aria-label="Select ${esc(r.id)}" ${eligibleDevice(r) ? "" : "disabled"} ${selected.has(r) ? "checked" : ""}></td>` : ""}${render(
+              r,
+            )
+              .map((c, k) => `<td data-label="${columns[k]}">${c}</td>`)
+              .join("")}</tr>`,
+        )
+        .join("") ||
+      `<tr><td colspan="${columns.length + (bulk ? 1 : 0)}">No matching records.</td></tr>`;
+    panel.querySelector(".pager span").textContent =
+      `${visible.length ? start + 1 : 0}–${Math.min(start + size, visible.length)} of ${visible.length}`;
+    panel.querySelector("[data-op=prev]").disabled = current === 0;
+    panel.querySelector("[data-op=next]").disabled =
+      start + size >= visible.length;
+    if (bulk) {
+      const eligible = visible.filter(eligibleDevice);
+      all.disabled = !eligible.length;
+      all.checked = !!eligible.length && eligible.every((r) => selected.has(r));
+      all.indeterminate = !all.checked && eligible.some((r) => selected.has(r));
+      $("#bulk").disabled = !selected.size;
+      $("#bulk").textContent = `Push update (${selected.size})`;
+    }
+  }
+  query.oninput = () => {
+    current = 0;
+    selected.clear();
+    paint();
+  };
+  if (filter) filter.onchange = query.oninput;
+  if (bulk) {
+    all.onchange = () => {
+      for (const r of visible)
+        if (eligibleDevice(r))
+          all.checked ? selected.add(r) : selected.delete(r);
+      paint();
+    };
+    cellList.onchange = (e) => {
+      const row = visible[e.target.closest("tr").dataset.row];
+      e.target.checked ? selected.add(row) : selected.delete(row);
+      paint();
+    };
+    $("#bulk").onclick = () => rollout([...selected]);
+  }
+  panel.onclick = (e) => {
+    const op = e.target.closest("button")?.dataset.op;
+    if (!op) return;
+    if (op === "prev" || op === "next") {
+      current += op === "prev" ? -1 : 1;
+      paint();
+      query.focus();
+      return;
+    }
+    operate(op, visible[e.target.closest("tr")?.dataset.row]);
+  };
+  paint();
+}
+async function loadPlatform() {
+  const name = active,
+    signal = request.signal;
+  const [f, users, overview] = await Promise.all([
+    fleetCall("snapshot"),
+    directory().catch((e) => ({ error: e.message })),
+    name === "overview" ? api("/api/admin/overview") : null,
+  ]);
+  if (signal.aborted) return;
+  f.directoryError = users.error;
+  f.users = users.error ? [] : users;
+  const accounts = new Map(
+      f.users.map((u) => [u.id, u.email || u.phone || u.id]),
+    ),
+    farms = new Map(f.farms.map((r) => [r.id, r]));
+  const owner = (id) => accounts.get(id) || id;
+  const accountChoices = () => choices("owner", "Account", [...accounts]);
+  const farmFor = (d) =>
+    farms.get(d.farm) || { name: d.farm, owner: "Unknown" };
+  const subtitle = (a, b) => `${esc(a)}<div class="identifier">${esc(b)}</div>`;
+  const panel = $("#tab-" + name);
+  const table = (options) => fleetTable(panel, options);
+  const status = (d) => deviceStatus(d, f.now);
+  const assist = (user, ticket) =>
+    fleetForm(
+      "Setup assistance",
+      `${user ? `<p>${esc(owner(user))}</p>` : accountChoices()}${ticket ? `<p>${esc(ticket.topic)}</p>` : inputField("topic", "Topic", 'maxlength="240"')}<label>Instructions<textarea name="message" rows="5" required maxlength="1000"></textarea></label><p>Delivered to the user’s Setup inbox. Do not ask for passwords or device tokens.</p>`,
+      "Send guidance",
+      (p) =>
+        fleetCall("assist", {
+          ...p,
+          owner: user || p.owner,
+          ticket: ticket?.id,
+        }),
+    );
+  const showFarm = (r) =>
+    openPanel(
+      esc(r.name),
+      `<p>${esc(owner(r.owner))} · ${esc(r.district)} · ${esc(r.crop)}</p><h3>Devices</h3>${
+        f.devices
+          .filter((d) => d.farm === r.id)
+          .map(
+            (d) =>
+              `<div class="list-row">${esc(d.id)} ${badge(status(d))}</div>`,
+          )
+          .join("") || "<p>No devices.</p>"
+      }<h3>Advisories</h3>${
+        f.advice
+          .filter((a) => a.farm === r.id)
+          .map(
+            (a) =>
+              `<div class="list-row">${esc(a.message)} ${badge(a.response || "Pending")}</div>`,
+          )
+          .join("") || "<p>No advisories.</p>"
+      }`,
+    );
+  const enroll = (farm) =>
+    fleetForm(
+      "Enroll device",
+      `${
+        farm
+          ? `<p>${esc(farm.name)}</p>`
+          : choices(
+              "farm",
+              "Farm",
+              f.farms.map((r) => [r.id, `${r.name} · ${owner(r.owner)}`]),
+            )
+      }${inputField("device", "Unique device ID", 'maxlength="64" pattern="[A-Za-z0-9_\\-]+" placeholder="ASTRA-R4-0128"')}<label>Board<select name="model"><option>UNO R4 WiFi</option><option>ESP32</option></select></label><p>Provision a unique token on this board after enrollment.</p>`,
+      "Enroll device",
+      (p) => fleetCall("enroll", { ...p, farm: farm?.id || p.farm }),
+    );
+  if (name === "overview") {
+    platformIntro(f);
+    notifications(overview, f);
+    const online = f.devices.filter((d) => status(d) === "Online").length,
+      enrolled = f.devices.filter((d) => !d.revoked).length;
+    const responded = f.advice.filter((a) => a.response).length;
+    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Online devices", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
+ <div class="grid-2"><article class="tile"><div class="label">01 / Connectivity</div><div class="line"><h2>Device fleet</h2><button class="link" data-tab="devices">Manage devices ↗</button></div>
+ <div class="donut-layout"><div class="donut-wrap"><div class="donut" style="--pct:${enrolled ? (online / enrolled) * 100 : 0}%"></div><div class="donut-center"><strong>${online}</strong><small>ONLINE</small></div></div><div class="key">${["Online", "Offline", "Awaiting check-in"].map((s) => `<div class="key-row"><i></i>${s}<b>${f.devices.filter((d) => status(d) === s).length}</b></div>`).join("")}</div></div></article>
+ <article class="tile"><div class="label">02 / User actions</div><div class="line"><h2>Crop advisories</h2><button class="link" data-tab="advisories">Review responses ↗</button></div><div class="horizontal">${[
+   "Followed",
+   "Deferred",
+   "Declined",
+   "Pending",
+ ]
+   .map((s) => {
+     const n = f.advice.filter((a) => (a.response || "Pending") === s).length;
+     return `<div class="h-row">${s}<div class="track"><div class="fill" style="width:${(100 * n) / (f.advice.length || 1)}%"></div></div><span class="h-val">${n}</span></div>`;
+   })
+   .join("")}</div></article></div>
+ <div class="card"><h2>Fleet audit log</h2><p>Latest 500 events · enrollment, updates and assistance</p><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Event</th><th>Subject</th><th>Details</th><th>Time</th></tr></thead><tbody>${f.audit.map((r) => `<tr><td>${esc(r.event)}</td><td>${esc(r.subject)}</td><td>${esc(r.detail)}</td><td>${when(r.ts)}</td></tr>`).join("") || '<tr><td colspan="4">No fleet events recorded.</td></tr>'}</tbody></table></div></div>`;
+  }
+  if (name === "users")
+    table({
+      title: "Accounts",
+      description: "Search all synced accounts by email, phone or user ID.",
+      columns: [
+        "Account",
+        "Last sign-in",
+        "Created",
+        "Email",
+        "Access",
+        "Actions",
+      ],
+      filters: ["Active", "Banned", "Unverified"],
+      rows: f.users,
+      search: (u) => `${u.email} ${u.id} ${u.phone}`,
+      status: (u) =>
+        banned(u) ? "Banned" : u.email_confirmed_at ? "Active" : "Unverified",
+      render: (u) => [
+        subtitle(owner(u.id), u.id),
+        fmtDate(u.last_sign_in_at),
+        fmtDate(u.created_at),
+        badge(u.email_confirmed_at ? "Verified" : "Unverified"),
+        badge(banned(u) ? "Banned" : "Active"),
+        actionButton("details", "Details") +
+          actionButton("assist", "Assist") +
+          actionButton("edit", "Edit"),
+      ],
+      operate: (op, u) => {
+        if (op === "assist") return assist(u.id);
+        if (op === "edit") return userAction(u, "edit");
+        openPanel(
+          esc(owner(u.id)),
+          `<p>${esc(u.id)}</p><h3>Farms</h3>${
+            f.farms
+              .filter((r) => r.owner === u.id)
+              .map(
+                (r) =>
+                  `<div class="list-row">${esc(r.name)} · ${f.devices.filter((d) => d.farm === r.id && !d.revoked).length} devices</div>`,
+              )
+              .join("") || "<p>No farms.</p>"
+          }<div class="cluster">${actionButton("reset", "Reset password")}${actionButton("delete", "Delete account", "danger")}</div>`,
+        );
+        popup.querySelectorAll("[data-op]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              popup.close();
+              userAction(u, b.dataset.op);
+            }),
+        );
+      },
+    });
+  if (name === "farms")
+    table({
+      title: "Farm directory",
+      description:
+        "Registered farms and account-linked Core workflows. Import existing synced workflows once; new sign-ins sync automatically.",
+      tools:
+        actionButton("import", "Import workflows") +
+        actionButton("farm", "Register farm", "primary"),
+      columns: [
+        "Farm",
+        "Account",
+        "District",
+        "Area (ha)",
+        "Crop",
+        "Devices",
+        "Actions",
+      ],
+      rows: f.farms,
+      search: (r) =>
+        `${r.name} ${r.id} ${owner(r.owner)} ${r.district} ${r.crop}`,
+      render: (r) => [
+        subtitle(r.name, r.id),
+        esc(owner(r.owner)),
+        esc(r.district),
+        esc(r.area),
+        esc(r.crop),
+        f.devices.filter((d) => d.farm === r.id && !d.revoked).length,
+        actionButton("details", "Details") +
+          actionButton("enroll", "Enroll device"),
+      ],
+      operate: (op, r) => {
+        if (op === "details") return showFarm(r);
+        if (op === "enroll") return enroll(r);
+        if (op === "import")
+          return fleetForm(
+            "Import workflows",
+            "<p>Create missing primary farms from Supabase soilsense_workflows. Existing farms will not be overwritten.</p>",
+            "Import",
+            () => fleetCall("import"),
+          );
+        fleetForm(
+          "Register farm",
+          accountChoices() +
+            inputField("name", "Farm name") +
+            inputField("district", "District") +
+            inputField("crop", "Crop") +
+            inputField("area", "Area (ha)", 'type="number" min="0" step="any"'),
+          "Register farm",
+          (p) => fleetCall("farm", p),
+        );
+      },
+    });
+  if (name === "telemetry") telemetry(panel, f, farmFor, owner);
+  if (name === "devices") {
+    const pending = new Set(
+      f.jobs
+        .filter((j) => pendingStates.includes(j.status))
+        .map((j) => j.device),
+    );
+    f.devices.forEach((d) => (d.pending = pending.has(d.id)));
+    table({
+      title: "Device fleet",
+      description:
+        "Online within 12 minutes of check-in. Mode and vitals show last reported values. Select up to 500 devices without pending updates.",
+      tools: actionButton("enroll", "Enroll device", "primary"),
+      columns: [
+        "Device",
+        "Farm / owner",
+        "Connectivity",
+        "Mode",
+        "Firmware",
+        "Last seen",
+        "Actions",
+      ],
+      bulk: true,
+      rows: f.devices,
+      filters: ["Online", "Offline", "Awaiting check-in", "De-enrolled"],
+      status,
+      search: (d) =>
+        `${d.id} ${d.model} ${d.mode} ${d.firmware} ${farmFor(d).name} ${owner(farmFor(d).owner)}`,
+      render: (d) => [
+        subtitle(d.id, d.model),
+        subtitle(farmFor(d).name, owner(farmFor(d).owner)),
+        badge(status(d)),
+        esc(d.mode),
+        esc(d.firmware),
+        when(d.seen),
+        actionButton("vitals", "Vitals") +
+          (!d.revoked
+            ? (d.pending
+                ? actionButton("pending", "Pending")
+                : actionButton("update", "Update")) +
+              actionButton("revoke", "De-enroll", "danger")
+            : ""),
+      ],
+      operate: (op, d) => {
+        if (op === "enroll")
+          return f.farms.length
+            ? enroll()
+            : openPanel(
+                "Register a farm first",
+                '<button class="link" data-tab="farms" onclick="this.closest(\'dialog\').close()">Open farm directory ↗</button>',
+              );
+        if (op === "vitals") {
+          openPanel(
+            esc(d.id),
+            (!d.revoked ? actionButton("board", "Open telemetry ↗") : "") +
+              deviceVitals(d, f.now) +
+              actionButton("history", "Recent check-ins"),
+          );
+          if (!d.revoked)
+            popup.querySelector("[data-op=board]").onclick = () => {
+              $("#tab-telemetry").replaceChildren();
+              selectedNode = d.id;
+              popup.close();
+              go("telemetry");
+            };
+          const button = popup.querySelector("[data-op=history]");
+          button.onclick = async () => {
+            button.disabled = true;
+            try {
+              const { samples } = await fleetCall("history", { device: d.id });
+              if (!button.isConnected || !popup.open) return;
+              const keys = sampleKeys;
+              openPanel(
+                esc(d.id) + " · Check-ins",
+                `<p>${samples.length} of up to 288 retained readings. Export includes sensor validity flags.</p>${samples.length ? actionButton("csv", "Download vitals CSV") : ""}<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Mode</th><th>Moisture %</th><th>Wi-Fi dBm</th></tr></thead><tbody>${samples.map((r) => `<tr><td>${when(r.seen)}</td><td>${esc(r.mode)}</td><td>${esc(r.moisture_pct)}</td><td>${esc(r.rssi)}</td></tr>`).join("")}</tbody></table></div>`,
+              );
+              if (samples.length)
+                popup.querySelector("[data-op=csv]").onclick = () =>
+                  download(d.id, samples, keys);
+            } catch (error) {
+              button.textContent = error.message;
+              button.disabled = false;
+            }
+          };
+          return;
+        }
+        if (op === "pending") {
+          const job = f.jobs.find(
+            (j) => j.device === d.id && pendingStates.includes(j.status),
+          );
+          return openPanel(
+            esc(d.id),
+            `<p>${esc(job.kind)} → ${esc(job.target)} · ${esc(job.status)}</p><p>Batch ${esc(job.batch)} · ${when(job.updated)}</p>`,
+          );
+        }
+        if (op === "update") return rollout([d]);
+        fleetForm(
+          "De-enroll device",
+          `<p>Revoke the fleet credential and cancel pending updates for ${esc(d.id)}. This does not stop local operation or erase history.</p>${inputField("reason", "Reason", 'maxlength="240"')}${inputField("confirm", "Type " + esc(d.id) + " to confirm")}`,
+          "De-enroll",
+          (p) => {
+            if (p.confirm !== d.id) throw Error("Device ID does not match.");
+            return fleetCall("revoke", { device: d.id, reason: p.reason });
+          },
+          true,
+        );
+      },
+    });
+  }
+  if (name === "updates")
+    table({
+      title: "Update history",
+      description:
+        "Queued → Offered on check-in → Received by the device → Applied when confirmed. For OTA, Received means download requested; only a matching firmware check-in confirms installation.",
+      tools: actionButton("devices", "Select devices", "primary"),
+      columns: [
+        "Device",
+        "Batch",
+        "Type",
+        "Target",
+        "Delivery",
+        "Updated",
+        "Actions",
+      ],
+      rows: f.jobs,
+      filters: [...pendingStates, "Applied", "Failed", "Cancelled"],
+      status: (j) => j.status,
+      search: (j) => `${j.batch} ${j.device} ${j.target} ${j.kind}`,
+      render: (j) => [
+        esc(j.device),
+        esc(j.batch),
+        esc(j.kind),
+        esc(j.target),
+        badge(j.status),
+        when(j.updated),
+        actionButton("detail", "Details") +
+          (j.status === "Queued" ||
+          (j.kind === "OTA" && j.status === "Offered") ||
+          (j.kind === "Firmware" && pendingStates.includes(j.status))
+            ? actionButton("cancel", "Cancel", "danger")
+            : ""),
+      ],
+      operate: (op, j) => {
+        if (op === "devices") return go("devices");
+        if (op === "detail")
+          return openPanel(
+            "Delivery details",
+            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : ""}`,
+          );
+        fleetForm(
+          "Cancel update",
+          `<p>Cancel ${esc(j.target)} for ${esc(j.device)} only? This stops further offers; it cannot recall a manifest already delivered or undo an installation.</p>`,
+          "Cancel update",
+          () => fleetCall("cancel", { job: j.id }),
+          true,
+        );
+      },
+    });
+  if (name === "advisories")
+    table({
+      title: "Crop advisories",
+      description:
+        "Advice recorded by the signed-in Core app and the user’s explicit response. Acknowledgements are self-reported, not sensor proof.",
+      columns: [
+        "Farm / owner",
+        "Crop",
+        "Advice given",
+        "Issued",
+        "User action",
+        "Response time",
+      ],
+      rows: f.advice,
+      filters: ["Pending", "Followed", "Deferred", "Declined"],
+      status: (r) => r.response || "Pending",
+      search: (r) =>
+        `${r.message} ${r.crop} ${farmFor(r).name} ${owner(farmFor(r).owner)}`,
+      render: (r) => [
+        subtitle(farmFor(r).name, owner(farmFor(r).owner)),
+        esc(r.crop),
+        `<div class="message">${esc(r.message)}</div>`,
+        when(r.issued),
+        badge(r.response || "Pending"),
+        when(r.responded),
+      ],
+    });
+  if (name === "support")
+    table({
+      title: "Setup assistance",
+      description:
+        "Respond to account setup requests or send instructions to a user’s Setup inbox.",
+      tools: actionButton("assist", "Send guidance", "primary"),
+      columns: [
+        "Account",
+        "Request / topic",
+        "Instructions",
+        "Status",
+        "Updated",
+        "Action",
+      ],
+      rows: f.support,
+      filters: ["Requested", "Sent", "Acknowledged"],
+      status: (t) => t.status,
+      search: (t) => `${owner(t.owner)} ${t.topic} ${t.message}`,
+      render: (t) => [
+        esc(owner(t.owner)),
+        `<div class="message">${esc(t.topic)}</div>`,
+        `<div class="message">${esc(t.message)}</div>`,
+        badge(t.status),
+        when(t.updated),
+        t.status === "Requested"
+          ? actionButton("reply", "Respond")
+          : actionButton("follow", "Follow up"),
+      ],
+      operate: (op, t) => assist(t?.owner, op === "reply" ? t : null),
+    });
+  if (users.error)
+    panel.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="notice notice--warning">Account directory unavailable: ${esc(users.error)}</div>`,
+    );
+}
+
+// Firmware reporting is independent of the shared analysis session. Missing
+// channels stay empty, including the fallback constants sent by 09.ino.
+const nodeChannels = [
+  ["moisture_pct", "Soil moisture", "% VWC", "EKF"],
+  ["soil_temp_c", "Soil temperature", "°C", "DS18B20", "soil_ok"],
+  ["air_temp_c", "Air temperature", "°C", "DHT", "air_ok"],
+  ["humidity_pct", "Humidity", "% RH", "DHT", "humidity_ok"],
+  ["ec_uscm", "Conductivity", "µS/cm", "EC probe"],
+  ["light_lux", "Illuminance", "lux", "BH1750", "light_ok"],
+];
+const nodeFields = [
+  "ec_adc",
+  "ec_v",
+  "adc_raw",
+  "adc_dry",
+  "adc_wet",
+  "snapshot_ms",
+  "ble_ms",
+  "ble_ready",
+  "ble_connected",
+  "humidity_ok",
+  "relay_elapsed_s",
+  "relay_limit_s",
+  "buffer_max",
+  "crop_id",
+  "vwc_low",
+  "vwc_high",
+  "ec_limit",
+  "temp_low",
+  "temp_high",
+];
+const sampleKeys = [
+  "seen",
+  "firmware",
+  "mode",
+  "moisture_pct",
+  "soil_temp_c",
+  "air_temp_c",
+  "humidity_pct",
+  "ec_uscm",
+  "light_lux",
+  "rssi",
+  "uptime_s",
+  "profile",
+  "relay",
+  "soil_ok",
+  "air_ok",
+  "light_ok",
+  "diagnostics",
+  "buffer",
+  "free_heap",
+  "battery_pct",
+  ...nodeFields,
+];
+const channelOk = (v, k) =>
+  !k || (k === "humidity_ok" ? (v.humidity_ok ?? v.air_ok) : v[k]) !== false;
+let selectedNode = "";
+function sensorCards(samples, vitals) {
+  return nodeChannels
+    .map(([key, label, unit, source, flag]) => {
+      const valid = (v) => channelOk(v, flag) && Number.isFinite(v[key]);
+      const low = Math.min(...samples.filter(valid).map((v) => v[key]));
+      const high = Math.max(...samples.filter(valid).map((v) => v[key]));
+      const latest = samples.at(-1)?.seen,
+        span = latest - samples[0]?.seen;
+      let stroke = "",
+        previous = null;
+      for (const v of samples) {
+        if (!valid(v) || !span) {
+          previous = null;
+          continue;
+        }
+        const x = 2 + 236 * (1 - (latest - v.seen) / span),
+          y = high === low ? 30 : 53 - (46 * (v[key] - low)) / (high - low);
+        stroke += `${previous && v.seen - previous <= (vitals.snapshot_ms || 300000) * 0.002 ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)} `;
+        previous = v.seen;
+      }
+      const value = valid(vitals)
+        ? `${vitals[key].toLocaleString(undefined, { maximumFractionDigits: 2 })} <small>${unit}</small>`
+        : channelOk(vitals, flag)
+          ? "—"
+          : "Fallback";
+      return `<article class="card channel"><div class="line"><span>${label}</span><span class="eyebrow">${source}</span></div><div class="reading-number">${value}</div>${stroke.includes("L") ? `<svg viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label="${label} range ${low} to ${high} ${unit}"><path d="M0 30H240" stroke="var(--border)" stroke-dasharray="3 4"/><path d="${stroke}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="line meta"><span>Min ${low}</span><span>Max ${high}</span></div>` : `<p>${channelOk(vitals, flag) ? "Not enough check-ins for a trend." : "Sensor unavailable · substitute excluded."}</p>`}</article>`;
+    })
+    .join("");
+}
+function firmwareDetails(v) {
+  const show = (x, u = "") => (x == null ? "—" : `${esc(x)}${u}`);
+  const pair = (a, b, u) => (a == null || b == null ? "—" : `${a} – ${b} ${u}`);
+  const state = (b) => (b == null ? "—" : b ? "On" : "Off");
+  const section = (title, rows) =>
+    `<article class="card"><h2>${title}</h2>${rows.map(([label, value]) => `<div class="line board-row"><span>${label}</span><strong>${value}</strong></div>`).join("")}</article>`;
+  const pct =
+    v.adc_dry > v.adc_wet && v.adc_raw != null
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            (100 * (v.adc_dry - v.adc_raw)) / (v.adc_dry - v.adc_wet),
+          ),
+        ).toFixed(2)
+      : null;
+  return `<div class="board-details">${section("Probe calibration", [
+    ["Moisture ADC", show(v.adc_raw)],
+    ["Dry reference", show(v.adc_dry)],
+    ["Wet reference", show(v.adc_wet)],
+    ["Before filtering", show(pct, " %")],
+    ["EKF moisture", show(v.moisture_pct, " %")],
+    ["EC probe ADC", show(v.ec_adc)],
+    ["EC voltage", show(v.ec_v?.toFixed(4), " V")],
+  ])}
+ ${section("Crop profile", [
+   [
+     "EEPROM",
+     v.profile == null
+       ? "—"
+       : v.profile
+         ? "Profile " + show(v.crop_id)
+         : "Not synced",
+   ],
+   ["Moisture band", pair(v.vwc_low, v.vwc_high, "%")],
+   ["Soil temperature", pair(v.temp_low, v.temp_high, "°C")],
+   ["EC ceiling", show(v.ec_limit, " µS/cm")],
+   ["Pump relay", state(v.relay)],
+   [
+     "Run / limit",
+     v.relay_limit_s
+       ? `${show(v.relay_elapsed_s)} / ${v.relay_limit_s} s`
+       : "—",
+   ],
+ ])}
+ ${section("Connections", [
+   [
+     "BLE",
+     v.ble_connected
+       ? "Phone linked"
+       : v.ble_ready
+         ? "Advertising"
+         : state(v.ble_ready),
+   ],
+   ["BLE interval", show(v.ble_ms, " ms")],
+   ["Wi-Fi signal", show(v.rssi, " dBm")],
+   ["Snapshot interval", v.snapshot_ms ? `${v.snapshot_ms / 1000} s` : "—"],
+   [
+     "Buffer",
+     v.buffer != null ? `${v.buffer} / ${show(v.buffer_max)}` : "Not reported",
+   ],
+   ["Uptime", show(v.uptime_s, " s")],
+ ])}</div>`;
+}
+function telemetry(panel, f, farmFor, owner) {
+  const previousGroup = panel.querySelector("[data-group][aria-pressed=true]")
+    ?.dataset.group;
+  const previousWindow = panel.querySelector("#sample-window")?.value;
+  const nodes = f.devices.filter((d) => !d.revoked);
+  const count = (fn) => nodes.filter(fn).length;
+  const online = (d) => deviceStatus(d, f.now) === "Online";
+  const faulty = (d) => nodeChannels.some((c) => !channelOk(d.vitals, c[4]));
+  const groups = [
+    ["Enrolled", () => true],
+    ["Online", online],
+    ["Offline", (d) => deviceStatus(d, f.now) === "Offline"],
+    ["Sensor fallback", faulty],
+    ["Autonomous", (d) => d.mode === "Autonomous"],
+    ["BLE connected", (d) => d.mode === "BLE connected"],
+    ["Profile missing", (d) => d.vitals.profile === false],
+    ["Relay on", (d) => d.vitals.relay === true],
+  ];
+  panel.innerHTML = `<div class="cluster node-groups">${groups.map(([label, fn], i) => `<button class="smallbtn" aria-pressed="${!i}" data-group="${i}">${label} <b>${count(fn)}</b></button>`).join("")}</div>
+ <div class="line node-pick"><label>Device<select id="board-picker"></select></label><label>History<select id="sample-window"><option value="24">24 check-ins</option><option value="72">72 check-ins</option><option value="288">288 check-ins</option></select></label><button class="button button--secondary" data-tab="devices">Manage devices ↗</button></div><div id="board-data" aria-live="polite"></div>`;
+  const select = $("#board-picker"),
+    limit = $("#sample-window"),
+    output = $("#board-data");
+  let generation = 0;
+  function filter(i) {
+    const list = nodes.filter(groups[i][1]);
+    panel
+      .querySelectorAll("[data-group]")
+      .forEach((b) =>
+        b.setAttribute("aria-pressed", Number(b.dataset.group) === i),
+      );
+    select.innerHTML = list
+      .map(
+        (d) =>
+          `<option value="${esc(d.id)}">${esc(d.id)} · ${esc(farmFor(d).name)}</option>`,
+      )
+      .join("");
+    if (list.some((d) => d.id === selectedNode)) select.value = selectedNode;
+    select.disabled = limit.disabled = !list.length;
+    draw();
+  }
+  async function draw() {
+    const ticket = ++generation,
+      d = nodes.find((d) => d.id === select.value);
+    if (!d) {
+      output.innerHTML = '<p class="notice">No devices in this group.</p>';
+      return;
+    }
+    selectedNode = d.id;
+    const farm = farmFor(d),
+      v = d.vitals;
+    output.innerHTML = `<div class="line"><h2>${esc(d.id)} ${badge(deviceStatus(d, f.now))}</h2><span class="meta">${esc(d.model)} · ${esc(d.firmware)} · ${esc(d.mode)}</span></div><p>${esc(farm.name)} · ${esc(owner(farm.owner))} · ${esc(farm.crop)}</p><p class="meta">${d.seen ? "Last report " + when(d.seen) : "No check-in yet"} · ${online(d) ? "Latest snapshot" : "Not live"}${faulty(d) ? " · Sensor fallback detected" : ""}</p><div class="sensor-deck">${sensorCards([], v)}</div>${firmwareDetails(v)}<p class="meta">${v.ec_adc != null ? "Node 09 uses a provisional EC conversion. Check the raw ADC and voltage before relying on conductivity. " : ""}Device reports only. BLE timing is local to the phone; the server receives Wi-Fi snapshots. Relay state is not proof of water flow.</p>`;
+    if (!d.seen) return;
+    try {
+      const { samples } = await fleetCall("history", { device: d.id });
+      if (ticket !== generation || !panel.contains(output)) return;
+      output.querySelector(".sensor-deck").innerHTML = sensorCards(
+        samples.slice(0, Number(limit.value)).reverse(),
+        v,
+      );
+    } catch (e) {
+      if (ticket === generation)
+        output.insertAdjacentHTML(
+          "afterbegin",
+          `<p class="error">${esc(e.message)}</p>`,
+        );
+    }
+  }
+  panel
+    .querySelectorAll("[data-group]")
+    .forEach((b) => (b.onclick = () => filter(Number(b.dataset.group))));
+  select.onchange = limit.onchange = draw;
+  if (previousWindow) limit.value = previousWindow;
+  filter(Number(previousGroup || 0));
+}
+
+async function loadConnections() {
+  const signal = request.signal,
+    panel = $("#tab-connections");
+  const c = await fleetCall("connections");
+  if (signal.aborted) return;
+  const check = (title, ok) =>
+    `<div class="line board-row"><span>${title}</span>${pill(ok ? "success" : "warning", preview ? "Simulated" : ok ? "Reachable" : "Check configuration")}</div>`;
+  panel.innerHTML = `<div class="grid-2"><article class="tile"><div class="label">01 / ${preview ? "Simulation only" : "Server checks"}</div><h2>Integration status</h2>${check("Supabase · accounts", c.directory)}${check("Supabase · workflows", c.workflow_access)}${check("Firebase · readings", c.readings)}${check("Firebase · decisions", c.decisions)}<p>${c.nodes} authenticated check-ins within 12 minutes (distinct active nodes).</p></article>
+ <article class="tile"><div class="label">02 / Core OS &amp; Android</div><h2>Account synchronization</h2><p>${preview ? "Demo data. No connection to production." : c.persistent_path ? "Fleet database path configured. Verify a persistent volume is mounted." : "Local fleet database. Configure a persistent volume before deployment."}</p><p>Last import: ${when(c.workflows.last_success)}. New workflows import every 15 minutes when enabled. Signed-in clients sync directly.</p><p class="error">${esc(c.workflows.error || "")}</p><button class="button button--secondary" id="sync-now">Import missing farms</button></article></div>
+ <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Archive records never mark a node online or trigger control actions.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
+ <div class="card"><h2>Account analysis sessions</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Owner ID</th><th>Session</th><th>Started</th><th>Samples</th></tr></thead><tbody>${c.sessions.map((r) => `<tr><td>${esc(r.owner)}</td><td>${esc(r.id)}</td><td>${when(r.started)}</td><td>${r.collected} / ${25 * r.days}</td></tr>`).join("") || '<tr><td colspan="4">No signed-in analyses recorded yet.</td></tr>'}</tbody></table></div></div>`;
+  $("#sync-now").onclick = () =>
+    fleetForm(
+      "Import workflows",
+      "<p>Add missing primary farms without overwriting current data.</p>",
+      "Import",
+      () => fleetCall("import"),
+    );
+  const stream = $("#stream"),
+    older = $("#older"),
+    latest = $("#newest"),
+    archive = $("#archive");
+  let cursor;
+  async function load(before = "") {
+    older.disabled = latest.disabled = stream.disabled = true;
+    archive.textContent = "Checking archive…";
+    try {
+      const page = await fleetCall("research", {
+        stream: stream.value,
+        before,
+      });
+      if (signal.aborted) return;
+      cursor = page.before;
+      const decisions = stream.value === "decisions";
+      const fields = decisions
+        ? ["source", "action", "reason"]
+        : [
+            "moisture_pct",
+            "soil_temp_c",
+            "air_temp_c",
+            "humidity_pct",
+            "ec_uscm",
+            "light_lux",
+          ];
+      archive.innerHTML = `<table class="data-table"><thead><tr><th>Reported node</th><th>Timestamp</th>${fields.map((k) => `<th>${k.replaceAll("_", " ")}</th>`).join("")}</tr></thead><tbody>${page.rows.map((r) => `<tr><td>${esc(r.node_id || "Unassigned")}</td><td>${fmtDate(r.timestamp)}</td>${fields.map((k) => `<td>${esc(r[k])}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${fields.length + 2}">No records.</td></tr>`}</tbody></table>`;
+    } catch (err) {
+      archive.textContent = err.message;
+      cursor = null;
+    } finally {
+      latest.disabled = stream.disabled = false;
+      older.disabled = !cursor;
+    }
+  }
+  older.onclick = () => load(cursor);
+  stream.onchange = latest.onclick = () => load();
+  await load();
+}

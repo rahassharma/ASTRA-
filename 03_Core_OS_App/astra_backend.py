@@ -27,6 +27,10 @@ import asyncio
 import hmac
 import secrets
 import ml_engine
+import sqlite3
+import hashlib
+from fleet import Fleet
+from cloud_bridge import research_page
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
@@ -2169,7 +2173,8 @@ class WateringDecisionEngine:
         if len(self.history) > self.HISTORY_LIMIT:
             self.history = self.history[-self.HISTORY_LIMIT:]
         self.last_decision = entry
-        _push_engine_decision_to_firebase(should_water, reason, self.last_moisture_pct, self.moisture_threshold)
+        if not hasattr(self, "scoped_readings"):
+            _push_engine_decision_to_firebase(should_water, reason, self.last_moisture_pct, self.moisture_threshold)
         return entry
 
     def set_override(self, mode):
@@ -2211,8 +2216,9 @@ class WateringDecisionEngine:
     def _estimate_drydown_rate(self):
         """Slope of moisture decrease per hour from AnalysisSession's recent readings, if available."""
         try:
-            if ACTIVE_SESSION and len(ACTIVE_SESSION.readings) >= 2:
-                recent = ACTIVE_SESSION.readings[-6:]
+            readings = self.scoped_readings if hasattr(self, 'scoped_readings') else (ACTIVE_SESSION.readings if ACTIVE_SESSION else [])
+            if len(readings) >= 2:
+                recent = readings[-6:]
                 t0, m0 = recent[0]['timestamp'], recent[0]['moisture_pct']
                 t1, m1 = recent[-1]['timestamp'], recent[-1]['moisture_pct']
                 dt_hr = (t1 - t0) / 3600.0
@@ -2380,7 +2386,7 @@ class AdminSessionManager:
     def login(self, supplied_secret):
         if not ADMIN_SECRET:
             return None  # admin portal is disabled until ASTRA_ADMIN_SECRET is set on Render
-        if not supplied_secret or not hmac.compare_digest(str(supplied_secret), ADMIN_SECRET):
+        if not isinstance(supplied_secret, str) or not hmac.compare_digest(supplied_secret.encode(), ADMIN_SECRET.encode()):
             return None
         token = secrets.token_urlsafe(32)
         with self._lock:
@@ -2389,7 +2395,7 @@ class AdminSessionManager:
         return token
 
     def validate(self, token):
-        if not token:
+        if not isinstance(token,str) or not token:
             return False
         with self._lock:
             self._prune_locked()
@@ -2420,10 +2426,10 @@ def _extract_admin_token(handler, payload):
 
 def _supabase_admin_request(method, path, body=None):
     # Thin wrapper around Supabase's Admin (GoTrue) REST API using the service_role
-    # key. Raises RuntimeError with a human-readable message on any failure instead of
+    # key. Returns a status and a JSON-safe error message instead of
     # letting urllib's own exception types leak out to callers.
     if not SUPABASE_SERVICE_ROLE_KEY:
-        raise RuntimeError("SUPABASE_SERVICE_ROLE_KEY is not set on this server")
+        return 503, {"message": "Set SUPABASE_SERVICE_ROLE_KEY on the server to manage users."}
     url = SUPABASE_PROJECT_URL.rstrip('/') + path
     data = json.dumps(body).encode('utf-8') if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -2441,8 +2447,182 @@ def _supabase_admin_request(method, path, body=None):
         except Exception:
             parsed_err = {"message": raw}
         return e.code, parsed_err
-    except Exception as e:
-        raise RuntimeError(f"Supabase admin request failed: {e}")
+    except Exception:
+        return 502, {"message": "Supabase is unreachable. Try again later."}
+
+
+FLEET = Fleet()
+
+
+# Signed-in Core clients share neither the legacy soil session nor its relay engine.
+# This app has one primary workflow per Supabase user. Board snapshots are a
+# separate read-only feed: a Wi-Fi measurement must never control a nearby BLE relay.
+class AccountCore:
+    def __init__(self, owner):
+        self.owner = owner
+        self.lock = threading.RLock()
+        self.engine = WateringDecisionEngine()
+        self.engine.scoped_readings = []
+        self.weather = {}
+        self.latest = None
+        self.touched = time.monotonic()
+        self.session = None
+        with FLEET.connect(False) as db:
+            row = db.execute('SELECT * FROM core_sessions WHERE owner=?', (owner,)).fetchone()
+        if row:
+            self.session = AnalysisSession(row['id'], row['days'], row['started'])
+            self.session.readings = json.loads(row['samples'])
+            self.engine.scoped_readings = self.session.readings
+
+    def persist(self, session):
+        with FLEET.connect() as db:
+            db.execute('INSERT OR REPLACE INTO core_sessions VALUES(?,?,?,?,?,?)',
+                       (self.owner, session.session_id, session.target_days, session.start_time,
+                        len(session.readings), json.dumps(session.readings, allow_nan=False)))
+
+    def start(self, days):
+        if not 1 <= days <= 7:
+            raise ValueError('Choose 1–7 days.')
+        session = AnalysisSession(secrets.token_hex(12), days)
+        self.persist(session)
+        self.session = session
+        self.engine.scoped_readings = session.readings
+        return dict(status='SUCCESS', session_id=session.session_id, target_days=days,
+                    target_readings=session.target_readings)
+
+    def summary(self):
+        session = self.session
+        if not session:
+            return {'status': 'NO_SESSION'}
+        return dict(session.get_summary() or {'readings_collected': len(session.readings),
+                    'target_readings': session.target_readings}, session_id=session.session_id)
+
+    def sample(self, record):
+        session = self.session
+        if session and not session.is_complete() and (not session.readings or
+                record['timestamp'] - session.readings[-1]['timestamp'] >= SAMPLE_INTERVAL_SECONDS):
+            session.readings.append(record)
+            try:
+                self.persist(session)
+            except Exception:
+                session.readings.pop()
+                raise
+        self.latest = record
+        return {'status': 'SUCCESS', 'session_progress': self.summary()}
+
+
+_core_lock = threading.Lock()
+_cores = {}
+_verified_tokens = {}
+
+
+def _account_core(owner):
+    now = time.monotonic()
+    with _core_lock:
+        for key in [k for k,v in _cores.items() if now-v.touched > 3600]:
+            del _cores[key]
+        if owner not in _cores:
+            _cores[owner] = AccountCore(owner)
+        _cores[owner].touched = now
+        return _cores[owner]
+
+
+def _fleet_owner(authorization):
+    # Verify the user's bearer token with Auth. Never trust an ID sent by Core UI.
+    if not authorization.startswith('Bearer ') or not SUPABASE_SERVICE_ROLE_KEY:
+        raise PermissionError('Sign in to a configured ASTRA account.')
+    fingerprint = hashlib.sha256(authorization.encode()).digest()
+    with _core_lock:
+        cached = _verified_tokens.get(fingerprint)
+        if cached and time.monotonic() < cached[0]:
+            return cached[1]
+    req = urllib.request.Request(SUPABASE_PROJECT_URL + '/auth/v1/user', headers={
+        'apikey': SUPABASE_SERVICE_ROLE_KEY, 'Authorization': authorization})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            owner = json.loads(resp.read())['id']
+            if not isinstance(owner,str) or not owner:
+                raise ValueError('Invalid identity')
+            with _core_lock:
+                if len(_verified_tokens)>=2048:
+                    _verified_tokens.clear()
+                _verified_tokens[fingerprint] = (time.monotonic()+30,owner)
+            return owner
+    except (urllib.error.URLError, ValueError, KeyError, TimeoutError):
+        raise PermissionError('Could not verify your account. Sign in again.')
+
+
+def _import_workflows():
+    # Only project farm metadata. Payloads can contain unrelated integration secrets.
+    offset = count = skipped = 0
+    while True:
+        path = ('/rest/v1/soilsense_workflows?select=user_id,name:payload->>deviceName,'
+                'area:payload->>fieldAreaHa,crop:payload->>selectedCrop,district:payload->region->>district'
+                f'&order=user_id&limit=200&offset={offset}')
+        status, rows = _supabase_admin_request('GET', path.replace('>', '%3E'))
+        if status >= 400 or not isinstance(rows, list):
+            raise ValueError('Cannot read soilsense_workflows. Check the Supabase service role and table.')
+        if not rows:
+            break
+        if offset and rows[0].get('user_id') == previous:
+            raise ValueError('Workflow pagination did not advance.')
+        previous = rows[0].get('user_id')
+        count_batch, skipped_batch = FLEET.import_workflows(rows)
+        count += count_batch
+        skipped += skipped_batch
+        offset += len(rows)
+        if len(rows)<200:
+            break
+    return {'imported': count, 'skipped': skipped}
+
+
+
+_WORKFLOW_SYNC_LOCK = threading.Lock()
+_WORKFLOW_STATUS = {'last_success':None, 'error':None}
+
+
+def _sync_workflows():
+    with _WORKFLOW_SYNC_LOCK:
+        try:
+            result = _import_workflows()
+            _WORKFLOW_STATUS.update(last_success=int(time.time()),error=None)
+            return result
+        except Exception as e:
+            _WORKFLOW_STATUS['error'] = 'Workflow sync failed. Verify table permissions and Supabase configuration.'
+            raise ValueError(_WORKFLOW_STATUS['error']) from e
+
+
+def _workflow_loop():
+    while True:
+        try:
+            _sync_workflows()
+        except ValueError:
+            print('[ASTRA] Workflow sync failed. See admin → Core connections.')
+        time.sleep(900)
+
+
+def _research_page(p):
+    return research_page(FIREBASE_DECISIONS_URL.rsplit('/',1)[0], p.get('stream','readings'), p.get('before',''))
+
+
+def _connections():
+    # These checks run only on an authenticated operator request. Never return
+    # upstream bodies, paths, tokens or server configuration values.
+    state = dict(workflows=dict(_WORKFLOW_STATUS), now=int(time.time()))
+    with FLEET.connect() as db:
+        state['sessions'] = [dict(r) for r in db.execute('SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC')]
+        state['nodes'] = db.execute('SELECT COUNT(*) FROM devices WHERE revoked IS NULL AND seen>=?',(state['now']-720,)).fetchone()[0]
+        state['persistent_path'] = bool(os.getenv('ASTRA_FLEET_DB'))
+    state['directory'] = bool(admin_list_users(1,1).get('ok'))
+    code, result = _supabase_admin_request('GET','/rest/v1/soilsense_workflows?select=user_id&limit=1')
+    state['workflow_access'] = code==200 and isinstance(result,list)
+    for stream in ('readings','decisions'):
+        try:
+            research_page(FIREBASE_DECISIONS_URL.rsplit('/',1)[0],stream,size=1)
+            state[stream]=True
+        except ValueError:
+            state[stream]=False
+    return state
 
 
 def admin_list_users(page=1, per_page=200):
@@ -2478,7 +2658,8 @@ def admin_crop_status():
     # recent sensor reading in the one active global session (see admin_data_overview's
     # note on session scope). Falls back to a clearly-flagged "no live reading yet"
     # state until the first sensor reading arrives.
-    latest = ACTIVE_SESSION.readings[-1] if ACTIVE_SESSION.readings else None
+    session = ACTIVE_SESSION
+    latest = session.readings[-1] if session and session.readings else None
     if not latest:
         return {
             "has_live_reading": False,
@@ -2529,7 +2710,8 @@ def admin_crop_status():
 
 
 def admin_readings_history(limit=200):
-    readings = ACTIVE_SESSION.readings[-limit:] if ACTIVE_SESSION.readings else []
+    session = ACTIVE_SESSION
+    readings = session.readings[-limit:] if session else []
     return {"ok": True, "count": len(readings), "readings": readings}
 
 
@@ -2606,16 +2788,18 @@ def admin_data_overview():
     overview = {}
 
     try:
+        session = ACTIVE_SESSION
         overview["active_session"] = {
-            "session_id": ACTIVE_SESSION.session_id,
-            "target_days": ACTIVE_SESSION.target_days,
-            "readings_collected": len(ACTIVE_SESSION.readings),
-            "target_readings": ACTIVE_SESSION.target_readings,
-            "is_complete": ACTIVE_SESSION.is_complete(),
-            "start_time": ACTIVE_SESSION.start_time,
-            "note": "ASTRA currently tracks exactly one active analysis session globally "
-                    "-- there is no per-farmer/per-account data isolation in this backend "
-                    "yet, so this is the one live session, not a list of users' sessions.",
+            "session_id": session.session_id,
+            "target_days": session.target_days,
+            "readings_collected": len(session.readings),
+            "target_readings": session.target_readings,
+            "is_complete": session.is_complete(),
+            "start_time": session.start_time,
+            "note": "Legacy shared session only. Signed-in Core sessions appear under Core connections.",
+        } if session else {
+            "session_id": None, "readings_collected": 0,
+            "note": "No active analysis session. Start one from the ASTRA app.",
         }
     except Exception as e:
         overview["active_session"] = {"error": str(e)}
@@ -2678,6 +2862,11 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             pass
 
     def _set_cors_headers(self):
+        if self.path.startswith(('/admin','/api/admin/', '/api/fleet/')):
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            return
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
@@ -2710,10 +2899,45 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self._set_cors_headers()
         self.end_headers()
 
+    def log_request(self, code='-', size='-'):
+        if not getattr(self,'path','').startswith('/api/fleet/release/'):
+            super().log_request(code,size)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith('/api/fleet/release/'):
+            try:
+                data = FLEET.download(parsed.path[len('/api/fleet/release/'):])
+            except (PermissionError,ValueError,sqlite3.Error):
+                return self._send_json_error(404,'Release unavailable.')
+            self.send_response(200)
+            self.send_header('Content-Type','application/octet-stream')
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','private, no-store, no-transform')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         path = parsed.path
         _log_request('GET', path, self.client_address[0] if self.client_address else None)
+        admin_assets = {
+            '/admin/panel.css': 'text/css', '/admin/panel.js': 'text/javascript',
+            '/admin/tokens.css': 'text/css',
+            '/admin/components.css': 'text/css', '/admin/fleet.js': 'text/javascript',
+        }
+        if path in admin_assets:
+            import os
+            try:
+                with open(os.path.join(os.path.dirname(__file__), path[1:]), 'rb') as f:
+                    asset = f.read()
+            except OSError:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', admin_assets[path])
+            self.send_header('Content-Length', str(len(asset)))
+            self.end_headers()
+            self.wfile.write(asset)
+            return
         # -- Super Admin Portal page: a plain static page, not linked from anywhere a
         # consumer or staff user would find it. All of its actual admin API calls are
         # gated by the admin secret/session logic in MODULE 7C above -- this route only
@@ -2764,7 +2988,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             self.wfile.write(html_content.encode('utf-8'))
             return
 
-        if path.startswith('/lang/') and path.endswith('.json'):
+        if path.startswith('/lang/') and path.endswith('.json') and '/' not in path[6:] and '..' not in path:
             import os
             filepath = os.path.join(os.path.dirname(__file__), path.lstrip('/'))
             if os.path.exists(filepath):
@@ -2926,17 +3150,120 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
         self.wfile.write(json.dumps(res).encode('utf-8'))
 
+    def _fleet_request(self, path, p):
+        try:
+            if not isinstance(p, dict):
+                raise ValueError('Expected a JSON object.')
+            if path == '/api/fleet/check-in':
+                result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+            elif path == '/api/fleet/member':
+                result = FLEET.member(_fleet_owner(self.headers.get('Authorization', '')), p)
+            elif p.get('action') == 'import':
+                result = _sync_workflows()
+            elif p.get('action') == 'connections':
+                result = _connections()
+            elif p.get('action') == 'research':
+                result = _research_page(p)
+            else:
+                result = FLEET.admin(p)
+        except PermissionError as error:
+            return self._send_json_error(403, str(error))
+        except (ValueError, TypeError, OverflowError) as error:
+            return self._send_json_error(400, str(error))
+        except sqlite3.Error:
+            return self._send_json_error(503, 'Fleet storage unavailable. Check the persistent database volume.')
+        return self._send_private(result)
+
+    def _account_request(self, core, path, p):
+        def measurement(key, lo, hi):
+            return self._parse_bounded_float(p, key, None, lo, hi)
+
+        engine = core.engine
+        with core.lock:
+            if path == '/api/analysis-start':
+                return core.start(int(p.get('days', 5)))
+            if path == '/api/analysis-status':
+                return core.summary()
+            if path == '/api/sensor-reading':
+                return core.sample(dict(moisture_pct=measurement('moisture_pct', 0, 100),
+                    air_temp_c=measurement('air_temp_c', -10, 55),
+                    soil_temp_c=measurement('soil_temp_c', -10, 55),
+                    humidity_pct=measurement('humidity_pct', 0, 100),
+                    ec_uscm=measurement('ec_uscm', 0, 40000) if p.get('ec_uscm') is not None else None,
+                    timestamp=time.time()))
+            if path == '/api/watering/override':
+                engine.set_override(p.get('override'))
+                return {'status':'OK', 'override_mode':engine.override_mode}
+            if path == '/api/watering/farmer-response':
+                if type(p.get('response')) is not bool:
+                    raise ValueError('Expected boolean response.')
+                result = engine.farmer_response(p['response'])
+                if result is None:
+                    return None
+                return {'status':'OK', 'decision':result}
+            if path == '/api/watering/decision':
+                if p.get('moisture_threshold_pct') is not None:
+                    engine.set_moisture_threshold(measurement('moisture_threshold_pct', 0, 100))
+                # Never issue a new relay decision from stale, shared or synthetic values.
+                if not core.latest or time.time()-core.latest['timestamp'] > 45:
+                    return dict(engine.get_status(), last_decision=None, stale=True)
+                weather = core.weather if time.time()-core.weather.get('updated_at', 0)<3600 else {}
+                engine.tick(moisture_pct=core.latest['moisture_pct'], air_temp_c=core.latest['air_temp_c'],
+                            rain_prob_today=weather.get('rain_prob_today'),
+                            imd_data_is_live=weather.get('imd_data_is_live'),
+                            hours_to_rain=weather.get('hours_to_rain'), force_tick=False)
+                return engine.get_status()
+        raise ValueError('Unsupported account operation.')
+
+    def _send_private(self, result):
+        data = json.dumps(result, separators=(',', ':')).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        if not self.path.startswith(('/api/admin/','/api/fleet/')):
+            self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(data)))
+        self._set_cors_headers()
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         global ACTIVE_SESSION
-        content_length = int(self.headers.get('Content-Length', 0))
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+        except ValueError:
+            return self._send_json_error(400, 'Invalid content length.')
+        if not 0 <= content_length <= 1024*1024:
+            return self._send_json_error(413, 'Request too large.')
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
         try:
             payload = json.loads(post_data.decode('utf-8'))
         except Exception:
-            payload = {}
+            return self._send_json_error(400, 'Invalid JSON.')
 
         parsed_path = urllib.parse.urlparse(self.path).path
         _log_request('POST', parsed_path, self.client_address[0] if self.client_address else None)
+        if not isinstance(payload, dict):
+            return self._send_json_error(400, 'Expected a JSON object.')
+        core = None
+        if parsed_path in ('/api/analysis-start','/api/analysis-status','/api/sensor-reading',
+                           '/api/watering/decision','/api/watering/override','/api/watering/farmer-response',
+                           '/api/compute-full-advisory') and (self.headers.get('Authorization') is not None or
+                           os.environ.get('ASTRA_MANAGED_ONLY') == '1'):
+            try:
+                core = _account_core(_fleet_owner(self.headers.get('Authorization','')))
+                if parsed_path != '/api/compute-full-advisory':
+                    result = self._account_request(core, parsed_path, payload)
+                    if result is None:
+                        return self._send_json_error(409, 'No question pending.')
+                    return self._send_private(result)
+            except PermissionError as error:
+                return self._send_json_error(403, str(error))
+            except (ValueError,TypeError,OverflowError) as error:
+                return self._send_json_error(400, str(error))
+            except sqlite3.Error:
+                return self._send_json_error(503, 'Account storage unavailable.')
+        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member'):
+            return self._fleet_request(parsed_path, payload)
         # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
         # Every /api/admin/* route is POST-only (login included) and, except login
         # itself, requires a valid admin session token in either the 'X-Admin-Token'
@@ -2944,14 +3271,16 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         if parsed_path.startswith('/api/admin/'):
             if parsed_path == '/api/admin/login':
                 token = ADMIN_SESSIONS.login(payload.get('secret', ''))
-                self.send_response(200 if token else 401)
+                self.send_response(200 if token else (401 if ADMIN_SECRET else 503))
                 self.send_header('Content-Type', 'application/json')
                 self._set_cors_headers()
                 self.end_headers()
                 if token:
                     self.wfile.write(json.dumps({"ok": True, "token": token}).encode('utf-8'))
                 else:
-                    self.wfile.write(json.dumps({"ok": False, "error": "invalid admin secret"}).encode('utf-8'))
+                    error = ("Incorrect admin secret. Check the value and try again." if ADMIN_SECRET else
+                             "Sign-in is disabled. Set ASTRA_ADMIN_SECRET on the server and restart the backend.")
+                    self.wfile.write(json.dumps({"ok": False, "error": error}).encode('utf-8'))
                 return
 
             admin_token = _extract_admin_token(self, payload)
@@ -2962,6 +3291,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(json.dumps({"ok": False, "error": "admin session invalid or expired"}).encode('utf-8'))
                 return
+
+            if parsed_path == '/api/admin/fleet':
+                return self._fleet_request(parsed_path, payload)
 
             if parsed_path == '/api/admin/logout':
                 ADMIN_SESSIONS.logout(admin_token)
@@ -3266,8 +3598,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         # 1. 5-Day Soil Physics Analysis -- REAL data only, never a fabricated dry-down curve.
         # Prefer real BLE-sourced readings accumulated by the active soil-profiling session
         # over whatever the client payload claims, per the "no fake data" mandate.
-        if ACTIVE_SESSION is not None and len(ACTIVE_SESSION.readings) >= 2:
-            _session_readings = ACTIVE_SESSION.readings
+        current_session = core.session if core else ACTIVE_SESSION
+        if current_session is not None and len(current_session.readings) >= 2:
+            _session_readings = current_session.readings[:]
             historical_vwc = [round(r['moisture_pct'], 1) for r in _session_readings]
             historical_vwc_source = "active_session_ble"
             _span_days = max((_session_readings[-1]['timestamp'] - _session_readings[0]['timestamp']) / 86400.0, 1.0 / 48.0)
@@ -3441,19 +3774,23 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         # hours-to-rain estimate) so /api/watering/* need not re-parse IMD files on every poll.
         try:
             hours_to_rain_estimate = _estimate_hours_to_rain(region_state, region_district)
-            LATEST_IMD_SNAPSHOT.update({
+            weather_snapshot = {
                 "rain_prob_today": rain_prob_today,
                 "imd_data_is_live": imd_data_is_live,
                 "region_state": region_state,
                 "region_district": region_district,
                 "hours_to_rain": hours_to_rain_estimate,
                 "updated_at": time.time(),
-            })
-            WATERING_ENGINE.tick(
-                moisture_pct=raw_moisture, air_temp_c=air_temp,
-                rain_prob_today=rain_prob_today, imd_data_is_live=imd_data_is_live,
-                hours_to_rain=hours_to_rain_estimate, force_tick=True
-            )
+            }
+            if core:
+                core.weather = weather_snapshot
+            else:
+                LATEST_IMD_SNAPSHOT.update(weather_snapshot)
+                WATERING_ENGINE.tick(
+                    moisture_pct=raw_moisture, air_temp_c=air_temp,
+                    rain_prob_today=rain_prob_today, imd_data_is_live=imd_data_is_live,
+                    hours_to_rain=hours_to_rain_estimate, force_tick=True
+                )
         except Exception as e:
             print(f"[WateringEngine] Snapshot update / tick from advisory call failed: {e}")
 
@@ -3658,6 +3995,8 @@ def run_server(start_port=8000):
     # Recover any in-progress multi-day soil analysis session from disk (crash/restart survival)
     _resume_active_session_from_disk()
 
+    if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
+        threading.Thread(target=_workflow_loop, daemon=True).start()
     # Start 12-hour IMD auto-refresh loop
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()
 
@@ -3699,5 +4038,5 @@ def run_server(start_port=8000):
                 raise err
 
 if __name__ == "__main__":
-    run_server(8000)
+    run_server(int(os.environ.get('PORT','8000')))
 

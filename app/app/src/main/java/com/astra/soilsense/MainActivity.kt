@@ -36,6 +36,7 @@ import com.astra.soilsense.ble.BLE_POLYFILL_JS
  */
 class MainActivity : ComponentActivity() {
 
+    private val coreOrigin by lazy { getString(R.string.backend_base_url).trimEnd('/') }
     private lateinit var webView: WebView
     private lateinit var bleManager: AstraBleManager
     private lateinit var bleBridge: AstraWebBleBridge
@@ -118,7 +119,13 @@ class MainActivity : ComponentActivity() {
                         }
                         true
                     } else {
-                        false // Keep every other link inside this WebView, on one origin.
+                        // The native BLE bridge belongs to Core OS only.
+                        val local = request.url.scheme == "https" && request.url.host == Uri.parse(coreOrigin).host &&
+                            request.url.port in listOf(-1, 443)
+                        if (!local && request.isForMainFrame && request.url.scheme == "https") {
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                        }
+                        !local
                     }
                 }
             }
@@ -142,7 +149,7 @@ class MainActivity : ComponentActivity() {
      *  checks for one, instead of racing the page's own script execution. */
     private fun installBlePolyfill() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, BLE_POLYFILL_JS, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, BLE_POLYFILL_JS, setOf(coreOrigin))
         }
         // If unsupported (very old WebView build), Core_UI.html's own webBluetoothSupported()
         // check will correctly report BLE as unavailable rather than crashing.
