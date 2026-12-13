@@ -26,17 +26,17 @@
   .btn-danger{background:var(--danger);color:#2a0a0a;}
   .btn-small{padding:6px 10px;font-size:12px;}
   #error-msg{color:var(--danger);font-size:13px;margin-top:10px;min-height:16px;}
-  #app{display:none;max-width:1100px;margin:0 auto;padding:28px 20px 60px;}
+  #app{display:none;max-width:1180px;margin:0 auto;padding:28px 20px 60px;}
   header.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px;flex-wrap:wrap;gap:10px;}
   header.topbar h1{font-size:20px;margin:0;}
   header.topbar .sub{color:var(--muted);font-size:12.5px;}
-  nav.tabs{display:flex;gap:6px;margin-bottom:20px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
-  nav.tabs button{background:none;color:var(--muted);border-radius:8px 8px 0 0;padding:9px 16px;font-size:13.5px;}
+  nav.tabs{display:flex;gap:4px;margin-bottom:20px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+  nav.tabs button{background:none;color:var(--muted);border-radius:8px 8px 0 0;padding:9px 14px;font-size:13px;}
   nav.tabs button.active{color:var(--accent);background:var(--panel);}
   .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px;}
   .panel h2{font-size:14.5px;margin:0 0 4px;color:var(--text);}
   .panel .hint{color:var(--muted);font-size:12px;margin:0 0 14px;}
-  .note{background:#2a2410;border:1px solid #5a4a1a;color:var(--warn);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:14px;line-height:1.5;}
+  .note{background:#2a2410;border:1px solid #5a4a1a;color:var(--warn);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:14px;line-height:1.55;}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;}
   .stat{background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:13px 14px;}
   .stat .label{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;}
@@ -46,12 +46,12 @@
   td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top;}
   tr:last-child td{border-bottom:none;}
   code{background:var(--panel2);padding:1px 6px;border-radius:5px;font-size:12px;color:var(--accent2);}
-  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;}
   .pill-good{background:#133225;color:var(--good);}
   .pill-bad{background:#3a1515;color:var(--danger);}
   .pill-warn{background:#3a2e10;color:var(--warn);}
   .loading,.empty{color:var(--muted);font-size:13px;padding:10px 0;}
-  .row-actions{display:flex;gap:6px;}
+  .row-actions{display:flex;gap:6px;flex-wrap:wrap;}
   pre.raw{white-space:pre-wrap;word-break:break-word;background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;color:var(--muted);max-height:360px;overflow:auto;}
   .toolbar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;}
 </style>
@@ -72,7 +72,7 @@
   <header class="topbar">
     <div>
       <h1>ASTRA Super Admin</h1>
-      <div class="sub">Full oversight of users, data and system state &mdash; not reachable from the consumer app.</div>
+      <div class="sub">Full oversight of users, data, crop status and system state &mdash; not reachable from the consumer app.</div>
     </div>
     <button class="btn-secondary btn-small" id="logout-btn">Log out</button>
   </header>
@@ -80,13 +80,17 @@
   <nav class="tabs">
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="users">Users &amp; Access</button>
-    <button data-tab="session">Session &amp; Research Data</button>
+    <button data-tab="graphs">Graphs</button>
+    <button data-tab="crops">Crop Status</button>
+    <button data-tab="session">Session Data</button>
     <button data-tab="market">Market &amp; Weather</button>
-    <button data-tab="models">Crop / ML Models</button>
+    <button data-tab="models">ML Models</button>
   </nav>
 
   <div id="tab-overview" class="tab-content"></div>
   <div id="tab-users" class="tab-content" style="display:none"></div>
+  <div id="tab-graphs" class="tab-content" style="display:none"></div>
+  <div id="tab-crops" class="tab-content" style="display:none"></div>
   <div id="tab-session" class="tab-content" style="display:none"></div>
   <div id="tab-market" class="tab-content" style="display:none"></div>
   <div id="tab-models" class="tab-content" style="display:none"></div>
@@ -126,6 +130,7 @@
     if (!s) return '<span class="empty">never</span>';
     try { return new Date(s).toLocaleString(); } catch(e){ return esc(s); }
   }
+  function iso(epochSeconds){ return new Date(epochSeconds*1000).toISOString(); }
 
   function showLogin(err){
     clearToken();
@@ -173,10 +178,20 @@
       var name = btn.getAttribute('data-tab');
       document.getElementById('tab-' + name).style.display = 'block';
       if (name === 'users') loadUsers();
+      if (name === 'graphs') loadGraphs();
+      if (name === 'crops') loadCropStatus();
       if (name === 'session' || name === 'market' || name === 'models') renderFromOverview(name);
     });
   });
 
+  function statCard(label, valueHtml){
+    return '<div class="stat"><div class="label">' + esc(label) + '</div><div class="value">' + valueHtml + '</div></div>';
+  }
+  function pill(kind, text){
+    return '<span class="pill pill-' + kind + '">' + esc(text) + '</span>';
+  }
+
+  // ---------- Overview ----------
   function loadOverview(){
     ['overview','session','market','models'].forEach(function(t){
       document.getElementById('tab-' + t).innerHTML = '<div class="loading">Loading&hellip;</div>';
@@ -228,7 +243,7 @@
         html += statCard('Target days', esc(s.target_days));
         html += statCard('Readings collected', esc(s.readings_collected) + ' / ' + esc(s.target_readings));
         html += statCard('Complete?', s.is_complete ? pill('good','yes') : pill('warn','in progress'));
-        html += statCard('Started', fmtDate(s.start_time ? new Date(s.start_time*1000).toISOString() : null));
+        html += statCard('Started', fmtDate(s.start_time ? iso(s.start_time) : null));
         html += '</div>';
       }
       html += '</div>';
@@ -264,35 +279,39 @@
     }
   }
 
-  function statCard(label, valueHtml){
-    return '<div class="stat"><div class="label">' + esc(label) + '</div><div class="value">' + valueHtml + '</div></div>';
-  }
-  function pill(kind, text){
-    return '<span class="pill pill-' + kind + '">' + esc(text) + '</span>';
-  }
-
+  // ---------- Users & Access ----------
   function loadUsers(){
     document.getElementById('tab-users').innerHTML = '<div class="loading">Loading users from Supabase&hellip;</div>';
     api('/api/admin/users', {page:1, per_page:200}).then(function(res){
+      var limitNote = '<div class="note"><strong>What\'s real here vs. not yet:</strong> the login time shown is Supabase\'s own ' +
+        '<code>last_sign_in_at</code> &mdash; the single most recent login, not a full history of every login. There is no per-user ' +
+        'event log (actions, sensor readings, decisions) anywhere in ASTRA today; the backend has no <code>user_id</code> concept at ' +
+        'all, it tracks one shared active session for whichever device is connected. A real "every login, every action, per user" ' +
+        'audit trail needs a logging table plus threading a user_id through every request &mdash; say the word if you want that built next.</div>';
       if (!res.ok){
-        document.getElementById('tab-users').innerHTML = '<div class="panel"><h2>Users &amp; Access</h2><div class="note">Could not load users: ' + esc(JSON.stringify(res.error || res)) + '</div></div>';
+        document.getElementById('tab-users').innerHTML = '<div class="panel"><h2>Users &amp; Access</h2>' + limitNote + '<div class="empty">Could not load users: ' + esc(JSON.stringify(res.error || res)) + '</div></div>';
         return;
       }
       var rows = (res.users || []).map(function(u){
         return '<tr>' +
-          '<td>' + esc(u.email) + '<div class="hint" style="font-size:10.5px;">' + esc(u.id) + '</div></td>' +
+          '<td>' + esc(u.email) + '<div class="hint" style="font-size:10.5px;margin:0;">' + esc(u.id) + '</div></td>' +
           '<td>' + fmtDate(u.last_sign_in_at) + '</td>' +
           '<td>' + fmtDate(u.created_at) + '</td>' +
           '<td>' + (u.email_confirmed_at ? pill('good','verified') : pill('warn','unverified')) + '</td>' +
           '<td>' + (u.banned_until ? pill('bad','banned') : pill('good','active')) + '</td>' +
-          '<td class="row-actions"><button class="btn-secondary btn-small reset-pw" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Reset password</button></td>' +
+          '<td class="row-actions">' +
+            '<button class="btn-secondary btn-small reset-pw" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Reset pwd</button>' +
+            '<button class="btn-secondary btn-small edit-user" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '" data-banned="' + (u.banned_until ? 1 : 0) + '">Edit</button>' +
+            '<button class="btn-danger btn-small delete-user" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Delete</button>' +
+          '</td>' +
         '</tr>';
       }).join('');
-      var html = '<div class="panel"><h2>Users &amp; Access</h2>' +
-        '<p class="hint">' + res.count + ' account(s) via Supabase Admin API. Login time = last_sign_in_at.</p>' +
+      var html = limitNote + '<div class="panel"><h2>Users &amp; Access</h2>' +
+        '<p class="hint">' + res.count + ' account(s) via Supabase Admin API.</p>' +
         '<table><thead><tr><th>Email</th><th>Last login</th><th>Created</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead>' +
         '<tbody>' + (rows || '<tr><td colspan="6" class="empty">No users found.</td></tr>') + '</tbody></table></div>';
       document.getElementById('tab-users').innerHTML = html;
+
       document.querySelectorAll('.reset-pw').forEach(function(btn){
         btn.addEventListener('click', function(){
           var id = btn.getAttribute('data-id');
@@ -301,8 +320,44 @@
           if (!pw) return;
           btn.disabled = true;
           api('/api/admin/reset-password', {user_id:id, new_password:pw}).then(function(r){
-            alert(r.ok ? 'Password reset for ' + email : 'Failed: ' + (r.error && JSON.stringify(r.error)));
+            alert(r.ok ? 'Password reset for ' + email : 'Failed: ' + JSON.stringify(r.error));
             btn.disabled = false;
+          }).catch(function(){ btn.disabled = false; });
+        });
+      });
+
+      document.querySelectorAll('.edit-user').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var id = btn.getAttribute('data-id');
+          var email = btn.getAttribute('data-email');
+          var isBanned = btn.getAttribute('data-banned') === '1';
+          var newEmail = prompt('New email for ' + email + ' (leave blank to keep unchanged):', '');
+          var banMsg = isBanned
+            ? 'This account is currently BANNED.\nOK = unban it.\nCancel = leave it banned.'
+            : 'OK = ban this account.\nCancel = leave it active, no change.';
+          var clickedOK = confirm(banMsg);
+          var fields = {};
+          if (newEmail) fields.email = newEmail;
+          if (clickedOK) fields.ban_duration = isBanned ? 'none' : '876000h';
+          if (Object.keys(fields).length === 0) return;
+          btn.disabled = true;
+          api('/api/admin/update-user', Object.assign({user_id:id}, fields)).then(function(r){
+            alert(r.ok ? 'Updated ' + email : 'Failed: ' + JSON.stringify(r.error));
+            loadUsers();
+          }).catch(function(){ btn.disabled = false; });
+        });
+      });
+
+      document.querySelectorAll('.delete-user').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var id = btn.getAttribute('data-id');
+          var email = btn.getAttribute('data-email');
+          var typed = prompt('This PERMANENTLY deletes the account for ' + email + ' from Supabase Auth. This cannot be undone.\n\nType the email exactly to confirm:');
+          if (typed !== email){ if (typed !== null) alert('Email did not match — nothing deleted.'); return; }
+          btn.disabled = true;
+          api('/api/admin/delete-user', {user_id:id}).then(function(r){
+            alert(r.ok ? 'Deleted ' + email : 'Failed: ' + JSON.stringify(r.error));
+            loadUsers();
           }).catch(function(){ btn.disabled = false; });
         });
       });
@@ -310,6 +365,141 @@
       if (e.message !== 'unauthorized'){
         document.getElementById('tab-users').innerHTML = '<div class="panel">Failed to load users.</div>';
       }
+    });
+  }
+
+  // ---------- Charts (hand-rolled SVG, no external deps) ----------
+  function svgLineChart(series, opts){
+    opts = opts || {};
+    var W = opts.width || 640, H = opts.height || 200;
+    var padL = 50, padR = 14, padT = 14, padB = 10;
+    var innerW = W - padL - padR, innerH = H - padT - padB;
+    var allPoints = series.reduce(function(a,s){ return a.concat(s.points); }, []);
+    if (!allPoints.length) return '<div class="empty">No data yet.</div>';
+    var xs = allPoints.map(function(p){return p.x;});
+    var ys = allPoints.map(function(p){return p.y;});
+    var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
+    var yMin = opts.yMin !== undefined ? opts.yMin : Math.min.apply(null, ys);
+    var yMax = opts.yMax !== undefined ? opts.yMax : Math.max.apply(null, ys);
+    if (yMax === yMin){ yMax += 1; yMin -= 1; }
+    if (xMax === xMin){ xMax += 1; }
+    function sx(x){ return padL + (x - xMin) / (xMax - xMin) * innerW; }
+    function sy(y){ return padT + innerH - (y - yMin) / (yMax - yMin) * innerH; }
+
+    var gridLines = '';
+    var gridCount = 4;
+    for (var i=0;i<=gridCount;i++){
+      var gy = padT + innerH - (i/gridCount)*innerH;
+      var val = yMin + (i/gridCount)*(yMax-yMin);
+      gridLines += '<line x1="'+padL+'" y1="'+gy.toFixed(1)+'" x2="'+(padL+innerW)+'" y2="'+gy.toFixed(1)+'" stroke="#243242" stroke-width="1"/>';
+      gridLines += '<text x="'+(padL-8)+'" y="'+(gy+4).toFixed(1)+'" text-anchor="end" font-size="10" fill="#8fa3b8">'+val.toFixed(1)+'</text>';
+    }
+
+    var paths = series.map(function(s){
+      if (!s.points.length) return '';
+      var d = s.points.map(function(p,i){ return (i===0?'M':'L') + sx(p.x).toFixed(1) + ',' + sy(p.y).toFixed(1); }).join(' ');
+      return '<path d="'+d+'" fill="none" stroke="'+s.color+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+    }).join('');
+
+    var legend = series.map(function(s){
+      return '<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:11.5px;color:#8fa3b8;">' +
+        '<span style="width:10px;height:10px;border-radius:2px;background:'+s.color+';display:inline-block;"></span>'+esc(s.label)+'</span>';
+    }).join('');
+
+    return '<div>' + (series.length>1 ? '<div style="margin-bottom:8px;">'+legend+'</div>' : '') +
+      '<svg width="100%" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">' + gridLines + paths + '</svg></div>';
+  }
+
+  function svgBarChart(items, opts){
+    opts = opts || {};
+    if (!items.length) return '<div class="empty">No data yet.</div>';
+    var W = opts.width || 640;
+    var rowH = 24, gap = 7;
+    var H = items.length * (rowH+gap) + 8;
+    var padL = 170, padR = 50;
+    var innerW = W - padL - padR;
+    var bars = items.map(function(it, i){
+      var y = 6 + i*(rowH+gap);
+      var w = Math.max(2, it.value * innerW);
+      return '<text x="'+(padL-8)+'" y="'+(y+rowH/2+4)+'" text-anchor="end" font-size="11.5" fill="#e8edf2">'+esc(it.label)+'</text>' +
+        '<rect x="'+padL+'" y="'+y+'" width="'+innerW+'" height="'+rowH+'" rx="4" fill="#1a232e"/>' +
+        '<rect x="'+padL+'" y="'+y+'" width="'+w.toFixed(1)+'" height="'+rowH+'" rx="4" fill="'+it.color+'"/>' +
+        '<text x="'+(padL+innerW+8)+'" y="'+(y+rowH/2+4)+'" font-size="11.5" fill="#8fa3b8">'+(it.value*100).toFixed(0)+'%</text>';
+    }).join('');
+    return '<svg width="100%" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet">'+bars+'</svg>';
+  }
+
+  // ---------- Graphs ----------
+  function loadGraphs(){
+    document.getElementById('tab-graphs').innerHTML = '<div class="loading">Loading sensor history&hellip;</div>';
+    api('/api/admin/readings-history', {limit:200}).then(function(res){
+      var readings = res.readings || [];
+      if (!readings.length){
+        document.getElementById('tab-graphs').innerHTML = '<div class="panel"><h2>Sensor history</h2><div class="empty">No readings recorded yet in the active session.</div></div>';
+        return;
+      }
+      function series(key, color, label){
+        return [{label:label, color:color, points: readings.filter(function(r){return r[key]!=null;}).map(function(r){ return {x:r.timestamp, y:r[key]}; })}];
+      }
+      var t0 = readings[0].timestamp, tLast = readings[readings.length-1].timestamp;
+      var html = '<div class="hint" style="margin:-4px 0 14px;">Showing the last ' + readings.length + ' readings: ' +
+        fmtDate(iso(t0)) + ' &rarr; ' + fmtDate(iso(tLast)) + '</div>';
+      html += '<div class="panel"><h2>Soil moisture (%)</h2>' + svgLineChart(series('moisture_pct','#63b3ed','Moisture %'), {yMin:0,yMax:100}) + '</div>';
+      html += '<div class="panel"><h2>Soil &amp; air temperature (&deg;C)</h2>' + svgLineChart(
+        series('soil_temp_c','#f6ad55','Soil temp').concat(series('air_temp_c','#fc8181','Air temp')), {}) + '</div>';
+      html += '<div class="panel"><h2>Humidity (%)</h2>' + svgLineChart(series('humidity_pct','#68d391','Humidity %'), {yMin:0,yMax:100}) + '</div>';
+      html += '<div class="panel"><h2>Electrical conductivity (&micro;S/cm)</h2>' + svgLineChart(series('ec_uscm','#4fd1c5','EC'), {}) + '</div>';
+      document.getElementById('tab-graphs').innerHTML = html;
+    }).catch(function(e){
+      if (e.message !== 'unauthorized') document.getElementById('tab-graphs').innerHTML = '<div class="panel">Failed to load.</div>';
+    });
+  }
+
+  // ---------- Crop Status ----------
+  function loadCropStatus(){
+    document.getElementById('tab-crops').innerHTML = '<div class="loading">Loading crop status&hellip;</div>';
+    api('/api/admin/crop-status').then(function(res){
+      var html = '';
+      if (!res.has_live_reading){
+        html = '<div class="panel"><h2>Crop status</h2><div class="empty">' + esc(res.note || 'No live reading yet.') + '</div></div>';
+        document.getElementById('tab-crops').innerHTML = html;
+        return;
+      }
+      var inputs = res.inputs || {};
+      html += '<div class="panel"><h2>Live conditions used</h2><div class="grid">' +
+        statCard('Moisture', inputs.moisture_pct != null ? inputs.moisture_pct.toFixed(1) + '%' : '&mdash;') +
+        statCard('Soil temp', inputs.soil_temp_c != null ? inputs.soil_temp_c.toFixed(1) + '&deg;C' : '&mdash;') +
+        statCard('Air temp', inputs.air_temp_c != null ? inputs.air_temp_c.toFixed(1) + '&deg;C' : '&mdash;') +
+        statCard('Humidity', inputs.humidity_pct != null ? inputs.humidity_pct.toFixed(1) + '%' : '&mdash;') +
+        statCard('EC', inputs.ec_uscm != null ? inputs.ec_uscm.toFixed(0) + ' &micro;S/cm' : '&mdash;') +
+        '</div><p class="hint" style="margin-top:12px;">Soil pH has no live sensor &mdash; fixed at ' + esc(inputs.assumed_soil_ph) + ' for this scoring.</p></div>';
+
+      var bars = (res.crops || []).filter(function(c){ return c.fitness_0_1 != null; }).map(function(c){
+        var color = c.fitness_0_1 >= 0.7 ? '#68d391' : (c.fitness_0_1 >= 0.4 ? '#f6ad55' : '#fc8181');
+        return {label:c.name, value:c.fitness_0_1, color:color};
+      });
+      html += '<div class="panel"><h2>Agronomic fitness by crop</h2><p class="hint">0&ndash;100%, blending moisture / temp / pH / EC closeness to each crop\'s optimal range against the live reading above.</p>' + svgBarChart(bars, {}) + '</div>';
+
+      var risks = res.disease_risks || [];
+      html += '<div class="panel"><h2>Active disease risk alerts</h2>';
+      if (!risks.length){
+        html += '<div class="empty">No active risk triggers for current air temp / humidity / moisture.</div>';
+      } else {
+        html += '<table><thead><tr><th>Pathogen</th><th>Risk</th><th>Severity</th><th>Action</th></tr></thead><tbody>' +
+          risks.map(function(r){
+            var kind = (r.risk_level && r.risk_level.indexOf('HIGH') >= 0) ? 'bad' : 'warn';
+            return '<tr><td>' + esc(r.pathogen) + '</td><td>' + pill(kind, r.risk_level) + '</td><td>' + esc(r.severity_index) + '</td><td>' + esc(r.action) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      html += '</div>';
+
+      html += '<div class="panel"><h2>Mandi reference prices</h2><table><thead><tr><th>Crop</th><th>Mandi price (&#8377;)</th><th>EC limit</th></tr></thead><tbody>' +
+        (res.crops || []).map(function(c){ return '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.mandi_price) + '</td><td>' + esc(c.ec_limit) + '</td></tr>'; }).join('') +
+        '</tbody></table></div>';
+
+      document.getElementById('tab-crops').innerHTML = html;
+    }).catch(function(e){
+      if (e.message !== 'unauthorized') document.getElementById('tab-crops').innerHTML = '<div class="panel">Failed to load.</div>';
     });
   }
 

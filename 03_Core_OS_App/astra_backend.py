@@ -2473,6 +2473,99 @@ def admin_reset_user_password(user_id, new_password):
     return {"ok": True, "user_id": user_id}
 
 
+def admin_crop_status():
+    # Per-crop live agronomic fitness + active disease risk, computed from the most
+    # recent sensor reading in the one active global session (see admin_data_overview's
+    # note on session scope). Falls back to a clearly-flagged "no live reading yet"
+    # state until the first sensor reading arrives.
+    latest = ACTIVE_SESSION.readings[-1] if ACTIVE_SESSION.readings else None
+    if not latest:
+        return {
+            "has_live_reading": False,
+            "crops": [],
+            "disease_risks": [],
+            "note": "No sensor reading has been recorded yet in the active session.",
+        }
+
+    moisture = latest.get("moisture_pct", 0.0) or 0.0
+    soil_temp = latest.get("soil_temp_c", 25.0) or 25.0
+    air_temp = latest.get("air_temp_c", 25.0) or 25.0
+    humidity = latest.get("humidity_pct", 50.0) or 50.0
+    ec = latest.get("ec_uscm", 0.0) or 0.0
+    assumed_soil_ph = 6.5  # ASTRA has no pH sensor -- this is a fixed assumption, not a live reading
+
+    crops = []
+    for key, info in CROP_AGMARKNET_DATABASE.items():
+        try:
+            fitness = _compute_soil_fitness(info, assumed_soil_ph, ec, moisture, soil_temp)
+        except Exception:
+            fitness = None
+        crops.append({
+            "key": key,
+            "name": info.get("name", key),
+            "fitness_0_1": round(fitness, 3) if fitness is not None else None,
+            "mandi_price": info.get("mandi_price"),
+            "ec_limit": info.get("ec_limit"),
+            "moisture_opt": info.get("moisture_opt"),
+            "temp_opt": info.get("temp_opt"),
+        })
+    crops.sort(key=lambda c: (c["fitness_0_1"] is None, -(c["fitness_0_1"] or 0)))
+
+    try:
+        disease_risks = MicroclimateDiseasePredictor.evaluate_all_disease_risks(air_temp, humidity, moisture)
+    except Exception:
+        disease_risks = []
+
+    return {
+        "has_live_reading": True,
+        "reading_timestamp": latest.get("timestamp"),
+        "inputs": {
+            "moisture_pct": moisture, "soil_temp_c": soil_temp, "air_temp_c": air_temp,
+            "humidity_pct": humidity, "ec_uscm": ec, "assumed_soil_ph": assumed_soil_ph,
+        },
+        "crops": crops,
+        "disease_risks": disease_risks,
+    }
+
+
+def admin_readings_history(limit=200):
+    readings = ACTIVE_SESSION.readings[-limit:] if ACTIVE_SESSION.readings else []
+    return {"ok": True, "count": len(readings), "readings": readings}
+
+
+def admin_update_user(user_id, fields):
+    if not user_id:
+        return {"ok": False, "error": "user_id is required"}
+    allowed = {}
+    if fields.get("email"):
+        allowed["email"] = fields["email"]
+    if fields.get("phone"):
+        allowed["phone"] = fields["phone"]
+    if isinstance(fields.get("user_metadata"), dict):
+        allowed["user_metadata"] = fields["user_metadata"]
+    if fields.get("ban_duration"):
+        # GoTrue takes a duration string ("24h", etc.) or "none" to clear a ban. There is
+        # no separate "permanent ban" flag -- the frontend sends a very long duration
+        # (~100 years) to mean "indefinite" rather than claiming a guarantee this file
+        # can't actually make about Supabase's own semantics.
+        allowed["ban_duration"] = fields["ban_duration"]
+    if not allowed:
+        return {"ok": False, "error": "no recognized fields to update"}
+    status, body = _supabase_admin_request('PUT', f'/auth/v1/admin/users/{user_id}', allowed)
+    if status >= 400:
+        return {"ok": False, "status": status, "error": body}
+    return {"ok": True, "user_id": user_id, "updated_fields": list(allowed.keys())}
+
+
+def admin_delete_user(user_id):
+    if not user_id:
+        return {"ok": False, "error": "user_id is required"}
+    status, body = _supabase_admin_request('DELETE', f'/auth/v1/admin/users/{user_id}')
+    if status >= 400:
+        return {"ok": False, "status": status, "error": body}
+    return {"ok": True, "user_id": user_id, "deleted": True}
+
+
 def admin_data_overview():
     # Everything the single-operator admin portal can honestly show right now,
     # gathered defensively -- one section failing never takes down the others.
@@ -2879,6 +2972,42 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self._set_cors_headers()
                 self.end_headers()
                 self.wfile.write(json.dumps({"ok": True, "message": "IMD refresh started in background"}).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/crop-status':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(admin_crop_status()).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/readings-history':
+                result = admin_readings_history(limit=int(payload.get('limit', 200) or 200))
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/update-user':
+                fields = {k: v for k, v in payload.items() if k not in ('admin_token', 'user_id')}
+                result = admin_update_user(payload.get('user_id'), fields)
+                self.send_response(200 if result.get("ok") else 400)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/delete-user':
+                result = admin_delete_user(payload.get('user_id'))
+                self.send_response(200 if result.get("ok") else 400)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
                 return
 
             # Unknown /api/admin/* path with a valid session -- 404, not the generic fallback.
