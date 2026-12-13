@@ -80,6 +80,7 @@
   <nav class="tabs">
     <button data-tab="overview" class="active">Overview</button>
     <button data-tab="users">Users &amp; Access</button>
+    <button data-tab="activity">Activity Log</button>
     <button data-tab="graphs">Graphs</button>
     <button data-tab="crops">Crop Status</button>
     <button data-tab="session">Session Data</button>
@@ -89,6 +90,7 @@
 
   <div id="tab-overview" class="tab-content"></div>
   <div id="tab-users" class="tab-content" style="display:none"></div>
+  <div id="tab-activity" class="tab-content" style="display:none"></div>
   <div id="tab-graphs" class="tab-content" style="display:none"></div>
   <div id="tab-crops" class="tab-content" style="display:none"></div>
   <div id="tab-session" class="tab-content" style="display:none"></div>
@@ -178,6 +180,7 @@
       var name = btn.getAttribute('data-tab');
       document.getElementById('tab-' + name).style.display = 'block';
       if (name === 'users') loadUsers();
+      if (name === 'activity') loadActivityLog();
       if (name === 'graphs') loadGraphs();
       if (name === 'crops') loadCropStatus();
       if (name === 'session' || name === 'market' || name === 'models') renderFromOverview(name);
@@ -365,6 +368,27 @@
       if (e.message !== 'unauthorized'){
         document.getElementById('tab-users').innerHTML = '<div class="panel">Failed to load users.</div>';
       }
+    });
+  }
+
+  // ---------- Activity Log ----------
+  function loadActivityLog(){
+    document.getElementById('tab-activity').innerHTML = '<div class="loading">Loading activity log&hellip;</div>';
+    api('/api/admin/activity-log', {limit:200}).then(function(res){
+      var html = '<div class="note">' + esc(res.note || 'Raw request log, not yet per-user.') + '</div>';
+      html += '<div class="panel"><h2>Recent backend requests</h2><p class="hint">' + res.count + ' most recent (newest first).</p>';
+      if (!res.entries || !res.entries.length){
+        html += '<div class="empty">No requests logged yet.</div>';
+      } else {
+        html += '<table><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Client IP</th></tr></thead><tbody>' +
+          res.entries.map(function(e){
+            return '<tr><td>' + fmtDate(iso(e.ts)) + '</td><td>' + esc(e.method) + '</td><td><code>' + esc(e.path) + '</code></td><td>' + esc(e.ip) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+      }
+      html += '</div>';
+      document.getElementById('tab-activity').innerHTML = html;
+    }).catch(function(e){
+      if (e.message !== 'unauthorized') document.getElementById('tab-activity').innerHTML = '<div class="panel">Failed to load.</div>';
     });
   }
 

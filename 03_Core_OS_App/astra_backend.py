@@ -2566,6 +2566,40 @@ def admin_delete_user(user_id):
     return {"ok": True, "user_id": user_id, "deleted": True}
 
 
+REQUEST_LOG = deque(maxlen=500)
+REQUEST_LOG_LOCK = threading.Lock()
+
+
+def _log_request(method, path, client_ip):
+    # Every request that actually hits this backend, oldest evicted past 500 entries.
+    # This is NOT yet per-user: the Android app sends no Authorization header, no
+    # user_id and no email with any of its API calls today (checked against
+    # BackendApiClient.kt directly -- zero matches), so this log can show WHAT was
+    # hit and WHEN and from WHICH IP, but not WHO (which signed-in farmer) did it.
+    # Real per-user attribution needs the app itself to start sending something that
+    # identifies the signed-in user with each call -- an Android change, not a
+    # Render/backend-only one.
+    try:
+        with REQUEST_LOG_LOCK:
+            REQUEST_LOG.append({"ts": time.time(), "method": method, "path": path, "ip": client_ip})
+    except Exception:
+        pass
+
+
+def admin_activity_log(limit=200):
+    with REQUEST_LOG_LOCK:
+        entries = list(REQUEST_LOG)[-limit:]
+    entries.reverse()
+    return {
+        "ok": True,
+        "count": len(entries),
+        "entries": entries,
+        "note": "Raw request log (method, path, IP, time) for every call that reaches this "
+                "backend. Not yet attributable to a specific signed-in user -- the app "
+                "doesn't send any user identifier with its API calls today.",
+    }
+
+
 def admin_data_overview():
     # Everything the single-operator admin portal can honestly show right now,
     # gathered defensively -- one section failing never takes down the others.
@@ -2679,6 +2713,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        _log_request('GET', path, self.client_address[0] if self.client_address else None)
         # -- Super Admin Portal page: a plain static page, not linked from anywhere a
         # consumer or staff user would find it. All of its actual admin API calls are
         # gated by the admin secret/session logic in MODULE 7C above -- this route only
@@ -2901,6 +2936,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             payload = {}
 
         parsed_path = urllib.parse.urlparse(self.path).path
+        _log_request('POST', parsed_path, self.client_address[0] if self.client_address else None)
         # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
         # Every /api/admin/* route is POST-only (login included) and, except login
         # itself, requires a valid admin session token in either the 'X-Admin-Token'
@@ -3004,6 +3040,15 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             if parsed_path == '/api/admin/delete-user':
                 result = admin_delete_user(payload.get('user_id'))
                 self.send_response(200 if result.get("ok") else 400)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/activity-log':
+                result = admin_activity_log(limit=int(payload.get('limit', 200) or 200))
+                self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self._set_cors_headers()
                 self.end_headers()
