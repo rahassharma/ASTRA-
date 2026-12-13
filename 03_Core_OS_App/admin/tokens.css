@@ -1,0 +1,153 @@
+/* Fieldnote design tokens v1.3 — semantic roles, modes, and foundations.
+   Load before components.css. Theme/accent attrs can be on html or a scoped app root. */
+:root {
+  color-scheme: light;
+
+  /* Primitive palette */
+  --palette-paper: #F9F8F6;
+  --palette-white: #FFFFFF;
+  --palette-ink: #171614;
+  --palette-stone-100: #F2EFEA;
+  --palette-stone-200: #E6E2DA;
+  --palette-stone-300: #D2CCC1;
+  --palette-stone-600: #8C867C;
+  --palette-stone-800: #5E5A53;
+  --palette-clay-100: #F7E8E3;
+  --palette-clay-600: #C04B2D;
+  --palette-clay-700: #A53D22;
+
+  /* Semantic surface/text/border roles */
+  --bg: var(--palette-paper);
+  --surface: var(--palette-white);
+  --surface-subtle: var(--palette-stone-100);
+  --surface-raised: #FFFFFF;
+  --border: var(--palette-stone-200);
+  --border-strong: var(--palette-stone-300);
+  --text: var(--palette-ink);
+  --text-secondary: var(--palette-stone-800);
+  --text-muted: var(--palette-stone-600);
+  --accent: var(--palette-clay-600);
+  --accent-hover: var(--palette-clay-700);
+  --accent-soft: var(--palette-clay-100);
+  --focus-ring: #2552B0;
+
+  /* Feedback roles: always pair semantic color with text/icon */
+  --success: #276747;
+  --success-soft: #E7F2EA;
+  --warning: #805509;
+  --warning-soft: #F8EFD9;
+  --danger: #B33A2E;
+  --danger-soft: #F9E8E5;
+  --info: #2D5C91;
+  --info-soft: #E8F0F8;
+
+  /* Data visualization palette: stable series colors, separate from status colors */
+  --chart-panel: #171D1A;
+  --chart-surface: #1D2521;
+  --chart-grid: #2B3530;
+  --chart-label: #99A69F;
+  --chart-forest: #4CC78E;
+  --chart-clay: #E58A70;
+  --chart-cobalt: #83A8FF;
+  --chart-ochre: #E9BB65;
+
+  /* Typography */
+  --font-serif: Georgia, 'Times New Roman', serif;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, monospace;
+  --text-2xs: .6875rem;
+  --text-xs: .75rem;
+  --text-sm: .875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 2rem;
+  --text-4xl: 2.75rem;
+  --text-display: clamp(3.375rem, 7.2vw, 5.5rem);
+  --leading-tight: 1.08;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.75;
+  --tracking-tight: -.035em;
+  --tracking-label: .13em;
+
+  /* Spacing: 4px base; favor even-numbered rhythm */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-18: 72px;
+  --space-24: 96px;
+
+  /* Shape, elevation, and motion */
+  --border-width: 1px;
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-card: 20px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+  --shadow-soft: 0 22px 60px -36px rgba(25, 22, 18, .32);
+  --shadow-popover: 0 18px 50px -24px rgba(25, 22, 18, .28);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --duration-fast: 140ms;
+  --duration-normal: 220ms;
+  --duration-slow: 420ms;
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-overlay: 50;
+  --z-dialog: 60;
+  --z-toast: 70;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121110;
+  --surface: #1A1917;
+  --surface-subtle: #23211E;
+  --surface-raised: #292723;
+  --border: #2C2925;
+  --border-strong: #3E3A34;
+  --text: #F4F2EE;
+  --text-secondary: #B0AAA0;
+  --text-muted: #A29B91;
+  --accent: #E26B4B;
+  --accent-hover: #EE7E60;
+  --accent-soft: rgba(226,107,75,.16);
+  --focus-ring: #82A8F6;
+  --success: #8FD0A7; --success-soft: rgba(91,167,116,.17);
+  --warning: #F0C36A; --warning-soft: rgba(204,154,54,.18);
+  --danger: #FF958A; --danger-soft: rgba(194,75,63,.18);
+  --info: #91B9EB; --info-soft: rgba(66,119,177,.2);
+  --shadow-soft: 0 22px 60px -36px rgba(0,0,0,.8);
+  --shadow-popover: 0 18px 50px -24px rgba(0,0,0,.72);
+}
+[data-accent="terracotta"] { --accent:#C04B2D; --accent-hover:#A53D22; --accent-soft:#F7E8E3; }
+[data-theme="dark"][data-accent="terracotta"] { --accent:#E26B4B; --accent-hover:#EE7E60; --accent-soft:rgba(226,107,75,.16); }
+[data-accent="forest"] { --accent:#265C4B; --accent-hover:#1D493B; --accent-soft:#E3EFEA; }
+[data-theme="dark"][data-accent="forest"] { --accent:#52A58A; --accent-hover:#65BA9E; --accent-soft:rgba(82,165,138,.16); }
+[data-accent="cobalt"] { --accent:#2552B0; --accent-hover:#1C418E; --accent-soft:#E4ECFB; }
+[data-theme="dark"][data-accent="cobalt"] { --accent:#6894F2; --accent-hover:#82A8F6; --accent-soft:rgba(104,148,242,.16); }
+[data-accent="ochre"] { --accent:#A56A1B; --accent-hover:#885614; --accent-soft:#F6ECD9; }
+[data-theme="dark"][data-accent="ochre"] { --accent:#DFA24B; --accent-hover:#EBB566; --accent-soft:rgba(223,162,75,.16); }
+
+/* Optional baseline. Use semantic HTML and keep visible focus indicators. */
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+h1, h2, h3, .display { font-family: var(--font-serif); font-weight: 400; letter-spacing: var(--tracking-tight); }
+code, pre, .meta { font-family: var(--font-mono); }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+::selection { background: var(--accent-soft); color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

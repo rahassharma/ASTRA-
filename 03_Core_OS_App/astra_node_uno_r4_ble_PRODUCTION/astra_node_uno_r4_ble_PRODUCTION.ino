@@ -386,8 +386,8 @@ bool lightMeterInitialized = false;
 // CALIBRATION
 // ============================================================================
 
-const int MOISTURE_AIR_RAW = 10400;   // 14-bit scale (650 << 4): dry-air raw ADC baseline
-const int MOISTURE_WATER_RAW = 4800;  // 14-bit scale (300 << 4): fully-wet raw ADC baseline
+const int MOISTURE_AIR_RAW = 16288;   // 14-bit scale (1018 << 4): dry-air raw ADC baseline
+const int MOISTURE_WATER_RAW = 7680;  // 14-bit scale (480 << 4): fully-wet raw ADC baseline
 
 // UNO R4 (Renesas RA4M1) supports a native 14-bit ADC via analogReadResolution(14),
 // four times the resolution of the classic AVR default (10-bit / 0-1023). AR_DEFAULT on
@@ -431,8 +431,10 @@ float execute_EKF(float raw_measurement) {
 // SENSOR READING
 // ============================================================================
 
+int lastMoistureADC = 0;
 float readRawMoisturePercent() {
   int rawADC = analogRead(PIN_SOIL_MOISTURE);
+  lastMoistureADC = rawADC;
   float percent = (float)(MOISTURE_AIR_RAW - rawADC) /
                   (float)(MOISTURE_AIR_RAW - MOISTURE_WATER_RAW) * 100.0f;
   return constrain(percent, 0.0f, 100.0f);
@@ -448,8 +450,10 @@ float readRawMoisturePercent() {
 // pin itself is actually moving with real conductivity changes (soil vs air vs a direct
 // short across the probe leads) or is stuck/floating regardless of what's at the probe
 // tip. Remove this print once the EC hardware path is confirmed working end to end.
+int lastEcADC = 0;
 float readEC(float currentSoilTemp) {
   int rawADC = analogRead(PIN_EC);
+  lastEcADC = rawADC;
   float voltage = (float)rawADC * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
   Serial.print("[EC-DEBUG] rawADC=");
   Serial.print(rawADC);
@@ -617,7 +621,81 @@ void connectWiFiIfEnabled() {
 // on the UNO R4's WiFiS3 core should validate Render's certificate against its bundled
 // root CA store, but this hasn't been run against real hardware here -- the very first
 // thing to test after flashing is whether client.connect() below actually succeeds.
-void pushReadingOverWiFi(const SoilReading &reading) {
+// Enrolled boards use the isolated fleet endpoint, never the shared analysis session.
+// Diagnostic updates affect reporting only, not sampling or relay behaviour.
+#if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
+#define ASTRA_FLEET_NODE
+#define ASTRA_LOG_ID ASTRA_DEVICE_ID
+#ifndef ASTRA_FIRMWARE_VERSION
+#define ASTRA_FIRMWARE_VERSION "2.0.0-09"
+#endif
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+// Only the configured Core host may deliver a server-verified, device-specific
+// .ota file. Do not accept URLs from manifests, or update during irrigation.
+#include <OTAUpdate.h>
+String pendingTicket;
+bool otaFailed = false;
+
+void applyPendingRelease(bool phoneConnected) {
+  if (!pendingTicket.length()) return;
+  String ticket = pendingTicket;
+  pendingTicket = "";
+  if (relayState || phoneConnected || ticket.length() != 64) return;
+  for (size_t i = 0; i < ticket.length(); ++i) {
+    if (!isxdigit(ticket[i])) return;
+  }
+  String url = String("https://") + BACKEND_HOST + "/api/fleet/release/" + ticket;
+  OTAUpdate ota;
+  otaFailed = true;
+  if (ota.begin("/update.bin") != OTAUpdate::OTA_ERROR_NONE) return;
+  if (ota.setCACert(ASTRA_ROOT_CA) != OTAUpdate::OTA_ERROR_NONE) return;
+  if (ota.download(url.c_str(), "/update.bin") <= 0) return;
+  if (ota.verify() != OTAUpdate::OTA_ERROR_NONE) return;
+  if (ota.update("/update.bin") == OTAUpdate::OTA_ERROR_NONE) otaFailed = false;
+}
+#endif
+bool extendedDiagnostics = false;
+String lastFleetOffer;
+
+void readFleetOffer(WiFiSSLClient &client) {
+  client.setTimeout(1500);
+  const unsigned long started = millis();
+  while (millis() - started < 3000) {
+    String header = client.readStringUntil('\n');
+    if (header.length() == 0) return;
+    if (header == "\r") break;
+  }
+  StaticJsonDocument<1024> offer;
+  if (deserializeJson(offer, client)) return;
+  const char *id = offer["id"] | "";
+  if (!*id) return;
+  const char *kind = offer["kind"] | "";
+  const char *target = offer["target"] | "";
+  if (strcmp(kind, "Diagnostics") == 0) {
+    if (strcmp(target, "Standard") && strcmp(target, "Extended")) return;
+    extendedDiagnostics = strcmp(target, "Extended") == 0;
+    Serial.print("[FLEET] Diagnostics: "); Serial.println(target);
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  } else if (strcmp(kind, "OTA") == 0) {
+    pendingTicket = offer["ticket"] | "";
+    otaFailed = false;
+#endif
+  } else if (strcmp(kind, "Firmware") == 0) {
+    // No arbitrary remote flash. A technician verifies and installs the release via USB.
+    Serial.print("[FLEET] Firmware available: "); Serial.println(target);
+    Serial.print("[FLEET] URL: "); Serial.println(offer["url"] | "");
+    Serial.print("[FLEET] SHA256: "); Serial.println(offer["digest"] | "");
+  } else return;
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  if (strcmp(kind, "OTA")) otaFailed = false;
+#endif
+  lastFleetOffer = id;
+}
+#else
+#define ASTRA_LOG_ID "ASTRA-UNO-R4-01"
+#endif
+
+void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool soilOK, bool airOK, bool humidityOK, bool luxOK) {
   if (!ENABLE_WIFI_LOGGING) return;
 
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
@@ -629,7 +707,47 @@ void pushReadingOverWiFi(const SoilReading &reading) {
     }
   }
 
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<1280> doc;
+#ifdef ASTRA_FLEET_NODE
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  doc["ota"] = true;
+  if (otaFailed) doc["failed"] = true;
+#endif
+  doc["device"] = ASTRA_DEVICE_ID;
+  doc["firmware"] = ASTRA_FIRMWARE_VERSION;
+  doc["mode"] = phoneConnected ? "BLE connected" : (profileValid ? "Autonomous" : "Unconfigured");
+  doc["rssi"] = WiFi.RSSI();
+  doc["uptime_s"] = millis() / 1000UL;
+  doc["profile"] = profileValid;
+  doc["relay"] = relayState;
+  doc["soil_ok"] = soilOK;
+  doc["air_ok"] = airOK;
+  doc["humidity_ok"] = humidityOK;
+  doc["light_ok"] = luxOK;
+  doc["ble_ready"] = bleInitialized;
+  doc["ble_connected"] = phoneConnected;
+  doc["adc_dry"] = MOISTURE_AIR_RAW;
+  doc["adc_wet"] = MOISTURE_WATER_RAW;
+  doc["adc_raw"] = lastMoistureADC;
+  doc["ec_adc"] = lastEcADC;
+  doc["ec_v"] = lastEcADC * (ADC_REF_VOLTAGE / ADC_MAX_VALUE);
+  doc["snapshot_ms"] = SAMPLE_INTERVAL_MS;
+  doc["ble_ms"] = LIVE_PUSH_INTERVAL_MS;
+  doc["relay_limit_s"] = RELAY_MAX_ON_MS / 1000UL;
+  doc["relay_elapsed_s"] = relayState ? (millis() - relayOnSince) / 1000UL : 0;
+  doc["buffer_max"] = MAX_BUFFER_SIZE;
+  if (profileValid) {
+    doc["crop_id"] = activeProfile.cropId;
+    doc["vwc_low"] = activeProfile.moistureLow;
+    doc["vwc_high"] = activeProfile.moistureHigh;
+    doc["ec_limit"] = activeProfile.ecThreshold;
+    doc["temp_low"] = activeProfile.tempLow;
+    doc["temp_high"] = activeProfile.tempHigh;
+  }
+  doc["diagnostics"] = extendedDiagnostics ? "Extended" : "Standard";
+  if (extendedDiagnostics) doc["buffer"] = bufferCount;
+  if (lastFleetOffer.length()) doc["ack"] = lastFleetOffer;
+#endif
   doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
   doc["soil_temp_c"] = serialized(String(reading.soil_temp_c, 2));
   doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
@@ -650,7 +768,13 @@ void pushReadingOverWiFi(const SoilReading &reading) {
     return;
   }
 
+#ifdef ASTRA_FLEET_NODE
+  client.println("POST /api/fleet/check-in HTTP/1.0");
+  client.print("X-Device-Token: ");
+  client.println(ASTRA_DEVICE_TOKEN);
+#else
   client.println("POST /api/sensor-reading HTTP/1.1");
+#endif
   client.print("Host: ");
   client.println(BACKEND_HOST);
   client.println("Content-Type: application/json");
@@ -660,16 +784,18 @@ void pushReadingOverWiFi(const SoilReading &reading) {
   client.println();
   client.print(body);
 
-  // Read just enough of the response to log success/failure, then release the socket --
-  // the response body itself isn't needed, only the HTTP status line.
+  // A managed node also receives its pending manifest on this connection.
   unsigned long waitStart = millis();
   while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
     delay(10);
   }
   String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
+#ifdef ASTRA_FLEET_NODE
+  if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
+#endif
   client.stop();
 
-  Serial.print("[WIFI] Snapshot pushed to /api/sensor-reading -> ");
+  Serial.print("[WIFI] Snapshot response -> ");
   Serial.println(statusLine);
 }
 
@@ -690,7 +816,8 @@ void pushReadingToFirebase(const SoilReading &reading) {
     return;
   }
 
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<384> doc;
+  doc["node_id"] = ASTRA_LOG_ID;
   doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
   doc["soil_temp_c"] = serialized(String(reading.soil_temp_c, 2));
   doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
@@ -749,7 +876,7 @@ void pushDecisionToFirebase(bool pumpOn, const char* reason) {
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
 
   StaticJsonDocument<256> doc;
-  doc["node_id"] = "ASTRA-UNO-R4-01";
+  doc["node_id"] = ASTRA_LOG_ID;
   doc["source"] = "firmware";
   doc["action"] = pumpOn ? "pump_on" : "pump_off";
   doc["reason"] = reason;
@@ -822,7 +949,7 @@ void pushSerialLogToFirebase(const String &line, const char* tag) {
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
 
   StaticJsonDocument<384> doc;
-  doc["node_id"] = "ASTRA-UNO-R4-01";
+  doc["node_id"] = ASTRA_LOG_ID;
   doc["tag"] = tag;  // "profile" (crop-profile sync) or "autonomy" (offline-autonomy decision)
   doc["line"] = line;
   JsonObject sv = doc.createNestedObject("timestamp");
@@ -851,11 +978,7 @@ void pushSerialLogToFirebase(const String &line, const char* tag) {
   while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
     delay(10);
   }
-  String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
   client.stop();
-
-  Serial.print("[FIREBASE] Serial log line pushed -> ");
-  Serial.println(statusLine);
 }
 
 // ============================================================================
@@ -892,7 +1015,8 @@ void queryBackendDecisionAndLog(const SoilReading &reading) {
     return;  // pushReadingOverWiFi() already tried a reconnect for this same snapshot
   }
 
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<384> doc;
+  doc["node_id"] = ASTRA_LOG_ID;
   doc["moisture_pct"] = serialized(String(reading.vwc_percent, 2));
   doc["air_temp_c"] = serialized(String(reading.air_temp_c, 2));
   if (profileValid) {
@@ -968,7 +1092,7 @@ void queryBackendDecisionAndLog(const SoilReading &reading) {
   }
 
   StaticJsonDocument<256> logDoc;
-  logDoc["node_id"] = "ASTRA-UNO-R4-01";
+  logDoc["node_id"] = ASTRA_LOG_ID;
   logDoc["source"] = "backend_wifi";
   logDoc["action"] = shouldWater ? "pump_on" : "pump_off";
   logDoc["reason"] = decisionReason;
@@ -1199,12 +1323,14 @@ void loop() {
 
     float airTemp = dht.readTemperature();
     float humidity = dht.readHumidity();
+    const bool airOK = !isnan(airTemp), humidityOK = !isnan(humidity);
     if (isnan(airTemp)) airTemp = 28.4f;
     if (isnan(humidity)) humidity = 62.0f;
 
     float ec = readEC(soilTemp);
     float lightLux = lightMeterInitialized ? lightMeter.readLightLevel() : 0.0f;
-    if (lightLux < 0.0f) lightLux = 0.0f;
+    const bool luxOK = lightMeterInitialized && lightLux >= 0.0f;
+    if (!luxOK) lightLux = 0.0f;
     if (snapSoilTempFallback) {
       Serial.println("[WARN] Snapshot soil_temp is a FALLBACK default (22.5C) -- DS18B20 not detected on D2");
     }
@@ -1223,12 +1349,15 @@ void loop() {
     };
 
     addToBuffer(reading);
-    pushReadingOverWiFi(reading);        // optional -- no-op unless ENABLE_WIFI_LOGGING is true
+    pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);        // optional -- no-op unless ENABLE_WIFI_LOGGING is true
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+    applyPendingRelease(phoneConnected);
+#endif
     pushReadingToFirebase(reading);      // the durable copy Remote Monitor actually reads from
     queryBackendDecisionAndLog(reading); // optional -- no-op unless ENABLE_BACKEND_DECISION_VALIDATION is true
 
     // Build JSON for snapshot
-    Serial.print("{\"node_id\":\"ASTRA-UNO-R4-01\",");
+    Serial.print("{\"node_id\":\"" ASTRA_LOG_ID "\",");
     Serial.print("\"timestamp_unix\":");
     Serial.print(reading.timestamp_unix);
     Serial.print(",\"ekf_moisture\":");

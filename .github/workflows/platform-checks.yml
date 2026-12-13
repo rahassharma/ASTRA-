@@ -1,0 +1,73 @@
+name: ASTRA platform checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '03_Core_OS_App/**'
+      - 'app/**'
+      - '.github/workflows/platform-checks.yml'
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: 03_Core_OS_App
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest test_admin test_fleet test_live
+      - run: node --check admin/panel.js && node --check admin/fleet.js
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+      - name: Build Android client
+        shell: bash
+        run: |
+          gradle -p app :app:assembleDebug 2>&1 | tee /tmp/android-build.log || {
+            grep -E '(^e: |error:|^> |^Execution failed)' /tmp/android-build.log | head -10 | while read -r msg; do echo "::error::$msg"; done
+            exit 1
+          }
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Compile both managed sketches with test definitions only
+        working-directory: 03_Core_OS_App
+        shell: bash
+        run: |
+          build() {
+            arduino-cli compile "$@" 2>&1 | tee /tmp/board-build.log || {
+              grep -Ei '(error:|undefined reference|overflowed|exceeds available)' /tmp/board-build.log | head -10 | while read -r msg; do echo "::error::$msg"; done
+              exit 1
+            }
+          }
+          arduino-cli core update-index
+          arduino-cli core install arduino:renesas_uno esp32:esp32
+          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 WebSockets
+          for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
+            cat > "$board/arduino_secrets.h" <<'HEADER'
+          #define ASTRA_DEVICE_TOKEN "build-test-only"
+          #define ASTRA_DEVICE_ID "CI-01"
+          #define ASTRA_BACKEND_HOST "test.invalid"
+          #define SECRET_SSID "build-test-only"
+          #define SECRET_PASS "build-test-only"
+          #define ASTRA_ROOT_CA "build-test-only"
+          #define ASTRA_ENABLE_OTA 1
+          HEADER
+          done
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn esp32:esp32:esp32 astra_node

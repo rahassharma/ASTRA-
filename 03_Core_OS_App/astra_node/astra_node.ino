@@ -128,6 +128,126 @@ float readEC(float currentSoilTemp) {
   return ecValue;
 }
 
+// Fleet provisioning is opt-in. The legacy WebSocket stream remains unchanged.
+#if __has_include("arduino_secrets.h")
+#include "arduino_secrets.h"
+#endif
+#if defined(ASTRA_DEVICE_TOKEN) && defined(ASTRA_DEVICE_ID)
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#ifndef ASTRA_FIRMWARE_VERSION
+#define ASTRA_FIRMWARE_VERSION "1.0.0"
+#endif
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+#include <esp_ota_ops.h>
+#include <mbedtls/md.h>
+static bool fleetFlashFailed = false;
+
+// Write only the inactive application partition. Both the digest and ESP-IDF
+// image validation must pass before selecting it as the boot partition.
+bool installRelease(const String &ticket, const String &digest) {
+  if (ticket.length() != 64 || digest.length() != 64) return false;
+  for (size_t i = 0; i < 64; ++i) if (!isxdigit(ticket[i])) return false;
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+  if (!slot) return false;
+  WiFiClientSecure tls;
+  tls.setCACert(ASTRA_ROOT_CA);
+  HTTPClient http;
+  if (!http.begin(tls, String("https://" ASTRA_BACKEND_HOST "/api/fleet/release/") + ticket)) return false;
+  if (http.GET() != 200) return false;
+  int remaining = http.getSize();
+  if (remaining <= 0 || (size_t)remaining > slot->size) return false;
+  esp_ota_handle_t handle;
+  if (esp_ota_begin(slot, remaining, &handle) != ESP_OK) return false;
+  mbedtls_md_context_t ctx;
+  mbedtls_md_init(&ctx);
+  bool ok = mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 0) == 0 &&
+            mbedtls_md_starts(&ctx) == 0;
+  uint8_t buffer[1024], hash[32];
+  while (ok && remaining > 0) {
+    size_t count = http.getStream().readBytes(buffer, remaining > 1024 ? 1024 : remaining);
+    ok = count && mbedtls_md_update(&ctx, buffer, count) == 0 && esp_ota_write(handle, buffer, count) == ESP_OK;
+    remaining -= count;
+  }
+  http.end();
+  ok = ok && mbedtls_md_finish(&ctx, hash) == 0;
+  mbedtls_md_free(&ctx);
+  const char hex[] = "0123456789abcdef";
+  for (size_t i = 0; ok && i < 32; ++i) {
+    ok = digest[2*i] == hex[hash[i] >> 4] && digest[2*i+1] == hex[hash[i] & 15];
+  }
+  if (!ok) { esp_ota_abort(handle); return false; }
+  return esp_ota_end(handle) == ESP_OK && esp_ota_set_boot_partition(slot) == ESP_OK;
+}
+#endif
+static bool fleetExtended = false;
+static String fleetAck;
+
+void reportFleet(float moisture, float soil, float air, float humidity, float ec,
+                 bool soilOK, bool airOK) {
+  static unsigned long last = 0;
+  if (WiFi.status() != WL_CONNECTED || (last && millis() - last < 300000UL)) return;
+  last = millis();
+  WiFiClientSecure tls;
+  tls.setCACert(ASTRA_ROOT_CA);
+  HTTPClient http;
+  if (!http.begin(tls, "https://" ASTRA_BACKEND_HOST "/api/fleet/check-in")) return;
+  http.setTimeout(4000);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Token", ASTRA_DEVICE_TOKEN);
+  StaticJsonDocument<768> body;
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  body["ota"] = true;
+  if (fleetFlashFailed) body["failed"] = true;
+#endif
+  body["device"] = ASTRA_DEVICE_ID;
+  body["firmware"] = ASTRA_FIRMWARE_VERSION;
+  body["mode"] = "WebSocket";
+  body["moisture_pct"] = moisture;
+  body["soil_temp_c"] = soil;
+  body["air_temp_c"] = air;
+  body["humidity_pct"] = humidity;
+  body["ec_uscm"] = ec;
+  body["soil_ok"] = soilOK;
+  body["air_ok"] = airOK;
+  body["light_ok"] = false;  // The local lux proxy is not a physical reading.
+  body["rssi"] = WiFi.RSSI();
+  body["uptime_s"] = millis() / 1000UL;
+  body["diagnostics"] = fleetExtended ? "Extended" : "Standard";
+  if (fleetExtended) body["free_heap"] = ESP.getFreeHeap();
+  if (fleetAck.length()) body["ack"] = fleetAck;
+  String payload;
+  serializeJson(body, payload);
+  if (http.POST(payload) == 200) {
+    StaticJsonDocument<1024> offer;
+    if (!deserializeJson(offer, http.getString())) {
+      const char *kind = offer["kind"] | "";
+      const char *target = offer["target"] | "";
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+      if (!strcmp(kind, "OTA")) {
+        fleetAck = offer["id"] | "";
+        http.end();
+        fleetFlashFailed = !installRelease(offer["ticket"] | "", offer["digest"] | "");
+        if (!fleetFlashFailed) ESP.restart();
+        return;
+      }
+      fleetFlashFailed = false;
+#endif
+      if (!strcmp(kind, "Diagnostics")) {
+        fleetExtended = !strcmp(target, "Extended");
+        fleetAck = offer["id"] | "";
+      } else if (!strcmp(kind, "Firmware")) {
+        Serial.print("[FLEET] USB release: "); Serial.println(target);
+        Serial.println(offer["url"] | "");
+        Serial.println(offer["digest"] | "");
+        fleetAck = offer["id"] | "";
+      }
+    }
+  }
+  http.end();
+}
+#endif
+
 void setup() {
   Serial.begin(115200);
   while (!Serial && millis() < 3000)
@@ -180,12 +300,14 @@ void loop() {
 
     soilTempSensor.requestTemperatures();
     float soilTemp = soilTempSensor.getTempCByIndex(0);
-    if (soilTemp == DEVICE_DISCONNECTED_C || soilTemp < -20.0f) {
+    const bool soilOK = soilTemp != DEVICE_DISCONNECTED_C && soilTemp >= -20.0f;
+    if (!soilOK) {
       soilTemp = 22.5f; // Fallback default temperature
     }
 
     float airTemp = dht.readTemperature();
     float humidity = dht.readHumidity();
+    const bool airOK = !isnan(airTemp) && !isnan(humidity);
     if (isnan(airTemp))
       airTemp = 28.4f;
     if (isnan(humidity))
@@ -215,6 +337,9 @@ void loop() {
     serializeJson(doc, jsonString);
     Serial.println(jsonString);
     webSocket.broadcastTXT(jsonString);
+#if defined(ASTRA_DEVICE_TOKEN) && defined(ASTRA_DEVICE_ID)
+    reportFleet(ekfMoisture, soilTemp, airTemp, humidity, ec, soilOK, airOK);
+#endif
   }
 
   // Handle incoming Serial commands (e.g. relay pump toggle / config updates)

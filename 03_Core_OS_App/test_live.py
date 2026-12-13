@@ -1,0 +1,192 @@
+"""Integration tests: real HTTP handler, database and signatures, no cloud writes."""
+
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch, MagicMock
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import astra_backend as api
+from cloud_bridge import research_page
+from fleet import Fleet
+from releases import signed_message, release_path
+
+
+class LiveTests(unittest.TestCase):
+    def setUp(self):
+        self.root = self.enterContext(tempfile.TemporaryDirectory())
+        self.key = Ed25519PrivateKey.generate()
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                ASTRA_OTA_DIR=self.root,
+                ASTRA_OTA_PUBLIC_KEY=self.key.public_key().public_bytes_raw().hex(),
+            )
+        )
+        self.fleet = Fleet(Path(self.root) / "fleet.db")
+        self.enterContext(patch.object(api, "FLEET", self.fleet))
+        self.enterContext(patch.object(api, "_cores", {}))
+        self.enterContext(patch.object(api, "_verified_tokens", {}))
+        self.enterContext(patch.object(api, "ADMIN_SECRET", secrets.token_hex()))
+        self.enterContext(patch.object(api, "ADMIN_SESSIONS", api.AdminSessionManager()))
+        self.enterContext(patch.object(api, "SUPABASE_SERVICE_ROLE_KEY", "fixture"))
+
+        def auth(request, **kwargs):
+            self.assertTrue(request.full_url.endswith("/auth/v1/user"))
+            token = request.get_header("Authorization")
+            if token not in ("Bearer alice", "Bearer bob"):
+                raise TimeoutError()
+            response = MagicMock()
+            response.__enter__.return_value.read.return_value = json.dumps(
+                {"id": token.split()[1]}
+            ).encode()
+            return response
+
+        self.enterContext(patch.object(api.urllib.request, "urlopen", side_effect=auth))
+        server = api.ReusableHTTPServer(("127.0.0.1", 0), api.MasterASTRABackendHandler)
+        self.addCleanup(server.server_close)
+        threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        ).start()
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+        self.admin = {"X-Admin-Token": self.post("admin/login", {"secret": api.ADMIN_SECRET})["token"]}
+        self.alice = {"Authorization": "Bearer alice"}
+        self.bob = {"Authorization": "Bearer bob"}
+
+    def post(self, path, body, headers=None, expected=200):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/" + path, json.dumps(body), headers or {})
+        res = conn.getresponse()
+        content = res.read()
+        conn.close()
+        self.assertEqual(res.status, expected, content)
+        return json.loads(content)
+
+    def download(self, ticket, status):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/api/fleet/release/" + ticket)
+        res = conn.getresponse()
+        content = res.read()
+        conn.close()
+        self.assertEqual(res.status, status)
+        return content
+
+    def enroll(self):
+        self.post("fleet/member", dict(action="sync", name="West"), self.alice)
+        credential = self.post(
+            "admin/fleet", dict(action="enroll", device="node", farm="workflow-alice"), self.admin
+        )["credential"]
+        return {"X-Device-Token": credential}
+
+    def test_core_session_and_engine_isolation(self):
+        self.post("admin/fleet", {}, expected=401)
+        self.post("analysis-start", {"days": 3}, {"Authorization": "Bearer invalid"}, 403)
+        self.post("analysis-start", {"days": 3}, self.alice)
+        self.assertEqual(self.post("analysis-status", {}, self.bob)["status"], "NO_SESSION")
+        reading = dict(moisture_pct=52, air_temp_c=20, soil_temp_c=21, humidity_pct=78)
+        for _ in range(2):
+            self.post("sensor-reading", reading, self.alice)
+        self.assertEqual(self.post("analysis-status", {}, self.alice)["readings_collected"], 1)
+        self.post("watering/override", dict(override="prevent"), self.alice)
+        self.assertEqual(self.post("watering/decision", {}, self.bob)["override_mode"], "auto")
+        self.assertEqual(self.post("watering/decision", {}, self.alice)["override_mode"], "prevent")
+        api._cores.clear()
+        self.assertEqual(self.post("analysis-status", {}, self.alice)["readings_collected"], 1)
+        self.assertEqual(self.post("admin/fleet", {}, self.admin)["sessions"][0]["owner"], "alice")
+
+    def test_production_boundary(self):
+        with patch.dict(os.environ, ASTRA_MANAGED_ONLY="1"):
+            for path in (
+                "analysis-start",
+                "analysis-status",
+                "sensor-reading",
+                "watering/override",
+                "compute-full-advisory",
+            ):
+                self.post(path, {}, expected=403)
+            self.post("analysis-start", dict(days=1), self.alice)
+        self.post("admin/fleet", dict(action="connections"), expected=401)
+        self.post("admin/fleet", dict(action="research"), expected=401)
+
+    def test_owner_visibility(self):
+        self.enroll()
+        inbox = {"action": "inbox", "owner": "alice"}
+        self.assertEqual(self.post("fleet/member", inbox, self.bob)["devices"], [])
+        nodes = self.post("fleet/member", inbox, self.alice)["devices"]
+        self.assertEqual(nodes[0]["id"], "node")
+        self.assertNotIn("credential", nodes[0])
+        self.post("admin/fleet", dict(action="revoke", device="node", reason="retired"), self.admin)
+        self.assertEqual(self.post("fleet/member", inbox, self.alice)["devices"], [])
+
+    def stage(self):
+        path = release_path(self.root, "node", "UNO R4 WiFi", "2.0.1")
+        path.parent.mkdir()
+        path.write_bytes(b"synthetic-test-image")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        Path(str(path) + ".sig").write_bytes(
+            self.key.sign(signed_message("node", "UNO R4 WiFi", "2.0.1", digest))
+        )
+        return path
+
+    def offer(self):
+        self.device = self.enroll()
+        self.check = dict(
+            device="node",
+            ota=True,
+            mode="BLE connected",
+            firmware="2.0.0-09",
+            relay=False,
+            ble_connected=True,
+        )
+        self.post("fleet/check-in", self.check, self.device)
+        rollout = dict(action="update", kind="OTA", devices=["node"], target="2.0.1", confirm="INSTALL")
+        self.post("admin/fleet", rollout, self.admin, 400)
+        self.image = self.stage()
+        self.post("admin/fleet", rollout, self.admin)
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.check.update(ble_connected=False, relay=True)
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.check.update(relay=False)
+        return self.post("fleet/check-in", self.check, self.device)["ticket"]
+
+    def test_signed_delivery(self):
+        ticket = self.offer()
+        self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))
+        self.assertEqual(self.download(ticket, 200), self.image.read_bytes())
+        self.download(ticket, 404)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Received")
+        self.post("fleet/check-in", dict(self.check, firmware="2.0.1"), self.device)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
+
+    def test_tamper_and_revoke(self):
+        ticket = self.offer()
+        original = self.image.read_bytes()
+        self.image.write_bytes(b"changed")
+        self.download(ticket, 404)
+        self.image.write_bytes(original)
+        self.post("admin/fleet", dict(action="revoke", device="node", reason="manual"), self.admin)
+        self.download(ticket, 404)
+
+    def test_cloud_projection(self):
+        with patch("cloud_bridge.firebase_headers", return_value={}), patch(
+            "cloud_bridge.urllib.request.urlopen"
+        ) as get:
+            get.return_value.__enter__.return_value.read.return_value = (
+                b'{"b":{"timestamp":123,"private":"ignored"},"a":{"node_id":"unknown"}}'
+            )
+            data = research_page("https://example.org", size=1)
+            self.assertEqual(data, {"before": "b", "rows": [{"timestamp": 123, "key": "b"}]})
+            self.assertEqual(research_page("https://example.org", before="b")["rows"][0]["key"], "a")
+        self.assertEqual(self.fleet.snapshot()["devices"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
