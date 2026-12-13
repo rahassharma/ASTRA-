@@ -15,6 +15,8 @@ function badge(state) {
     "Applied",
     "Followed",
     "Acknowledged",
+    "Resolved",
+    "Closed",
     "Active",
     "Verified",
   ];
@@ -55,7 +57,9 @@ function platformIntro(f) {
     (d) => deviceStatus(d, f.now) === "Offline",
   ).length;
   const pending = f.jobs.filter((j) => pendingStates.includes(j.status)).length;
-  const open = f.support.filter((t) => t.status === "Requested").length;
+  const open = f.support.filter((t) =>
+    ["Requested", "Open"].includes(t.status),
+  ).length;
   [
     f.directoryError ? "—" : f.users.length,
     f.farms.length,
@@ -69,7 +73,7 @@ function platformIntro(f) {
   $("#report-1").textContent =
     `${pending} pending, ${f.jobs.filter((j) => j.status === "Failed").length} failed. Track each delivery by device and batch.`;
   $("#report-2").textContent =
-    `${open} open requests. Send setup instructions and check acknowledgements.`;
+    `${open} open requests. Review support tickets and send replies.`;
   const svg = $("#intro .device-chart svg");
   // Actual fleet check-in distribution across the last hour, not invented telemetry.
   const bins = Array(12).fill(0);
@@ -329,8 +333,8 @@ async function loadPlatform() {
   const status = (d) => deviceStatus(d, f.now);
   const assist = (user, ticket) =>
     fleetForm(
-      "Setup assistance",
-      `${user ? `<p>${esc(owner(user))}</p>` : accountChoices()}${ticket ? `<p>${esc(ticket.topic)}</p>` : inputField("topic", "Topic", 'maxlength="240"')}<label>Instructions<textarea name="message" rows="5" required maxlength="1000"></textarea></label><p>Delivered to the user’s Setup inbox. Do not ask for passwords or device tokens.</p>`,
+      "Help & support",
+      `${user ? `<p>${esc(owner(user))}</p>` : accountChoices()}${ticket ? `<p>${esc(ticket.topic)}</p>` : inputField("topic", "Topic", 'maxlength="240"')}<label>Instructions<textarea name="message" rows="5" required maxlength="1000"></textarea></label><p>Delivered to the user’s Help & support inbox. Do not ask for passwords or device tokens.</p>`,
       "Send guidance",
       (p) =>
         fleetCall("assist", {
@@ -437,7 +441,7 @@ async function loadPlatform() {
                   `<div class="list-row">${esc(r.name)} · ${f.devices.filter((d) => d.farm === r.id && !d.revoked).length} devices</div>`,
               )
               .join("") || "<p>No farms.</p>"
-          }<div class="cluster">${actionButton("reset", "Reset password")}${actionButton("delete", "Delete account", "danger")}</div>`,
+          }<div class="cluster">${actionButton("reset", "Send recovery email")}${actionButton("delete", "Delete account", "danger")}</div>`,
         );
         popup.querySelectorAll("[data-op]").forEach(
           (b) =>
@@ -687,33 +691,56 @@ async function loadPlatform() {
     });
   if (name === "support")
     table({
-      title: "Setup assistance",
+      title: "Help & support",
       description:
-        "Respond to account setup requests or send instructions to a user’s Setup inbox.",
+        "Reply to users and track each request. Closing a ticket does not remove an account or de-enroll a device.",
       tools: actionButton("assist", "Send guidance", "primary"),
       columns: [
-        "Account",
-        "Request / topic",
-        "Instructions",
+        "Ticket / account",
+        "Category",
+        "Farm / device",
+        "Request",
         "Status",
         "Updated",
-        "Action",
+        "Conversation",
       ],
       rows: f.support,
-      filters: ["Requested", "Sent", "Acknowledged"],
+      filters: [
+        "Open",
+        "In progress",
+        "Resolved",
+        "Closed",
+        "Requested",
+        "Sent",
+        "Acknowledged",
+      ],
       status: (t) => t.status,
-      search: (t) => `${owner(t.owner)} ${t.topic} ${t.message}`,
+      search: (t) =>
+        `${t.id} ${owner(t.owner)} ${t.category} ${farms.get(t.farm)?.name} ${t.device} ${t.topic} ${t.message}`,
       render: (t) => [
-        esc(owner(t.owner)),
+        subtitle(owner(t.owner), t.id),
+        esc(t.category || "Setup assistance"),
+        subtitle(farms.get(t.farm)?.name || "—", t.device || ""),
         `<div class="message">${esc(t.topic)}</div>`,
-        `<div class="message">${esc(t.message)}</div>`,
         badge(t.status),
         when(t.updated),
-        t.status === "Requested"
-          ? actionButton("reply", "Respond")
-          : actionButton("follow", "Follow up"),
+        actionButton(
+          "reply",
+          t.status === "Closed" ? "History" : "View & reply",
+        ),
       ],
-      operate: (op, t) => assist(t?.owner, op === "reply" ? t : null),
+      operate: (op, t) => {
+        if (op === "assist") return assist();
+        const thread = `<p>${esc(owner(t.owner))} · ${esc(t.id)}</p><p>${esc(t.category || "Setup assistance")} · ${esc(t.device || t.farm || "Account")}</p><h3>${esc(t.topic)}</h3><div class="ticket-history">${(t.history || []).map((r) => `<article><strong>${esc(r.author)} · ${esc(r.status)}</strong><div class="meta">${when(r.ts)}</div><p>${esc(r.body)}</p></article>`).join("") || esc(t.message || "")}</div>`;
+        if (t.status === "Closed") return openPanel("Ticket history", thread);
+        fleetForm(
+          "Support ticket",
+          thread +
+            `<label>Reply or resolution note<textarea name="message" rows="4" required maxlength="1500"></textarea></label><label>Next status<select name="status"><option>In progress</option><option>Resolved</option><option>Closed</option><option>Open</option></select></label><p>This sends a message only. Never request credentials.</p>`,
+          "Send reply",
+          (p) => fleetCall("ticket", { ...p, ticket: t.id }),
+        );
+      },
     });
   if (users.error)
     panel.insertAdjacentHTML(
@@ -955,7 +982,7 @@ async function loadConnections() {
   if (signal.aborted) return;
   const check = (title, ok) =>
     `<div class="line board-row"><span>${title}</span>${pill(ok ? "success" : "warning", preview ? "Simulated" : ok ? "Reachable" : "Check configuration")}</div>`;
-  panel.innerHTML = `<div class="grid-2"><article class="tile"><div class="label">01 / ${preview ? "Simulation only" : "Server checks"}</div><h2>Integration status</h2>${check("Supabase · accounts", c.directory)}${check("Supabase · workflows", c.workflow_access)}${check("Firebase · readings", c.readings)}${check("Firebase · decisions", c.decisions)}<p>${c.nodes} authenticated check-ins within 12 minutes (distinct active nodes).</p></article>
+  panel.innerHTML = `<div class="grid-2"><article class="tile"><div class="label">01 / ${preview ? "Simulation only" : "Server checks"}</div><h2>Integration status</h2><p>Read checks only. Write access has not been tested.</p>${check("Supabase · accounts", c.directory)}${check("Supabase · workflows", c.workflow_access)}${check("Firebase · readings", c.readings)}${check("Firebase · decisions", c.decisions)}<p>${c.nodes} authenticated check-ins within 12 minutes (distinct active nodes).</p></article>
  <article class="tile"><div class="label">02 / Core OS &amp; Android</div><h2>Account synchronization</h2><p>${preview ? "Demo data. No connection to production." : c.persistent_path ? "Fleet database path configured. Verify a persistent volume is mounted." : "Local fleet database. Configure a persistent volume before deployment."}</p><p>Last import: ${when(c.workflows.last_success)}. New workflows import every 15 minutes when enabled. Signed-in clients sync directly.</p><p class="error">${esc(c.workflows.error || "")}</p><button class="button button--secondary" id="sync-now">Import missing farms</button></article></div>
  <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Archive records never mark a node online or trigger control actions.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
  <div class="card"><h2>Account analysis sessions</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Owner ID</th><th>Session</th><th>Started</th><th>Samples</th></tr></thead><tbody>${c.sessions.map((r) => `<tr><td>${esc(r.owner)}</td><td>${esc(r.id)}</td><td>${when(r.started)}</td><td>${r.collected} / ${25 * r.days}</td></tr>`).join("") || '<tr><td colspan="4">No signed-in analyses recorded yet.</td></tr>'}</tbody></table></div></div>`;
@@ -1004,4 +1031,146 @@ async function loadConnections() {
   older.onclick = () => load(cursor);
   stream.onchange = latest.onclick = () => load();
   await load();
+}
+// Authenticated snapshots only. Unattributed archive readings must never be
+// counted as a farm, a check-in or an online device.
+function fleetTrend(series, unit, step) {
+  const valid = series.filter((p) => p.mean != null);
+  if (!valid.length)
+    return '<p class="notice">No valid reports in this window.</p>';
+  const low = Math.min(...valid.map((p) => p.mean)),
+    high = Math.max(...valid.map((p) => p.mean));
+  const pad = Math.max((high - low) * 0.15, Math.abs(high) * 0.015, 0.5),
+    min = low - pad,
+    max = high + pad;
+  const x = (i) => 50 + (i * 574) / (series.length - 1),
+    y = (n) => 20 + (181 * (max - n)) / (max - min);
+  const clock = (t) =>
+    new Date(t * 1000).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  let lines = "",
+    dots = "",
+    area = "",
+    group = [];
+  function finish() {
+    if (!group.length) return;
+    const path = "M" + group.map((p) => p.join(" ")).join(" L");
+    lines += path;
+    area += path + ` V201 H${group[0][0]} Z`;
+    group = [];
+  }
+  series.forEach((p, i) => {
+    if (p.mean == null) {
+      finish();
+      return;
+    }
+    group.push([x(i), y(p.mean)]);
+    dots += `<circle cx="${x(i)}" cy="${y(p.mean)}" r="3" fill="var(--accent)" stroke="var(--surface)"><title>${clock(p.time)} · ${p.mean} ${unit} · ${p.count} samples</title></circle>`;
+  });
+  finish();
+  const grid = Array.from(
+    { length: 5 },
+    (_, i) =>
+      `<text x="42" y="${24 + i * 45.25}" text-anchor="end">${+(max - ((max - min) * i) / 4).toFixed(2)}</text><line x1="50" x2="624" y1="${20 + i * 45.25}" y2="${20 + i * 45.25}" stroke="var(--border)"/>`,
+  ).join("");
+  const ticks = series
+    .map((p, i) =>
+      i % Math.ceil(series.length / 5) === 0 || i === series.length - 1
+        ? `<text x="${x(i)}" y="224" text-anchor="middle">${clock(p.time)}</text>`
+        : "",
+    )
+    .join("");
+  return `<svg class="research-plot" viewBox="0 0 650 235" role="img" aria-label="Time series of sensor means from ${low} to ${high} ${unit}"><defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="var(--accent)" stop-opacity=".22"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient></defs>${grid}${ticks}<path d="${area}" fill="url(#wash)"/><path d="${lines}" stroke="var(--accent)" stroke-width="2.4" stroke-linejoin="round" fill="none"/>${dots}</svg><div class="line meta"><span>${step / 60}-minute means · local time</span><span>Low ${low} · High ${high} ${unit}</span></div>`;
+}
+async function loadResearch() {
+  const signal = request.signal,
+    panel = $("#tab-research");
+  const sensor = $("#research-sensor")?.value || "moisture_pct",
+    hours = Number($("#research-hours")?.value || 24),
+    farm = $("#research-farm")?.value || "";
+  const { farms, nodes, series, step, now } = await fleetCall("analytics", {
+    sensor,
+    hours,
+    farm,
+  });
+  if (signal.aborted) return;
+  const [, label, unit] = nodeChannels.find((c) => c[0] === sensor);
+  const names = new Map(farms.map((r) => [r.id, r.name]));
+  const status = (n) => deviceStatus(n, now),
+    online = nodes.filter((n) => status(n) === "Online");
+  const current = online.filter((n) => n[sensor] != null);
+  const avg = (rows) =>
+    rows.length
+      ? +(rows.reduce((sum, n) => sum + n[sensor], 0) / rows.length).toFixed(2)
+      : null;
+  const selected = farms.filter((r) => !farm || farm === r.id);
+  const byFarm = selected
+    .map((r) => ({ ...r, mean: avg(current.filter((n) => n.farm === r.id)) }))
+    .sort((a, b) => (b.mean ?? -Infinity) - (a.mean ?? -Infinity));
+  const max = Math.max(1, ...byFarm.map((r) => Math.abs(r.mean || 0)));
+  const counts = [
+    online.length,
+    nodes.filter((n) => status(n) === "Offline").length,
+    nodes.filter((n) => !n.seen).length,
+  ];
+  const pct = (n) => (100 * n) / (nodes.length || 1),
+    colors = ["var(--accent)", "#d6a65c", "#9a9990"];
+  const options = (opts, sel) =>
+    opts
+      .map(
+        ([k, l]) =>
+          `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(l)}</option>`,
+      )
+      .join("");
+  const samples = series.reduce((s, p) => s + p.count, 0);
+  panel.innerHTML = `<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
+    nodeChannels.map(([k, l]) => [k, l]),
+    sensor,
+  )}</select></label><label>Time window<select id="research-hours">${options(
+    [
+      [1, "Last hour"],
+      [6, "6 hours"],
+      [24, "24 hours"],
+    ],
+    hours,
+  )}</select></label><button class="button button--secondary" data-tab="telemetry">Node telemetry ↗</button></div>
+ <div class="line research-note"><span>${preview ? "Simulated reports" : "Auto-refresh · 60 s"} · Wi-Fi snapshots every 5 min · Online within 12 min</span><button class="link" data-tab="connections">Firebase archive ↗</button></div>
+ <div class="stats">${metric("Farms", selected.length)}${metric("Online devices", `${online.length} / ${nodes.length}`)}${metric("Current mean · " + unit, avg(current) ?? "—")}${metric("Valid samples", samples.toLocaleString())}</div>
+ <div class="research-grid"><article class="tile"><div class="line"><h2>${label}</h2><span class="meta">${unit}</span></div><p>Mean of valid reports · gaps indicate missing data</p>${fleetTrend(series, unit, step)}</article>
+ <article class="tile"><h2>Device connectivity</h2><p>Last authenticated check-in</p><div class="research-pie" style="background:${nodes.length ? `conic-gradient(${colors[0]} 0 ${pct(counts[0])}%, ${colors[1]} 0 ${pct(counts[0] + counts[1])}%, ${colors[2]} 0)` : "var(--border)"}" role="img" aria-label="${counts[0]} online, ${counts[1]} offline, ${counts[2]} awaiting check-in"></div>${["Online", "Offline", "Not yet seen"].map((l, i) => `<div class="line pie-key"><span><i style="background:${colors[i]}"></i>${l}</span><strong>${counts[i]} · ${pct(counts[i]).toFixed(1)}%</strong></div>`).join("")}</article></div>
+ <article class="tile"><div class="line"><h2>Compare farms</h2><span class="meta">${label} · ${unit}</span></div><p>Latest valid reading per online node, averaged by farm. Select a bar to inspect that farm.</p><div class="farm-bars">${byFarm.map((r) => `<button data-farm="${esc(r.id)}"><span>${esc(r.name)}</span><span class="farm-track"><i style="width:${(100 * Math.abs(r.mean || 0)) / max}%"></i></span><strong>${r.mean ?? "—"}</strong></button>`).join("") || "<p>No farms registered.</p>"}</div></article>
+ <article class="tile"><div class="line"><h2>Sensor reports</h2><button id="research-csv" class="smallbtn" ${nodes.length ? "" : "disabled"}>Download reports ↓</button></div><p>Latest values, including offline nodes. Missing and fallback readings are shown as —.</p><div class="data-table-wrap research-rows"><table class="data-table"><thead><tr><th>Farm / node</th><th>Status</th>${nodeChannels.map(([, l, u]) => `<th>${l}<br>${u}</th>`).join("")}<th>Last seen</th></tr></thead><tbody>${nodes.map((n) => `<tr><td>${esc(names.get(n.farm))}<br><button class="link" data-node="${esc(n.id)}">${esc(n.id)} ↗</button></td><td>${badge(status(n))}</td>${nodeChannels.map(([k]) => `<td>${n[k] == null ? "—" : +n[k].toFixed(2)}</td>`).join("")}<td>${when(n.seen)}</td></tr>`).join("") || '<tr><td colspan="9">No enrolled devices.</td></tr>'}</tbody></table></div></article>`;
+  panel.querySelectorAll("select").forEach((s) => (s.onchange = refresh));
+  panel.querySelectorAll("[data-farm]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        $("#research-farm").value = b.dataset.farm;
+        refresh();
+      }),
+  );
+  panel.querySelectorAll("[data-node]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        selectedNode = b.dataset.node;
+        $("#tab-telemetry").replaceChildren();
+        go("telemetry");
+      }),
+  );
+  $("#research-csv").onclick = () =>
+    download(
+      "research",
+      nodes.map((n) => ({ ...n, name: names.get(n.farm), status: status(n) })),
+      [
+        "name",
+        "farm",
+        "id",
+        "status",
+        "mode",
+        "seen",
+        ...nodeChannels.map((c) => c[0]),
+      ],
+    );
 }

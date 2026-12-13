@@ -33,6 +33,57 @@ class FleetTests(unittest.TestCase):
     def job(self):
         return self.fleet.snapshot()["jobs"][0]
 
+    def test_analytics(self):
+        self.fleet.member("bob", dict(action="sync", name="East"))
+        key = self.fleet.admin(dict(action="enroll", farm="workflow-bob", device="two"))["credential"]
+        self.fleet.heartbeat(self.key, dict(self.payload, soil_ok=False, soil_temp_c=25))
+        self.fleet.heartbeat(key, dict(self.payload, device="two", moisture_pct=57.7, soil_temp_c=19))
+        query = dict(action="analytics", sensor="moisture_pct", hours=1)
+        report = self.fleet.admin(query)
+        self.assertEqual(len(report["series"]), 12)
+        self.assertEqual(report["series"][-1]["mean"], 50)
+        self.assertEqual(report["series"][-1]["count"], 2)
+        self.assertNotIn("credential", json.dumps(report))
+        west = self.fleet.admin(dict(query, farm="workflow-alice", sensor="soil_temp_c"))
+        self.assertEqual([r["id"] for r in west["nodes"]], ["one"])
+        self.assertIsNone(west["nodes"][0]["soil_temp_c"])
+        self.assertTrue(all(r["mean"] is None for r in west["series"]))
+        self.fleet.admin(dict(action="revoke", device="two", reason="Retired"))
+        self.assertEqual(self.fleet.admin(query)["series"][-1]["mean"], 42.3)
+        with self.assertRaises(ValueError):
+            self.fleet.admin(dict(query, sensor="credential"))
+
+    def test_ticket_lifecycle(self):
+        req = dict(
+            action="request", topic="Please retire", category="Device de-enrollment", device="one"
+        )
+        with self.assertRaises(ValueError):
+            self.fleet.member("bob", req)
+        with self.assertRaises(PermissionError):
+            self.fleet.member("", dict(action="inbox"))
+        item = self.fleet.member("alice", req)["support"][0]
+        self.assertEqual(item["farm"], "workflow-alice")
+        reply = dict(action="reply", ticket=item["id"], message="More information")
+        with self.assertRaises(ValueError):
+            self.fleet.member("bob", reply)
+        self.assertEqual(self.fleet.member("bob", dict(action="inbox"))["support"], [])
+        for status in ("In progress", "Resolved"):
+            self.fleet.admin(dict(reply, action="ticket", status=status))
+        read = dict(action="read", ticket=item["id"], seq=item["history"][0]["seq"])
+        item = self.fleet.member("alice", read)["support"][0]
+        self.assertTrue(item["unread"])
+        read["seq"] = item["history"][-1]["seq"]
+        self.assertFalse(self.fleet.member("alice", read)["support"][0]["unread"])
+        self.assertEqual(self.fleet.member("alice", reply)["support"][0]["status"], "Open")
+        self.fleet.admin(dict(reply, action="ticket", status="Closed"))
+        with self.assertRaises(ValueError):
+            self.fleet.member("alice", reply)
+        self.assertEqual(
+            [e["status"] for e in self.fleet.snapshot()["support"][0]["history"]],
+            ["Open", "In progress", "Resolved", "Open", "Closed"],
+        )
+        self.fleet.heartbeat(self.key, self.payload)
+
     def test_enrollment_isolation_and_revoke(self):
         other = self.enroll("two")
         self.assertNotIn(self.key, json.dumps(self.fleet.snapshot()))

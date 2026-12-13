@@ -26,6 +26,15 @@ class AdminDataTests(unittest.TestCase):
         self.enterContext(patch.object(backend, '_get_imd_status', return_value={}))
         self.enterContext(patch.object(backend, 'ACTIVE_SESSION', None))
 
+    @patch.object(backend, '_supabase_admin_request')
+    def test_recovery_uses_registered_email(self, request):
+        request.side_effect = [(200, {'email': 'farmer@example.org'}), (200, {})]
+        self.assertTrue(backend.admin_reset_user_password('abc-123')['ok'])
+        request.assert_called_with('POST', '/auth/v1/recover', {'email': 'farmer@example.org'})
+        request.side_effect = [(404, {})]
+        self.assertFalse(backend.admin_reset_user_password('missing')['ok'])
+        self.assertEqual(request.call_count, 3)
+
     def test_no_session(self):
         self.assertEqual(backend.admin_readings_history()['readings'], [])
         self.assertFalse(backend.admin_crop_status()['has_live_reading'])

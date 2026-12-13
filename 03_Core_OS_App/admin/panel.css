@@ -1807,3 +1807,139 @@ button {
     font-size: 11px;
   }
 }
+#tab-research {
+  display: grid;
+  gap: 18px;
+}
+.research-controls {
+  align-items: end;
+  justify-content: flex-start;
+}
+.research-controls label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.research-controls select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.research-note,
+.pie-key,
+.farm-bars button {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.research-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 18px;
+}
+.research-plot {
+  display: block;
+  width: 100%;
+  font: 11px var(--mono);
+  fill: var(--text-muted);
+  margin: 14px 0;
+}
+.research-pie {
+  border-radius: 50%;
+  width: 156px;
+  aspect-ratio: 1;
+  margin: 20px auto;
+}
+.pie-key {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.pie-key i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 10px;
+}
+.farm-bars,
+.research-rows {
+  max-height: 400px;
+  overflow: auto;
+  margin-top: 14px;
+}
+.farm-bars button {
+  display: grid;
+  grid-template-columns: minmax(100px, 24%) 1fr 70px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.farm-bars strong {
+  font: 13px var(--mono);
+  text-align: right;
+}
+.farm-track,
+.farm-track i {
+  display: block;
+  border-radius: 6px;
+  height: 13px;
+  background: var(--accent-soft);
+}
+.farm-track i {
+  background: var(--accent);
+}
+.farm-bars button:hover {
+  color: var(--accent);
+}
+#tab-research .tile {
+  min-width: 0;
+  margin: 0;
+}
+#tab-research .stats {
+  margin: 0;
+}
+@media (max-width: 930px) {
+  .research-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .research-controls label {
+    flex-basis: 40%;
+  }
+  .research-controls label:first-child {
+    flex-basis: 100%;
+  }
+  .research-note {
+    font-size: 11px;
+  }
+  .farm-bars button {
+    gap: 6px;
+    grid-template-columns: 105px 1fr 57px;
+  }
+  .research-plot {
+    font-size: 14px;
+  }
+}
+@media (min-width: 1051px) {
+  #pages {
+    gap: clamp(10px, 1.4vw, 19px);
+  }
+  #app .brand span span {
+    display: none;
+  }
+}
+.ticket-history {
+  max-height: 34vh;
+  overflow: auto;
+}
+.ticket-history article {
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+}
+.ticket-history p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

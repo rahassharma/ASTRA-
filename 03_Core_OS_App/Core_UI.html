@@ -1088,6 +1088,14 @@
         border-radius: 22px;
       }
     }
+    #memberInbox details {display:block;overflow-wrap:anywhere}
+    #memberInbox summary {cursor:pointer;font-weight:700}
+    #memberInbox p {white-space:pre-wrap;margin:10px 0}
+    #memberSetup textarea, #memberSetup select {width:100%;padding:12px;font:inherit;border:1px solid #9996;border-radius:12px;background:transparent;color:inherit}
+    #memberSetup button {margin:6px 6px 6px 0}
+    #memberSetup [hidden], #supportAlert[hidden]{display:none!important}
+    #recoverDialog {color:inherit;width:min(420px,95vw);border:none;border-radius:20px;padding:24px;background:var(--card,#fff)}
+    #recoverDialog::backdrop {background:#122c3866}
   </style>
 </head>
 
@@ -1107,11 +1115,21 @@
         <input id="authPasswordInput" type="password" autocomplete="current-password" placeholder="Password" />
         <p id="authStatusText" class="muted" style="min-height:20px;"></p>
         <button class="btn" id="authSignInBtn" data-i18n="auth.btn.sign_in">Sign In</button>
+        <button class="ghost-btn" id="forgotPassword">Forgot password?</button>
         <button class="ghost-btn" id="authSignUpBtn" data-i18n="auth.btn.sign_up">Create Account</button>
       </div>
     </div>
   </div>
 
+  <dialog id="recoverDialog" aria-labelledby="recoverTitle">
+    <form class="list" id="recoverForm">
+      <h2 id="recoverTitle">Choose a new password</h2>
+      <label>New password<input required type="password" minlength="8" autocomplete="new-password" id="newPassword"></label>
+      <label>Confirm password<input required type="password" minlength="8" autocomplete="new-password" id="confirmPassword"></label>
+      <p id="recoverStatus" role="alert">Use at least eight characters.</p>
+      <button type="submit" class="btn">Update password</button><button type="button" id="cancelRecovery" class="ghost-btn">Cancel</button>
+    </form>
+  </dialog>
   <div class="app">
     <aside class="sidebar glass">
       <div class="brand">
@@ -1146,12 +1164,14 @@
               style="width:40px; height:40px; border-radius:50%; border:none; cursor:pointer; background:var(--dark, #16232f); color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center;">?</button>
             <div class="dropdown-menu hidden" id="accountDropdown" style="right:0; left:auto; min-width:220px;">
               <div style="padding:8px 10px 4px; font-weight:700; word-break:break-all;" id="accountEmailText">-</div>
+              <button class="dropdown-item" id="supportShortcut">Help &amp; support</button>
               <button class="dropdown-item" id="accountLogoutBtn" data-i18n="auth.btn.log_out">Log Out</button>
             </div>
           </div>
         </div>
       </div>
 
+      <button id="supportAlert" class="ghost-btn" hidden aria-live="polite"></button>
       <section class="page" id="page-startup">
         <div class="hero">
           <div class="hero-grid">
@@ -1207,12 +1227,7 @@
       </section>
 
       <section class="page" id="page-setup">
-        <div class="card" id="memberSetup" hidden>
-          <div class="section-head"><h3>Setup assistance</h3><button id="memberRefresh" class="btn secondary">Refresh inbox</button></div>
-          <form id="memberRequest"><input required id="memberTopic" maxlength="240" aria-label="Setup question" placeholder="What do you need help setting up? Do not include passwords."><button class="btn primary">Request help</button></form>
-          <p role="status" id="memberNotice"></p><div class="list" id="memberInbox"></div>
-          <h3>My enrolled devices</h3><p>Last Wi-Fi reports, not a local Bluetooth connection.</p><div class="list" id="memberDevices"></div>
-        </div>
+        <button class="ghost-btn" id="setupHelp">Request assistance or track a ticket ↗</button>
         <div class="card">
           <div class="page-title">
             <div>
@@ -1753,6 +1768,22 @@
       </section>
 
       <section class="page" id="page-help">
+        <div class="card" id="memberSetup" hidden>
+          <div class="section-head"><h3>Help &amp; support</h3><button id="memberRefresh" class="btn secondary">Refresh inbox</button></div>
+          <form id="memberRequest" class="list">
+            <label>Request type<select id="memberCategory"><option>Setup assistance</option><option>Sensor malfunction</option><option>Connectivity</option><option>Firmware</option><option>Device replacement</option><option>Device de-enrollment</option><option>Account deletion</option><option>Other</option></select></label>
+            <label>Farm<select id="memberFarm"><option value="">Account only</option></select></label>
+            <label>Device<select id="memberNode"><option value="">No device selected</option></select></label>
+            <input required id="memberTopic" maxlength="240" aria-label="Subject" placeholder="Subject">
+            <textarea rows="3" id="memberBody" maxlength="1500" placeholder="Details (optional). Never include passwords or recovery codes."></textarea>
+            <p>Requests are reviewed by support. Sending a ticket never removes an account or device.</p>
+            <button class="btn primary">Submit ticket</button>
+          </form>
+          <h3>My tickets</h3>
+          <p role="status" id="memberNotice"></p><div class="list" id="memberInbox"></div>
+          <h3>My enrolled devices</h3><p>Last Wi-Fi reports, not a local Bluetooth connection.</p><div class="list" id="memberDevices"></div>
+        </div>
+
         <header>
           <h2 data-i18n="help.title">Help & Support</h2>
           <p data-i18n="help.subtitle">A dedicated help page with a proper visual manual, frequently asked questions and support contact.</p>
@@ -2581,6 +2612,75 @@ const crops = {
     const SUPABASE_URL = 'https://bwempleyqjylhkcxjqfv.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_4LQ44yN5qMORxVc6T97_iw_c2qGLc-u';
 
+    // Supabase's standard recovery template redirects to the Core site with
+    // a short-lived fragment. Keep recovery credentials out of saved app state.
+    (() => {
+      const params = new URLSearchParams(location.hash.slice(1));
+      const dialog = el('recoverDialog'),
+        form = el('recoverForm');
+      let token = params.get('type') === 'recovery' ? params.get('access_token') : null;
+      if (params.get('type') === 'recovery' || params.has('error_code')) {
+        history.replaceState(null, '', location.pathname + location.search);
+        if (token) dialog.showModal();
+        else setAuthStatus('Invalid or expired recovery link. Request another email.');
+      }
+      dialog.onclose = () => {
+        token = null;
+        form.reset();
+      };
+      el('cancelRecovery').onclick = () => dialog.close();
+      el('forgotPassword').onclick = async (e) => {
+        const email = el('authEmailInput');
+        if (!email.value.trim() || !email.checkValidity()) {
+          email.focus();
+          setAuthStatus('Enter your account email first.');
+          return;
+        }
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const redirect = encodeURIComponent(location.origin + '/');
+          await supabaseAuthRequest('/auth/v1/recover?redirect_to=' + redirect, { email: email.value.trim() });
+          setAuthStatus('If this address is registered, check your email for a recovery link.');
+        } catch {
+          setAuthStatus('Could not request recovery. Check your connection or try again later.');
+        } finally {
+          btn.disabled = false;
+        }
+      };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const password = el('newPassword').value,
+          status = el('recoverStatus');
+        if (password !== el('confirmPassword').value) {
+          status.textContent = 'Passwords do not match.';
+          return;
+        }
+        const submit = form.querySelector('[type=submit]');
+        submit.disabled = true;
+        try {
+          const res = await fetch(SUPABASE_URL + '/auth/v1/user', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ password }),
+          });
+          if (!res.ok) throw Error();
+          dialog.close();
+          logout();
+          el('authPasswordInput').value = '';
+          setAuthStatus('Password updated. Sign in with your new password.');
+        } catch {
+          status.textContent = 'Password not changed. Check the password requirements or request a fresh link.';
+        } finally {
+          submit.disabled = false;
+        }
+      };
+    })();
+
     function setAuthStatus(msg) {
       const node = el('authStatusText');
       if (node) node.textContent = msg || '';
@@ -2844,10 +2944,7 @@ const crops = {
           openModal(t('modal.choose_crop_first.title', 'Choose a crop first'), t('modal.choose_crop_first.body', 'Select one crop from the recommendation page to enter crop care mode.'));
           return;
         }
-        if (page === 'help' && !state.onboardingComplete) {
-          openModal(t('modal.help_after_onboarding.title', 'Help will open after onboarding'), t('modal.help_after_onboarding.body', 'Finish setup and crop confirmation first, then the sidebar will switch to the main options including Help.'));
-          return;
-        }
+
       }
       if (page === 'recommendations') {
         const btn = document.getElementById('toRecommendationsBtn');
@@ -4744,18 +4841,25 @@ const crops = {
 
     // Only send the signed-in user's farm metadata and displayed decisions. Do not
     // forward the workflow's integration keys or local BLE session to the registry.
-    let memberKey = '', lastFarm = '', lastAdvice = '', syncingFarm = false;
+    let memberKey = '',
+      lastFarm = '',
+      lastAdvice = '',
+      syncingFarm = false;
     let nextMemberSync = 0;
     async function memberCall(action, data = {}) {
       const token = await coreToken();
       if (!token || !state.loggedIn) throw Error('Sign in to use setup assistance.');
       const res = await fetch('/api/fleet/member', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action, ...data })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action, ...data }),
       });
       if (!state.loggedIn || token !== state.integrations.supabaseAccessToken) throw Error('Account changed.');
+      if (res.status === 400) throw Error((await res.json()).error);
       if (!res.ok) throw Error('Cannot sync with ASTRA. Check your connection and sign-in.');
-      return res.json();
+      const result = await res.json();
+      if (!state.loggedIn || token !== state.integrations.supabaseAccessToken) throw Error('Account changed.');
+      return result;
     }
     function memberButton(parent, label, run) {
       const button = document.createElement('button');
@@ -4764,90 +4868,225 @@ const crops = {
       button.textContent = label;
       button.onclick = async () => {
         button.disabled = true;
-        try { await run(); } catch (e) { el('memberNotice').textContent = e.message; button.title = e.message; }
-        finally { button.disabled = false; }
+        try {
+          await run();
+        } catch (e) {
+          el('memberNotice').textContent = e.message;
+          button.title = e.message;
+        } finally {
+          button.disabled = false;
+        }
       };
       parent.append(button);
     }
-    function renderInbox({ support, devices = [], now }) {
+    function renderInbox({ support, devices = [], farms = [], now }) {
       const list = el('memberDevices');
       list.textContent = devices.length ? '' : 'No enrolled devices linked to this account.';
       for (const node of devices) {
-        const item = document.createElement('div'); item.className = 'list-item';
-        const status = !node.seen?'Waiting for first report':now-node.seen<=720?'Online':'Offline';
-        const v = node.vitals;
-        item.textContent = `${node.farm} · ${node.id} · ${status}` + (node.seen ? ` · ${node.mode} · ${new Date(node.seen*1000).toLocaleString()} · Moisture ${v.moisture_pct??'—'}%` : '');
-        list.append(item);
-      }
-      const inbox = el('memberInbox');
-      inbox.replaceChildren();
-      el('memberNotice').textContent = support.length ? '' : 'No setup messages.';
-      for (const ticket of support) {
         const item = document.createElement('div');
         item.className = 'list-item';
-        const message = document.createElement('p');
-        message.style.whiteSpace = 'pre-wrap';
-        message.textContent = `${ticket.topic} · ${ticket.status}\n${ticket.message}`;
-        item.append(message);
-        if (ticket.status === 'Sent') memberButton(item, 'Acknowledge', async () => {
-          renderInbox(await memberCall('acknowledge', { id: ticket.id }));
-        });
+        const status = !node.seen ? 'Waiting for first report' : now - node.seen <= 720 ? 'Online' : 'Offline';
+        const v = node.vitals;
+        item.textContent =
+          `${node.farm} · ${node.id} · ${status}` +
+          (node.seen
+            ? ` · ${node.mode} · ${new Date(node.seen * 1000).toLocaleString()} · Moisture ${v.moisture_pct ?? '—'}%`
+            : '');
+        list.append(item);
+      }
+      const selector = el('memberFarm'),
+        previous = selector.value;
+      selector.replaceChildren(new Option('Account only', ''));
+      for (const f of farms) selector.add(new Option(f.name, f.id));
+      if (farms.some((f) => f.id === previous)) selector.value = previous;
+      selector.onchange = () => {
+        const select = el('memberNode'),
+          chosen = select.value;
+        select.replaceChildren(new Option('No device selected', ''));
+        for (const d of devices)
+          if (!selector.value || d.farm_id === selector.value)
+            select.add(new Option(`${d.id} · ${d.farm}`, d.id));
+        if ([...select.options].some((o) => o.value === chosen)) select.value = chosen;
+      };
+      selector.onchange();
+      const unread = support.filter((t) => t.unread).length;
+      el('supportAlert').hidden = !unread;
+      el('supportAlert').textContent = `Support · ${unread} new ${unread === 1 ? 'reply' : 'replies'}`;
+      const inbox = el('memberInbox');
+      const open = new Set([...inbox.querySelectorAll('details[open]')].map((d) => d.dataset.id));
+      const drafts = new Map([...inbox.querySelectorAll('textarea')].map((d) => [d.dataset.id, d.value]));
+      inbox.replaceChildren();
+      el('memberNotice').textContent = support.length
+        ? `${support.length} tickets · ${unread} unread`
+        : 'No tickets yet.';
+      for (const ticket of support) {
+        const item = document.createElement('details');
+        item.className = 'list-item';
+        item.dataset.id = ticket.id;
+        item.open = open.has(ticket.id);
+        const title = document.createElement('summary');
+        title.textContent = `${ticket.unread ? '● New · ' : ''}${ticket.topic} · ${ticket.status}`;
+        item.append(title);
+        const info = document.createElement('p');
+        info.textContent = [
+          `#${ticket.id}`,
+          ticket.category || 'Setup assistance',
+          farms.find((f) => f.id === ticket.farm)?.name,
+          ticket.device,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        item.append(info);
+        for (const event of ticket.history?.length
+          ? ticket.history
+          : [{ ts: ticket.updated, author: 'Admin', status: ticket.status, body: ticket.message }]) {
+          const line = document.createElement('p');
+          line.textContent = `${event.author} · ${event.status} · ${new Date(event.ts * 1000).toLocaleString()}\n${event.body}`;
+          item.append(line);
+        }
+        if (ticket.unread)
+          memberButton(item, 'Mark read', async () =>
+            renderInbox(await memberCall('read', { ticket: ticket.id, seq: ticket.history.at(-1).seq })),
+          );
+        if (ticket.status === 'Sent')
+          memberButton(item, 'Acknowledge', async () =>
+            renderInbox(await memberCall('acknowledge', { id: ticket.id })),
+          );
+        if (ticket.status !== 'Closed') {
+          const reply = document.createElement('textarea');
+          reply.placeholder = 'Reply to support';
+          reply.maxLength = 1500;
+          reply.dataset.id = ticket.id;
+          reply.value = drafts.get(ticket.id) || '';
+          item.append(reply);
+          memberButton(item, 'Send reply', async () => {
+            if (!reply.value.trim()) {
+              reply.focus();
+              return;
+            }
+            const result = await memberCall('reply', { ticket: ticket.id, message: reply.value.trim() });
+            reply.value = '';
+            renderInbox(result);
+          });
+        }
         inbox.append(item);
       }
     }
     async function syncMember() {
-      const key = state.loggedIn && state.integrations.supabaseAccessToken;
+      const key =
+        state.loggedIn &&
+        state.integrations.supabaseAccessToken &&
+        (state.integrations.supabaseUserId || state.integrations.supabaseAccessToken);
       if (memberKey !== key) {
-        memberKey = key; lastFarm = lastAdvice = ''; nextMemberSync = 0;
-        el('memberDevices').replaceChildren();el('memberInbox').replaceChildren(); el('adviceResponse').replaceChildren();
+        memberKey = key;
+        lastFarm = lastAdvice = '';
+        nextMemberSync = 0;
+        el('supportAlert').hidden = true;
+        el('memberRequest').reset();
+        el('memberFarm').replaceChildren(new Option('Account only', ''));
+        el('memberNode').replaceChildren(new Option('No device selected', ''));
+        el('memberDevices').replaceChildren();
+        el('memberInbox').replaceChildren();
+        el('adviceResponse').replaceChildren();
         el('memberNotice').textContent = '';
       }
       el('memberSetup').hidden = !key;
       if (!key || syncingFarm) return;
-      const farm = {name: state.deviceName || 'Primary farm', district: state.region?.district || '',
-        crop: state.selectedCrop || '', area: state.fieldAreaHa};
+      const farm = {
+        name: state.deviceName || 'Primary farm',
+        district: state.region?.district || '',
+        crop: state.selectedCrop || '',
+        area: state.fieldAreaHa,
+      };
       const signature = JSON.stringify(farm);
-      const decisions = state.page === 'dashboard' && farm.crop ? [...el('decisionListDashboard').querySelectorAll('.list-item')]
-        .map(item => `${item.querySelector('h4').textContent}: ${item.querySelector('p').textContent}`).join('\n').slice(0,2000) : '';
-      const adviceKey = `${farm.crop}:${decisions}:${Math.floor(Date.now()/86400000)}`;
-      if (signature === lastFarm && (!decisions || adviceKey === lastAdvice) && (state.page !== 'setup' || Date.now() < nextMemberSync)) return;
+      const decisions =
+        state.page === 'dashboard' && farm.crop
+          ? [...el('decisionListDashboard').querySelectorAll('.list-item')]
+              .map((item) => `${item.querySelector('h4').textContent}: ${item.querySelector('p').textContent}`)
+              .join('\n')
+              .slice(0, 2000)
+          : '';
+      const adviceKey = `${farm.crop}:${decisions}:${Math.floor(Date.now() / 86400000)}`;
+      if (signature === lastFarm && (!decisions || adviceKey === lastAdvice) && Date.now() < nextMemberSync)
+        return;
       syncingFarm = true;
       try {
         if (signature !== lastFarm) {
           renderInbox(await memberCall('sync', farm));
           lastFarm = signature;
-        } else if (state.page === 'setup') renderInbox(await memberCall('inbox'));
+        } else if (Date.now() >= nextMemberSync && !el('memberInbox').contains(document.activeElement))
+          renderInbox(await memberCall('inbox'));
         nextMemberSync = Date.now() + 60000;
-        if (decisions && lastAdvice !== adviceKey && key === memberKey && state.page === 'dashboard' && farm.crop === state.selectedCrop) {
-          const box = el('adviceResponse'); box.replaceChildren();
-          const {advisory} = await memberCall('advice', { crop: farm.crop, message: decisions });
+        if (
+          decisions &&
+          lastAdvice !== adviceKey &&
+          key === memberKey &&
+          state.page === 'dashboard' &&
+          farm.crop === state.selectedCrop
+        ) {
+          const box = el('adviceResponse');
+          box.replaceChildren();
+          const { advisory } = await memberCall('advice', { crop: farm.crop, message: decisions });
           if (state.selectedCrop !== farm.crop || key !== memberKey) return;
           lastAdvice = adviceKey;
           if (advisory.response) box.textContent = 'Your action: ' + advisory.response;
           else {
             box.textContent = 'Your action on these field decisions: ';
-            for (const response of ['Followed','Deferred','Declined']) memberButton(box, response, async () => {
-              try {
-                await memberCall('respond', { id: advisory.id, response });
-                if (lastAdvice === adviceKey) box.textContent = 'Your action: ' + response;
-              } catch(e) { if (lastAdvice === adviceKey) { lastAdvice = ''; box.textContent = e.message; } }
-            });
+            for (const response of ['Followed', 'Deferred', 'Declined'])
+              memberButton(box, response, async () => {
+                try {
+                  await memberCall('respond', { id: advisory.id, response });
+                  if (lastAdvice === adviceKey) box.textContent = 'Your action: ' + response;
+                } catch (e) {
+                  if (lastAdvice === adviceKey) {
+                    lastAdvice = '';
+                    box.textContent = e.message;
+                  }
+                }
+              });
           }
         }
-      } catch(e) { el('memberNotice').textContent = e.message; }
-      finally { syncingFarm = false; }
+      } catch (e) {
+        el('memberNotice').textContent = e.message;
+      } finally {
+        syncingFarm = false;
+      }
     }
-    el('memberRequest').onsubmit = async e => {
+    el('memberRequest').onsubmit = async (e) => {
       e.preventDefault();
-      const btn = e.target.querySelector('button'); btn.disabled = true;
+      const btn = e.target.querySelector('button');
+      btn.disabled = true;
       try {
-        renderInbox(await memberCall('request', { topic: el('memberTopic').value.trim() }));
+        const result = await memberCall('request', {
+          topic: el('memberTopic').value.trim(),
+          category: el('memberCategory').value,
+          farm: el('memberFarm').value,
+          device: el('memberNode').value,
+          message: el('memberBody').value.trim(),
+        });
         e.target.reset();
-      } catch(e) { el('memberNotice').textContent = e.message; }
-      finally { btn.disabled = false; }
+        renderInbox(result);
+        el('memberNotice').textContent = `Ticket submitted · #${result.support[0].id}`;
+      } catch (e) {
+        el('memberNotice').textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
     };
-    el('memberRefresh').onclick = () => { nextMemberSync = 0; syncMember(); };
-    setInterval(() => { if (!document.hidden && state.loggedIn) syncMember(); }, 60000);
+    for (const id of ['supportShortcut', 'supportAlert', 'setupHelp'])
+      el(id).onclick = () => {
+        closeAccountMenu();
+        nextMemberSync = 0;
+        navigateTo('help', true);
+        el('memberSetup').scrollIntoView({ block: 'start' });
+      };
+    el('memberRefresh').onclick = () => {
+      nextMemberSync = 0;
+      syncMember();
+    };
+    setInterval(() => {
+      if (!document.hidden && state.loggedIn) syncMember();
+    }, 60000);
 
     function renderPages() {
       document.querySelectorAll('.page').forEach(page => page.classList.remove('active'));

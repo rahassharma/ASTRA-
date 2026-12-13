@@ -2357,7 +2357,7 @@ def _watering_engine_background_ticker(interval_seconds=25):
 # Render restart silently logs every admin session out. There is no "admin user" record
 # anywhere; this is deliberately a single shared operator secret, not a user account.
 #
-# Supabase admin calls (list users, force-reset a password) go through Supabase's own
+# Supabase admin calls (list users, request a recovery email) go through Supabase's own
 # GoTrue Admin API using a service_role key, read only from SUPABASE_SERVICE_ROLE_KEY
 # (another Render env var -- never the public anon key already used by the app itself).
 # Both env vars are read with os.environ.get(...) and are deliberately NOT given hardcoded
@@ -2644,13 +2644,18 @@ def admin_list_users(page=1, per_page=200):
     return {"ok": True, "users": simplified, "count": len(simplified)}
 
 
-def admin_reset_user_password(user_id, new_password):
-    if not user_id or not new_password or len(new_password) < 6:
-        return {"ok": False, "error": "user_id and a new_password of at least 6 characters are required"}
-    status, body = _supabase_admin_request('PUT', f'/auth/v1/admin/users/{user_id}', {"password": new_password})
+def admin_reset_user_password(user_id):
+    # Supabase sends the recovery email to the registered address. No password
+    # or recovery token passes through the operator console.
+    if not isinstance(user_id, str) or not user_id or not user_id.replace('-', '').isalnum():
+        return {"ok":False, "error":"Invalid user ID."}
+    status, user = _supabase_admin_request('GET', '/auth/v1/admin/users/'+user_id)
+    if status != 200 or not isinstance(user,dict) or not user.get('email'):
+        return {"ok":False,"error":"Account email unavailable."}
+    status, _ = _supabase_admin_request('POST','/auth/v1/recover',{'email':user['email']})
     if status >= 400:
-        return {"ok": False, "status": status, "error": body}
-    return {"ok": True, "user_id": user_id}
+        return {"ok":False,"error":"Could not request recovery. Check Supabase email settings and rate limits."}
+    return {"ok":True}
 
 
 def admin_crop_status():
@@ -3325,7 +3330,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed_path == '/api/admin/reset-password':
-                result = admin_reset_user_password(payload.get('user_id'), payload.get('new_password'))
+                result = admin_reset_user_password(payload.get('user_id'))
                 self.send_response(200 if result.get("ok") else 400)
                 self.send_header('Content-Type', 'application/json')
                 self._set_cors_headers()

@@ -254,10 +254,20 @@ const exportsByName = {
     "Advisories and recorded responses.",
   ],
   support: [
-    "Setup support",
+    "Support tickets",
     "fleet",
     {},
-    ["owner", "topic", "message", "status", "updated"],
+    [
+      "id",
+      "owner",
+      "category",
+      "farm",
+      "device",
+      "topic",
+      "message",
+      "status",
+      "updated",
+    ],
     "Setup requests and guidance.",
   ],
   readings: [
@@ -283,6 +293,10 @@ const exportsByName = {
   ],
 };
 $("#export").onclick = () => {
+  if (active === "research" && $("#research-csv")) {
+    if ($("#research-csv").disabled) return toast("No reports yet");
+    return $("#research-csv").click();
+  }
   const board = active === "telemetry" && $("#board-picker")?.value;
   if (board)
     exportsByName.samples = [
@@ -361,10 +375,12 @@ function notifications(data, fleet) {
     const offline = fleet.devices.filter(
       (d) => deviceStatus(d, fleet.now) === "Offline",
     ).length;
-    const open = fleet.support.filter((t) => t.status === "Requested").length;
+    const open = fleet.support.filter((t) =>
+      ["Requested", "Open"].includes(t.status),
+    ).length;
     const failed = fleet.jobs.filter((j) => j.status === "Failed").length;
     if (offline) messages.push(`${offline} device(s) offline.`);
-    if (open) messages.push(`${open} open setup request(s).`);
+    if (open) messages.push(`${open} open support request(s).`);
     if (failed) messages.push(`${failed} failed device update(s).`);
   }
   const key = "astra_last_notifications";
@@ -507,7 +523,9 @@ function showApp() {
   go(
     preview && document.body.hasAttribute("data-telemetry")
       ? "telemetry"
-      : "overview",
+      : preview || location.hash === "#research"
+        ? "research"
+        : "overview",
   );
 }
 document.addEventListener("click", (e) => {
@@ -556,6 +574,7 @@ async function refresh() {
   });
   try {
     const loader = {
+      research: loadResearch,
       connections: loadConnections,
       users: loadPlatform,
       activity: loadActivityLog,
@@ -903,9 +922,9 @@ function userAction(user, action) {
       `<label>Email<input name="email" type="email" value="${esc(user.email || "")}" ${user.email ? "required" : ""}></label><label>Account access<select name="status"><option value="">Keep ${banned(user) ? "banned" : "active"}</option><option value="${banned(user) ? "none" : "876000h"}">${banned(user) ? "Unban" : "Ban"} account</option></select></label>`,
     ],
     reset: [
-      "Reset password",
+      "Request recovery email",
       "reset-password",
-      '<label>New password<input name="password" type="password" autocomplete="new-password" minlength="6" required placeholder="At least 6 characters"></label>',
+      "<p>Supabase will send a recovery link to the registered email. Only the user sets the password.</p>",
     ],
     delete: [
       "Delete account",
@@ -926,7 +945,7 @@ function userAction(user, action) {
       error.textContent = "Confirmation does not match.";
       return;
     }
-    if (action === "reset") payload.new_password = data.get("password");
+
     if (action === "edit") {
       if (data.get("email") !== (user.email || ""))
         payload.email = data.get("email");
@@ -945,7 +964,9 @@ function userAction(user, action) {
         action === "delete"
           ? "Account deleted"
           : action === "reset"
-            ? "Password reset"
+            ? preview
+              ? "Demo only · no email sent"
+              : "Recovery email requested"
             : "Account updated",
       );
       refresh();
@@ -1023,8 +1044,8 @@ if (!preview)
     )
       return;
     if (
-      !["overview", "telemetry"].includes(active) ||
-      document.activeElement?.matches("input,select,textarea")
+      !["overview", "telemetry", "research"].includes(active) ||
+      document.activeElement?.matches("input,textarea")
     )
       return;
     refresh();

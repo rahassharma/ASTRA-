@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS devices(
 CREATE TABLE IF NOT EXISTS samples(
  device TEXT REFERENCES devices(id), seen INTEGER, mode TEXT, firmware TEXT, vitals TEXT);
 CREATE INDEX IF NOT EXISTS samples_by_device ON samples(device,seen);
+CREATE INDEX IF NOT EXISTS samples_by_time ON samples(seen);
 CREATE TABLE IF NOT EXISTS grants(hash TEXT PRIMARY KEY,job TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS jobs(
  id TEXT PRIMARY KEY, batch TEXT, device TEXT REFERENCES devices(id), kind TEXT,
@@ -38,6 +39,9 @@ CREATE INDEX IF NOT EXISTS by_farm ON advice(farm,issued);
 CREATE TABLE IF NOT EXISTS support(
  id TEXT PRIMARY KEY, owner TEXT, topic TEXT, message TEXT, created INTEGER,
  status TEXT, updated INTEGER);
+CREATE TABLE IF NOT EXISTS ticket_meta(id TEXT PRIMARY KEY REFERENCES support(id),category TEXT,farm TEXT,device TEXT,unread INTEGER);
+CREATE TABLE IF NOT EXISTS ticket_events(seq INTEGER PRIMARY KEY,ticket TEXT REFERENCES support(id),author TEXT,body TEXT,status TEXT,ts INTEGER);
+CREATE INDEX IF NOT EXISTS event_ticket ON ticket_events(ticket,seq);
 CREATE TABLE IF NOT EXISTS audit(
  ts INTEGER, event TEXT, subject TEXT, detail TEXT);
 """
@@ -80,6 +84,150 @@ def audit(db, event, subject, detail=""):
     db.execute("INSERT INTO audit VALUES(?,?,?,?)", (int(time.time()), event, subject, detail))
 
 
+SENSORS = {
+    "moisture_pct": None,
+    "soil_temp_c": "soil_ok",
+    "air_temp_c": "air_ok",
+    "humidity_pct": "humidity_ok",
+    "ec_uscm": None,
+    "light_lux": "light_ok",
+}
+CATEGORIES = (
+    "Setup assistance",
+    "Sensor malfunction",
+    "Connectivity",
+    "Firmware",
+    "Device replacement",
+    "Device de-enrollment",
+    "Account deletion",
+    "Other",
+)
+
+
+def reading(v, key):
+    flag = SENSORS[key]
+    if flag and v.get(flag, v.get("air_ok") if flag == "humidity_ok" else None) is False:
+        return None
+    return v.get(key)
+
+
+def research(db, p, now):
+    key = text(p, "sensor", 32)
+    hours = p.get("hours", 24)
+    if type(hours) is not int or key not in SENSORS or hours not in (1, 6, 24):
+        raise ValueError("Invalid metric or time range.")
+    farm = text(p, "farm", 100, True)
+    farms = many(db, "SELECT id,name,district,crop FROM farms ORDER BY name,id")
+    if farm and not any(r["id"] == farm for r in farms):
+        raise ValueError("Unknown farm.")
+    nodes = many(
+        db,
+        """SELECT id,farm,seen,mode,vitals FROM devices WHERE revoked IS NULL
+                   AND (?='' OR farm=?) ORDER BY seen DESC""",
+        (farm, farm),
+    )
+    for d in nodes:
+        v = json.loads(d.pop("vitals") or "{}")
+        d.update({k: reading(v, k) for k in SENSORS})
+    # Twelve 5-minute intervals/hour; keep the fleet payload bounded for a full day.
+    step = {1: 300, 6: 600, 24: 1800}[hours]
+    start = now - hours * 3600
+    bins = [[0, 0] for _ in range(hours * 3600 // step)]
+    for row in db.execute(
+        """SELECT s.seen,s.vitals FROM samples s JOIN devices d ON s.device=d.id
+         WHERE d.revoked IS NULL AND (?='' OR d.farm=?) AND s.seen>? AND s.seen<=?""",
+        (farm, farm, start, now),
+    ):
+        value = reading(json.loads(row["vitals"]), key)
+        if value is not None:
+            bucket = bins[(row["seen"] - start - 1) // step]
+            bucket[0] += value
+            bucket[1] += 1
+    series = [
+        dict(time=start + (i + 1) * step, count=count, mean=round(total / count, 3) if count else None)
+        for i, (total, count) in enumerate(bins)
+    ]
+    return dict(now=now, farms=farms, nodes=nodes, series=series, step=step)
+
+
+def tickets(db, owner=None):
+    sql = """SELECT s.*,m.category,m.farm,m.device,m.unread FROM support s LEFT JOIN ticket_meta m ON m.id=s.id"""
+    rows = many(
+        db,
+        sql + (" WHERE s.owner=?" if owner else "") + " ORDER BY s.updated DESC,s.rowid DESC",
+        (owner,) if owner else (),
+    )
+    for t in rows:
+        t["history"] = many(
+            db,
+            "SELECT seq,author,body,status,ts FROM ticket_events WHERE ticket=? ORDER BY seq",
+            (t["id"],),
+        )
+    return rows
+
+
+def ticket_event(db, ticket, author, body, status, now):
+    db.execute(
+        "INSERT INTO ticket_events(ticket,author,body,status,ts) VALUES(?,?,?,?,?)",
+        (ticket, author, body, status, now),
+    )
+    db.execute("UPDATE support SET status=?,updated=? WHERE id=?", (status, now, ticket))
+    db.execute("UPDATE ticket_meta SET unread=? WHERE id=?", (int(author == "Admin"), ticket))
+    audit(db, "Support · " + status, ticket, author)
+
+
+def new_ticket(db, owner, p, now):
+    topic = text(p, "topic", 240)
+    category = p.get("category", "Setup assistance")
+    if category not in CATEGORIES:
+        raise ValueError("Select a valid request category.")
+    device = text(p, "device", 64, True)
+    farm = text(p, "farm", 100, True)
+    if device:
+        row = db.execute(
+            """SELECT d.farm FROM devices d JOIN farms f ON f.id=d.farm
+          WHERE d.id=? AND f.owner=? AND d.revoked IS NULL""",
+            (device, owner),
+        ).fetchone()
+        if not row or (farm and farm != row["farm"]):
+            raise ValueError("That device is not assigned to your farm.")
+        farm = row["farm"]
+    if farm and not db.execute("SELECT 1 FROM farms WHERE id=? AND owner=?", (farm, owner)).fetchone():
+        raise ValueError("Farm unavailable.")
+    if category in ("Device replacement", "Device de-enrollment") and not device:
+        raise ValueError("Select the device for this request.")
+    ticket = uid()
+    db.execute("INSERT INTO support VALUES(?,?,?,'',?,'Open',?)", (ticket, owner, topic, now, now))
+    db.execute("INSERT INTO ticket_meta VALUES(?,?,?,?,0)", (ticket, category, farm, device))
+    ticket_event(db, ticket, "User", text(p, "message", 1500, True) or topic, "Open", now)
+    return ticket
+
+
+def update_ticket(db, p, now, owner=None):
+    ticket = identifier(p, "ticket")
+    t = db.execute("SELECT * FROM support WHERE id=?", (ticket,)).fetchone()
+    if not t or (owner is not None and owner != t["owner"]):
+        raise ValueError("Ticket unavailable.")
+    if p["action"] == "read":
+        db.execute(
+            "UPDATE ticket_meta SET unread=0 WHERE id=? AND ?=(SELECT MAX(seq) FROM ticket_events WHERE ticket=?)",
+            (ticket, p.get("seq"), ticket),
+        )
+        return
+    if t["status"] == "Closed":
+        raise ValueError("This ticket has been closed.")
+    message = text(p, "message", 1500)
+    status = "Open" if owner else p.get("status")
+    if status not in ("Open", "In progress", "Resolved", "Closed"):
+        raise ValueError("Invalid ticket status.")
+    if not db.execute("SELECT 1 FROM ticket_meta WHERE id=?", (ticket,)).fetchone():
+        db.execute("INSERT INTO ticket_meta VALUES(?,'Setup assistance','','',0)", (ticket,))
+        if t["message"]:
+            ticket_event(db, ticket, "Admin", t["message"], t["status"], t["updated"])
+    ticket_event(db, ticket, "User" if owner else "Admin", message, status, now)
+    db.execute("UPDATE support SET message=? WHERE id=?", (message, ticket))
+
+
 class Fleet:
     def __init__(self, path=None):
         self.path = Path(
@@ -116,13 +264,16 @@ class Fleet:
                 devices=devices,
                 jobs=many(db, "SELECT * FROM jobs ORDER BY created DESC"),
                 advice=many(db, "SELECT * FROM advice ORDER BY issued DESC"),
-                support=many(db, "SELECT * FROM support ORDER BY updated DESC"),
+                support=tickets(db),
                 audit=many(db, "SELECT * FROM audit ORDER BY rowid DESC LIMIT 500"),
                 now=int(time.time()),
             )
 
     def admin(self, p):
         action = p.get("action", "snapshot")
+        if action == "analytics":
+            with self.connect(False) as db:
+                return research(db, p, int(time.time()))
         if action == "snapshot":
             return self.snapshot()
         now = int(time.time())
@@ -190,12 +341,14 @@ class Fleet:
                 ).rowcount:
                     raise ValueError("This update cannot be cancelled at its current delivery stage.")
                 audit(db, "Update cancelled", job)
+            elif action == "ticket":
+                update_ticket(db, p, now)
             elif action == "assist":
                 owner, message = identifier(p, "owner"), text(p, "message", 1000)
                 if p.get("ticket"):
                     ticket = identifier(p, "ticket")
                     if not db.execute(
-                        "UPDATE support SET message=?,status='Sent',updated=? WHERE id=? AND owner=? AND status='Requested'",
+                        "UPDATE support SET message=?,status='Sent',updated=? WHERE id=? AND owner=? AND status IN ('Requested','Open')",
                         (message, now, ticket, owner),
                     ).rowcount:
                         raise ValueError("This request is no longer open.")
@@ -205,6 +358,10 @@ class Fleet:
                         "INSERT INTO support VALUES(?,?,?,?,?,'Sent',?)",
                         (ticket, owner, text(p, "topic", 240), message, now, now),
                     )
+                db.execute(
+                    "INSERT OR IGNORE INTO ticket_meta VALUES(?,'Setup assistance','','',1)", (ticket,)
+                )
+                ticket_event(db, ticket, "Admin", message, "Sent", now)
                 audit(db, "Setup guidance sent", owner, ticket)
             else:
                 raise ValueError("Unknown fleet operation.")
@@ -448,6 +605,8 @@ class Fleet:
 
     def member(self, owner, p):
         """Owner comes exclusively from the verified Supabase identity, never the payload."""
+        if not owner:
+            raise PermissionError("Sign in to access this account.")
         farm = "workflow-" + owner
         now = int(time.time())
         with self.connect() as db:
@@ -499,21 +658,21 @@ class Fleet:
                 ):
                     raise ValueError("Response unavailable or already recorded.")
             elif action == "request":
-                db.execute(
-                    "INSERT INTO support VALUES(?,?,?,'',?,'Requested',?)",
-                    (uid(), owner, text(p, "topic", 240), now, now),
-                )
+                new_ticket(db, owner, p, now)
+            elif action in ("reply", "read"):
+                update_ticket(db, p, now, owner)
             elif action == "acknowledge":
                 if not db.execute(
                     "UPDATE support SET status='Acknowledged',updated=? WHERE owner=? AND id=? AND status='Sent'",
                     (now, owner, identifier(p, "id")),
                 ).rowcount:
                     raise ValueError("Message not available.")
+                ticket_event(db, p["id"], "User", "Acknowledged", "Acknowledged", now)
             elif action != "inbox":
                 raise ValueError("Unknown member request.")
             nodes = many(
                 db,
-                """SELECT d.id,d.model,d.seen,d.mode,d.firmware,d.vitals,f.name AS farm
+                """SELECT d.id,d.model,d.seen,d.mode,d.firmware,d.vitals,d.farm AS farm_id,f.name AS farm
                       FROM devices d JOIN farms f ON d.farm=f.id
                       WHERE f.owner=? AND d.revoked IS NULL ORDER BY d.seen DESC""",
                 (owner,),
@@ -523,7 +682,6 @@ class Fleet:
             return {
                 "devices": nodes,
                 "now": now,
-                "support": many(
-                    db, "SELECT * FROM support WHERE owner=? ORDER BY updated DESC LIMIT 50", (owner,)
-                ),
+                "farms": many(db, "SELECT id,name FROM farms WHERE owner=? ORDER BY name", (owner,)),
+                "support": tickets(db, owner),
             }
