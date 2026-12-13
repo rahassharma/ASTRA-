@@ -118,6 +118,8 @@
   .badge.low{background:var(--low-bg); color:var(--low);}
 
   h2{font-family:var(--font-display); font-weight:700; font-size:18px; margin:32px 0 4px; letter-spacing:-0.01em;}
+  .section-head-row{display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap;}
+  .section-head-row h2{margin-bottom:0;}
   .chart-hint{font-size:13px; color:var(--ink-dim); margin:0 0 10px;}
   .chart-card{background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:16px 18px 10px; margin-bottom:18px;}
   .legend{display:flex; gap:18px; flex-wrap:wrap; font-family:var(--font-mono); font-size:12px; color:var(--ink); margin-bottom:6px;}
@@ -161,6 +163,17 @@
     .tablewrap{max-height:none; overflow:visible; border:none;}
     th{position:static;}
     .chart-card, .stat, .empty{break-inside:avoid; border:1px solid #ddd;}
+    /* "Print Stat" toggles this class on <body> right before window.print(), so this
+       print passes the "ASTRA · SOILSENSE / ASTRA LOGGER" title block, then the chart
+       sections ("graphs on top"), then the Dataset statistics table ("stat at
+       bottom") -- the quick-glance tile grid and the full reading log are left out.
+       #content is switched to a flex column so #statsSection can be pushed to the end
+       with `order` regardless of where it actually sits in the source (it's placed
+       right under the tile grid on-screen). */
+    body.print-stat-only footer{ display:none !important; }
+    body.print-stat-only #content{ display:flex; flex-direction:column; }
+    body.print-stat-only #statGrid, body.print-stat-only #logSection{ display:none !important; }
+    body.print-stat-only #statsSection{ order:10; }
   }
   @media (max-width: 480px){
     .stat-grid{grid-template-columns:1fr 1fr;}
@@ -233,6 +246,20 @@
   <div id="content" style="display:none;">
     <div class="stat-grid" id="statGrid"></div>
 
+    <div id="statsSection">
+      <div class="section-head-row">
+        <h2 id="stats-section">Dataset statistics</h2>
+        <button class="btn no-print" id="printStatBtn">Print Stat</button>
+      </div>
+      <p class="chart-hint">Total samples, minimum, maximum, mean (&mu;) and standard deviation (&sigma;) across every logged reading, per metric.</p>
+      <div class="tablewrap" id="statsTableWrap">
+        <table id="statsTable">
+          <thead><tr><th>Metric / Column</th><th>Total Samples</th><th>Minimum</th><th>Maximum</th><th>Mean (&mu;)</th><th>Std Dev (&sigma;)</th></tr></thead>
+          <tbody id="statsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <h2 id="charts-section">Moisture &amp; humidity</h2>
     <p class="chart-hint">Percent, 0&ndash;100. One reading per 5-minute snapshot.</p>
     <div class="chart-card">
@@ -271,13 +298,15 @@
       </div>
     </div>
 
-    <h2 id="logtable-section">Full reading log</h2>
-    <p class="chart-hint">Every reading ever logged, oldest first &mdash; this is the raw time series "Save Raw (XLSX)" exports. "Save Averages (XLSX)" exports one row per calendar day instead, plus an all-time row.</p>
-    <div class="tablewrap">
-      <table id="readingsTable">
-        <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Moisture %</th><th>Soil &deg;C</th><th>Air &deg;C</th><th>Humidity %</th><th>EC &micro;S/cm</th><th>Light lux</th></tr></thead>
-        <tbody id="readingsBody"></tbody>
-      </table>
+    <div id="logSection">
+      <h2 id="logtable-section">Full reading log</h2>
+      <p class="chart-hint">Every reading ever logged, oldest first &mdash; this is the raw time series "Save Raw (XLSX)" exports. "Save Averages (XLSX)" exports one row per calendar day instead, plus an all-time row.</p>
+      <div class="tablewrap">
+        <table id="readingsTable">
+          <thead><tr><th>#</th><th>Date</th><th>Time</th><th>Moisture %</th><th>Soil &deg;C</th><th>Air &deg;C</th><th>Humidity %</th><th>EC &micro;S/cm</th><th>Light lux</th></tr></thead>
+          <tbody id="readingsBody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -343,16 +372,7 @@
     var light = readings.map(function(r){ return r.light_lux; });
     var ecCount = ec.filter(function(v){ return v !== null && v !== undefined; }).length;
     var lightCount = light.filter(function(v){ return v !== null && v !== undefined; }).length;
-
-    // Simple trend heuristic: average moisture over the most recent ~20% of
-    // readings vs. everything before that. Not the EKF-backed trend the bounded
-    // analysis session computes server-side -- this page doesn't have access to
-    // that, and says so by labeling it plainly rather than borrowing its wording.
     var n = readings.length;
-    var splitAt = Math.max(1, Math.floor(n * 0.8));
-    var earlierAvg = mean(moisture.slice(0, splitAt));
-    var recentAvg = mean(moisture.slice(splitAt));
-    var trend = (earlierAvg !== null && recentAvg !== null && recentAvg < earlierAvg) ? "DRYING" : "WETTING";
 
     return {
       count: n, firstTs: readings[0].timestamp, lastTs: readings[n-1].timestamp,
@@ -361,8 +381,7 @@
       avgAirT: mean(airT), rangeAirT: rangeStr(airT, 1),
       avgHum: mean(hum), rangeHum: rangeStr(hum, 1),
       avgEc: ecCount ? mean(ec) : null, rangeEc: ecCount ? rangeStr(ec, 0) : null, ecCount: ecCount,
-      avgLight: lightCount ? mean(light) : null, rangeLight: lightCount ? rangeStr(light, 0, Math.round) : null, lightCount: lightCount,
-      trend: trend
+      avgLight: lightCount ? mean(light) : null, rangeLight: lightCount ? rangeStr(light, 0, Math.round) : null, lightCount: lightCount
     };
   }
 
@@ -389,7 +408,6 @@
       return '<div class="stat"><div class="label">' + t[0] + '</div><div class="value">' + t[1] + '</div>' +
              (t[2] ? '<div class="range">' + t[2] + '</div>' : '') + '</div>';
     }).join("");
-    html += '<div class="stat"><div class="label">Trend</div><div class="value"><span class="badge low">' + (s.trend === "DRYING" ? "Drying" : "Wetting") + '</span></div><div class="range">recent vs. earlier readings</div></div>';
     grid.innerHTML = html;
   }
 
@@ -410,6 +428,48 @@
         fmt(r.moisture_pct,1) + "</td><td>" + fmt(r.soil_temp_c,1) + "</td><td>" + fmt(r.air_temp_c,1) + "</td><td>" +
         fmt(r.humidity_pct,1) + "</td><td>" + (r.ec_uscm === null || r.ec_uscm === undefined ? "–" : fmt(r.ec_uscm,0)) + "</td><td>" +
         (r.light_lux === null || r.light_lux === undefined ? "–" : fmtLux(r.light_lux)) + "</td></tr>";
+    }).join("");
+  }
+
+  // ---- Dataset statistics table: Total Samples / Min / Max / Mean (µ) / Std Dev (σ)
+  // per metric, computed live from the raw log. Population standard deviation
+  // (divide by n, not n-1) to match the "Std Dev (σ)" labeling convention.
+  function stddev(values, m){
+    var vals = values.filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
+    if (!vals.length) return null;
+    var mv = (m === null || m === undefined) ? mean(vals) : m;
+    var variance = vals.reduce(function(a,b){ return a + Math.pow(b - mv, 2); }, 0) / vals.length;
+    return Math.sqrt(variance);
+  }
+  function minMax(values){
+    var vals = values.filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
+    if (!vals.length) return { min: null, max: null };
+    return { min: Math.min.apply(null, vals), max: Math.max.apply(null, vals) };
+  }
+  function computeDetailedStats(readings){
+    var metrics = [
+      { label: "Moisture %",  key: "moisture_pct" },
+      { label: "Soil Temp C", key: "soil_temp_c" },
+      { label: "Air Temp C",  key: "air_temp_c" },
+      { label: "Humidity %",  key: "humidity_pct" },
+      { label: "EC uS/cm",    key: "ec_uscm" },
+      { label: "Light lux",   key: "light_lux" }
+    ];
+    return metrics.map(function(mt){
+      var vals = readings.map(function(r){ return r[mt.key]; })
+        .filter(function(v){ return v !== null && v !== undefined && !isNaN(v); });
+      var mm = minMax(vals), mv = mean(vals), sd = stddev(vals, mv);
+      return { label: mt.label, count: vals.length, min: mm.min, max: mm.max, mean: mv, sd: sd };
+    });
+  }
+  function renderStatsTable(readings){
+    var body = el("statsBody");
+    body.innerHTML = computeDetailedStats(readings).map(function(s){
+      return "<tr><td>" + s.label + "</td><td>" + s.count + "</td><td>" +
+        (s.min  === null ? "–" : fmt(s.min, 2))  + "</td><td>" +
+        (s.max  === null ? "–" : fmt(s.max, 2))  + "</td><td>" +
+        (s.mean === null ? "–" : fmt(s.mean, 2)) + "</td><td>" +
+        (s.sd   === null ? "–" : fmt(s.sd, 2))   + "</td></tr>";
     }).join("");
   }
 
@@ -557,6 +617,7 @@
         el("emptyState").style.display = "none";
         el("content").style.display = "";
         renderSummary(latestReadings);
+        renderStatsTable(latestReadings);
         renderCharts(latestReadings);
         renderTable(latestReadings);
         setConn("live", "Online — " + latestReadings.length + " readings logged");
@@ -764,6 +825,13 @@
 
   el("refreshBtn").addEventListener("click", function(){ refresh(true); });
   el("printBtn").addEventListener("click", function(){ window.print(); });
+  el("printStatBtn").addEventListener("click", function(){
+    document.body.classList.add("print-stat-only");
+    window.print();
+  });
+  window.addEventListener("afterprint", function(){
+    document.body.classList.remove("print-stat-only");
+  });
   el("xlsxRawBtn").addEventListener("click", function(){ exportXLSX("raw"); });
   el("xlsxAvgBtn").addEventListener("click", function(){ exportXLSX("average"); });
 

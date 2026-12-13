@@ -24,6 +24,8 @@ import os
 import difflib
 import struct
 import asyncio
+import hmac
+import secrets
 import ml_engine
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
@@ -2339,6 +2341,200 @@ def _watering_engine_background_ticker(interval_seconds=25):
         time.sleep(interval_seconds)
 
 
+
+# ==================================================================================================
+# MODULE 7C: ASTRAADMIN -- SUPER ADMIN PORTAL (single-operator oversight; not consumer-facing)
+# ==================================================================================================
+# Auth: one shared secret, set only as a Render environment variable (ASTRA_ADMIN_SECRET),
+# never hardcoded and never shipped to any client. A correct secret exchanges for a
+# short-lived, in-memory-only session token -- tokens are never written to disk, so a
+# Render restart silently logs every admin session out. There is no "admin user" record
+# anywhere; this is deliberately a single shared operator secret, not a user account.
+#
+# Supabase admin calls (list users, force-reset a password) go through Supabase's own
+# GoTrue Admin API using a service_role key, read only from SUPABASE_SERVICE_ROLE_KEY
+# (another Render env var -- never the public anon key already used by the app itself).
+# Both env vars are read with os.environ.get(...) and are deliberately NOT given hardcoded
+# fallback values anywhere in this file, unlike this file's other constants.
+
+ADMIN_SECRET = os.environ.get("ASTRA_ADMIN_SECRET", "")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_PROJECT_URL = "https://bwempleyqjylhkcxjqfv.supabase.co"
+ADMIN_SESSION_TTL_SECONDS = 12 * 3600  # 12 hours
+
+
+class AdminSessionManager:
+    # In-memory-only admin session tokens. Nothing here ever touches disk, so every
+    # token is invalidated for free on every backend restart/redeploy.
+
+    def __init__(self):
+        self._sessions = {}  # token -> expiry_epoch_seconds
+        self._lock = threading.Lock()
+
+    def _prune_locked(self):
+        now = time.time()
+        expired = [t for t, exp in self._sessions.items() if exp <= now]
+        for t in expired:
+            del self._sessions[t]
+
+    def login(self, supplied_secret):
+        if not ADMIN_SECRET:
+            return None  # admin portal is disabled until ASTRA_ADMIN_SECRET is set on Render
+        if not supplied_secret or not hmac.compare_digest(str(supplied_secret), ADMIN_SECRET):
+            return None
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._prune_locked()
+            self._sessions[token] = time.time() + ADMIN_SESSION_TTL_SECONDS
+        return token
+
+    def validate(self, token):
+        if not token:
+            return False
+        with self._lock:
+            self._prune_locked()
+            return token in self._sessions
+
+    def logout(self, token):
+        with self._lock:
+            self._sessions.pop(token, None)
+
+    def active_count(self):
+        with self._lock:
+            self._prune_locked()
+            return len(self._sessions)
+
+
+ADMIN_SESSIONS = AdminSessionManager()
+
+
+def _extract_admin_token(handler, payload):
+    # Accepts the admin session token either as an 'X-Admin-Token' header or an
+    # 'admin_token' field in the JSON body, so a simple fetch() from the admin page
+    # doesn't need any special header-setting code.
+    header_token = handler.headers.get('X-Admin-Token')
+    if header_token:
+        return header_token
+    return (payload or {}).get('admin_token', '')
+
+
+def _supabase_admin_request(method, path, body=None):
+    # Thin wrapper around Supabase's Admin (GoTrue) REST API using the service_role
+    # key. Raises RuntimeError with a human-readable message on any failure instead of
+    # letting urllib's own exception types leak out to callers.
+    if not SUPABASE_SERVICE_ROLE_KEY:
+        raise RuntimeError("SUPABASE_SERVICE_ROLE_KEY is not set on this server")
+    url = SUPABASE_PROJECT_URL.rstrip('/') + path
+    data = json.dumps(body).encode('utf-8') if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header('apikey', SUPABASE_SERVICE_ROLE_KEY)
+    req.add_header('Authorization', f'Bearer {SUPABASE_SERVICE_ROLE_KEY}')
+    req.add_header('Content-Type', 'application/json')
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode('utf-8')
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode('utf-8', errors='replace')
+        try:
+            parsed_err = json.loads(raw)
+        except Exception:
+            parsed_err = {"message": raw}
+        return e.code, parsed_err
+    except Exception as e:
+        raise RuntimeError(f"Supabase admin request failed: {e}")
+
+
+def admin_list_users(page=1, per_page=200):
+    status, body = _supabase_admin_request('GET', f'/auth/v1/admin/users?page={page}&per_page={per_page}')
+    if status >= 400:
+        return {"ok": False, "status": status, "error": body}
+    users = body.get('users', body) if isinstance(body, dict) else body
+    simplified = []
+    for u in users:
+        simplified.append({
+            "id": u.get("id"),
+            "email": u.get("email"),
+            "created_at": u.get("created_at"),
+            "last_sign_in_at": u.get("last_sign_in_at"),
+            "email_confirmed_at": u.get("email_confirmed_at"),
+            "phone": u.get("phone"),
+            "banned_until": u.get("banned_until"),
+        })
+    return {"ok": True, "users": simplified, "count": len(simplified)}
+
+
+def admin_reset_user_password(user_id, new_password):
+    if not user_id or not new_password or len(new_password) < 6:
+        return {"ok": False, "error": "user_id and a new_password of at least 6 characters are required"}
+    status, body = _supabase_admin_request('PUT', f'/auth/v1/admin/users/{user_id}', {"password": new_password})
+    if status >= 400:
+        return {"ok": False, "status": status, "error": body}
+    return {"ok": True, "user_id": user_id}
+
+
+def admin_data_overview():
+    # Everything the single-operator admin portal can honestly show right now,
+    # gathered defensively -- one section failing never takes down the others.
+    overview = {}
+
+    try:
+        overview["active_session"] = {
+            "session_id": ACTIVE_SESSION.session_id,
+            "target_days": ACTIVE_SESSION.target_days,
+            "readings_collected": len(ACTIVE_SESSION.readings),
+            "target_readings": ACTIVE_SESSION.target_readings,
+            "is_complete": ACTIVE_SESSION.is_complete(),
+            "start_time": ACTIVE_SESSION.start_time,
+            "note": "ASTRA currently tracks exactly one active analysis session globally "
+                    "-- there is no per-farmer/per-account data isolation in this backend "
+                    "yet, so this is the one live session, not a list of users' sessions.",
+        }
+    except Exception as e:
+        overview["active_session"] = {"error": str(e)}
+
+    try:
+        overview["watering_engine"] = WATERING_ENGINE.get_status()
+    except Exception as e:
+        overview["watering_engine"] = {"error": str(e)}
+
+    try:
+        overview["market_weather_cache"] = _get_imd_status()
+    except Exception as e:
+        overview["market_weather_cache"] = {"error": str(e)}
+
+    try:
+        overview["response_cache"] = {
+            "cached_keys": list(RESPONSE_CACHE.keys()),
+            "entry_count": len(RESPONSE_CACHE),
+            "ttl_seconds": CACHE_TTL,
+        }
+    except Exception as e:
+        overview["response_cache"] = {"error": str(e)}
+
+    try:
+        models_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+        cached_models = os.listdir(models_dir) if os.path.isdir(models_dir) else []
+        overview["ml_models"] = {
+            "crops_in_database": list(CROP_AGMARKNET_DATABASE.keys()),
+            "cached_model_files": cached_models,
+            "note": "Yield (RandomForest) and price (ARIMA) models are trained on "
+                    "synthetic series generated around each crop's AGMARKNET baseline "
+                    "figures, not on real recorded yield/price history.",
+        }
+    except Exception as e:
+        overview["ml_models"] = {"error": str(e)}
+
+    try:
+        overview["admin_auth"] = {
+            "admin_secret_configured": bool(ADMIN_SECRET),
+            "supabase_service_role_configured": bool(SUPABASE_SERVICE_ROLE_KEY),
+            "active_admin_sessions": ADMIN_SESSIONS.active_count(),
+        }
+    except Exception as e:
+        overview["admin_auth"] = {"error": str(e)}
+
+    return overview
 # ==================================================================================================
 # MODULE 8: ASTRASERVER — MULTI-THREADED REUSABLE REST API GATEWAY
 # ==================================================================================================
@@ -2390,6 +2586,23 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        # -- Super Admin Portal page: a plain static page, not linked from anywhere a
+        # consumer or staff user would find it. All of its actual admin API calls are
+        # gated by the admin secret/session logic in MODULE 7C above -- this route only
+        # serves the HTML shell itself, which is useless without a valid secret.
+        if path == '/admin' or path == '/admin.html':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self._set_cors_headers()
+            self.end_headers()
+            import os
+            try:
+                with open(os.path.join(os.path.dirname(__file__), 'admin_portal.html'), 'r', encoding='utf-8') as f:
+                    html_content = f.read()
+            except Exception:
+                html_content = "<html><body><h1>ASTRA Admin Portal not found</h1></body></html>"
+            self.wfile.write(html_content.encode('utf-8'))
+            return
 
         if path == '/' or path == '/index.html':
             self.send_response(200)
@@ -2595,6 +2808,86 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             payload = {}
 
         parsed_path = urllib.parse.urlparse(self.path).path
+        # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
+        # Every /api/admin/* route is POST-only (login included) and, except login
+        # itself, requires a valid admin session token in either the 'X-Admin-Token'
+        # header or an 'admin_token' field in the JSON body.
+        if parsed_path.startswith('/api/admin/'):
+            if parsed_path == '/api/admin/login':
+                token = ADMIN_SESSIONS.login(payload.get('secret', ''))
+                self.send_response(200 if token else 401)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                if token:
+                    self.wfile.write(json.dumps({"ok": True, "token": token}).encode('utf-8'))
+                else:
+                    self.wfile.write(json.dumps({"ok": False, "error": "invalid admin secret"}).encode('utf-8'))
+                return
+
+            admin_token = _extract_admin_token(self, payload)
+            if not ADMIN_SESSIONS.validate(admin_token):
+                self.send_response(401)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": "admin session invalid or expired"}).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/logout':
+                ADMIN_SESSIONS.logout(admin_token)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True}).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/overview':
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(admin_data_overview()).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/users':
+                result = admin_list_users(
+                    page=int(payload.get('page', 1) or 1),
+                    per_page=int(payload.get('per_page', 200) or 200),
+                )
+                self.send_response(200 if result.get("ok") else 502)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/reset-password':
+                result = admin_reset_user_password(payload.get('user_id'), payload.get('new_password'))
+                self.send_response(200 if result.get("ok") else 400)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode('utf-8'))
+                return
+
+            if parsed_path == '/api/admin/force-refresh-imd':
+                threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self._set_cors_headers()
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": True, "message": "IMD refresh started in background"}).encode('utf-8'))
+                return
+
+            # Unknown /api/admin/* path with a valid session -- 404, not the generic fallback.
+            self.send_response(404)
+            self.send_header('Content-Type', 'application/json')
+            self._set_cors_headers()
+            self.end_headers()
+            self.wfile.write(json.dumps({"ok": False, "error": f"Unknown admin endpoint: {parsed_path}"}).encode('utf-8'))
+            return
 
         # ── Route: /api/force-refresh ─────────────────────────────────────────
         if parsed_path == '/api/force-refresh':

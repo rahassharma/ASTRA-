@@ -13,13 +13,39 @@
     --surface:#131318; --surface-2:#1b1b21;
     --border:rgba(255,255,255,.07); --border-strong:rgba(255,255,255,.15);
     --ink:#f5f5f7; --ink-dim:rgba(245,245,247,.58); --ink-faint:rgba(245,245,247,.38);
-    --lime:#a3e635; --lime-ink:#0d1403;
-    --cyan:#22d3ee; --cyan-ink:#03171a;
-    --amber:#f5a524; --amber-ink:#1a1002;
+    --ink-inverse:#07070a;
+    --lime:#a3e635; --lime-ink:#0d1403; --lime-text:#a3e635;
+    --cyan:#22d3ee; --cyan-ink:#03171a; --cyan-text:#22d3ee;
+    --amber:#f5a524; --amber-ink:#1a1002; --amber-text:#f5a524;
     --rose:#fb7185;
+    --lime-tint:rgba(163,230,53,.1); --lime-border:rgba(163,230,53,.4);
+    --cyan-tint:rgba(34,211,238,.1); --cyan-border:rgba(34,211,238,.4);
+    --dot-live-glow:rgba(163,230,53,.7);
+    --glow-lime-bg:radial-gradient(circle at 40% 40%, rgba(163,230,53,.5), rgba(163,230,53,0) 70%);
+    --glow-rose-bg:radial-gradient(circle at 60% 60%, rgba(251,113,133,.42), rgba(251,113,133,0) 70%);
     --font:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     --font-mono:'SF Mono', 'IBM Plex Mono', Consolas, monospace;
     color-scheme: dark;
+  }
+
+  /* Same light-mode pass as decision_validator.html / remote_monitor.html: dark stays the
+     base, light restates its own validated tokens below rather than inverting them. The
+     terminal block intentionally stays dark in both modes (like any code/log terminal --
+     see .terminal further down), so it's not part of this override. */
+  @media (prefers-color-scheme: light){
+    :root{
+      --bg:#f3f4f1; --surface:#ffffff; --surface-2:#eceeea;
+      --border:rgba(0,0,0,.09); --border-strong:rgba(0,0,0,.18);
+      --ink:#14161a; --ink-dim:rgba(20,22,26,.64); --ink-faint:rgba(20,22,26,.42);
+      --ink-inverse:#ffffff;
+      --lime-text:#5b7f13; --cyan-text:#0891b2;
+      --lime-tint:rgba(91,127,19,.14); --lime-border:rgba(91,127,19,.55);
+      --cyan-tint:rgba(8,145,178,.14); --cyan-border:rgba(8,145,178,.55);
+      --dot-live-glow:rgba(91,127,19,.45);
+      --glow-lime-bg:radial-gradient(circle at 40% 40%, rgba(163,230,53,.12), rgba(163,230,53,0) 70%);
+      --glow-rose-bg:radial-gradient(circle at 60% 60%, rgba(251,113,133,.10), rgba(251,113,133,0) 70%);
+      color-scheme: light;
+    }
   }
 
   *{box-sizing:border-box}
@@ -29,9 +55,9 @@
 
   .glow{position:fixed; border-radius:50%; filter:blur(95px); pointer-events:none; z-index:0;}
   .glow-lime{width:520px; height:520px; top:-170px; left:-170px;
-    background:radial-gradient(circle at 40% 40%, rgba(163,230,53,.5), rgba(163,230,53,0) 70%);}
+    background:var(--glow-lime-bg);}
   .glow-rose{width:560px; height:560px; bottom:-200px; right:-200px;
-    background:radial-gradient(circle at 60% 60%, rgba(251,113,133,.42), rgba(251,113,133,0) 70%);}
+    background:var(--glow-rose-bg);}
 
   .wrap{max-width:1040px; margin:0 auto; position:relative; z-index:1;}
 
@@ -43,15 +69,15 @@
   .nav-tabs{display:flex; gap:2px; background:var(--surface-2); border-radius:999px; padding:4px; overflow-x:auto;}
   .nav-tab{padding:8px 16px; border-radius:999px; font-size:12.5px; font-weight:600; color:var(--ink-dim);
     text-decoration:none; white-space:nowrap;}
-  .nav-tab.active{background:var(--ink); color:#07070a;}
+  .nav-tab.active{background:var(--ink); color:var(--ink-inverse);}
   .nav-right{display:flex; align-items:center; gap:10px;}
   .conn{display:inline-flex; align-items:center; gap:7px; font-family:var(--font-mono); font-size:11px; color:var(--ink-dim); white-space:nowrap;}
   .dot{width:7px; height:7px; border-radius:50%; background:var(--ink-faint); flex:none;}
-  .dot.live{background:var(--lime); box-shadow:0 0 10px rgba(163,230,53,.7);}
+  .dot.live{background:var(--lime-text); box-shadow:0 0 10px var(--dot-live-glow);}
   button.btn{font-family:var(--font); font-size:12.5px; font-weight:600;
     background:var(--surface-2); color:var(--ink); border:1px solid var(--border-strong); border-radius:999px;
     padding:8px 16px; cursor:pointer;}
-  button.btn:hover{border-color:var(--lime);}
+  button.btn:hover{border-color:var(--lime-text);}
 
   .page-head{margin:4px 0 24px;}
   .kicker{font-family:var(--font-mono); font-size:11.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-faint); margin:0 0 8px;}
@@ -72,23 +98,28 @@
   .filter-btn{font-family:var(--font-mono); font-size:11.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
     background:var(--surface-2); color:var(--ink-dim); border:1px solid var(--border-strong); border-radius:999px;
     padding:7px 15px; cursor:pointer;}
-  .filter-btn.active{background:var(--ink); color:#07070a; border-color:var(--ink);}
+  .filter-btn.active{background:var(--ink); color:var(--ink-inverse); border-color:var(--ink);}
   .filter-btn .count{opacity:.6; margin-left:5px;}
 
+  /* The terminal itself stays dark on purpose in both modes (same convention as a code/log
+     console in an otherwise light app), so its own text uses fixed light-on-dark tokens
+     below instead of the theme-following --ink-dim/--ink-faint, which would go dark-on-dark
+     here once light mode flips them. */
   .terminal{background:#05050a; border:1px solid var(--border); border-radius:18px; padding:16px 20px;
-    font-family:var(--font-mono); font-size:13px; line-height:1.8; max-height:62vh; min-height:200px; overflow-y:auto;}
+    font-family:var(--font-mono); font-size:13px; line-height:1.8; max-height:62vh; min-height:200px; overflow-y:auto;
+    --term-ink-dim:rgba(245,245,247,.58); --term-ink-faint:rgba(245,245,247,.38);}
   .term-line{display:flex; gap:12px; flex-wrap:wrap; padding:5px 0; border-bottom:1px solid rgba(255,255,255,.04);}
   .term-line:last-child{border-bottom:none;}
-  .term-ts{color:var(--ink-faint); white-space:nowrap; flex:none;}
+  .term-ts{color:var(--term-ink-faint); white-space:nowrap; flex:none;}
   .term-tag{font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-radius:999px;
     padding:2px 9px; flex:none; align-self:flex-start; border:1px solid transparent;}
   .term-tag.profile{color:var(--cyan); border-color:rgba(34,211,238,.4); background:rgba(34,211,238,.1);}
   .term-tag.autonomy{color:var(--lime); border-color:rgba(163,230,53,.4); background:rgba(163,230,53,.1);}
-  .term-tag.other{color:var(--ink-dim); border-color:var(--border-strong); background:var(--surface-2);}
-  .term-text{color:var(--ink-dim); word-break:break-word; flex:1 1 320px;}
+  .term-tag.other{color:var(--term-ink-dim); border-color:rgba(255,255,255,.15); background:#1b1b21;}
+  .term-text{color:var(--term-ink-dim); word-break:break-word; flex:1 1 320px;}
   .term-line.autonomy .term-text{color:var(--lime); font-weight:600;}
   .term-line.profile .term-text{color:var(--cyan);}
-  .term-empty{color:var(--ink-dim); font-size:13.5px; line-height:1.6; margin:0; text-align:center; padding:20px 6px;}
+  .term-empty{color:var(--term-ink-dim); font-size:13.5px; line-height:1.6; margin:0; text-align:center; padding:20px 6px;}
 
   .footer{margin-top:36px; padding-top:16px; border-top:1px solid var(--border); font-family:var(--font-mono); font-size:11px; color:var(--ink-faint);}
 
@@ -143,12 +174,12 @@
       </div>
       <div class="card">
         <p class="card-kicker">Profile syncs</p>
-        <p class="big-stat" id="statProfile" style="color:var(--cyan);">0</p>
+        <p class="big-stat" id="statProfile" style="color:var(--cyan-text);">0</p>
         <p class="big-stat-label">Crop profile uploaded / synced</p>
       </div>
       <div class="card">
         <p class="card-kicker">Autonomy decisions</p>
-        <p class="big-stat" id="statAutonomy" style="color:var(--lime);">0</p>
+        <p class="big-stat" id="statAutonomy" style="color:var(--lime-text);">0</p>
         <p class="big-stat-label">Offline, no phone or backend involved</p>
       </div>
     </div>

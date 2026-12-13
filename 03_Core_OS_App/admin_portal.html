@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>ASTRA Super Admin</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#131a22; --panel2:#1a232e; --border:#243242;
+    --text:#e8edf2; --muted:#8fa3b8; --accent:#4fd1c5; --accent2:#63b3ed;
+    --warn:#f6ad55; --danger:#fc8181; --good:#68d391;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  #login-screen{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;}
+  .login-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:36px 32px;width:100%;max-width:360px;}
+  .login-card h1{font-size:19px;margin:0 0 4px;}
+  .login-card p{color:var(--muted);font-size:13px;margin:0 0 24px;}
+  input[type=password],input[type=text]{width:100%;padding:11px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:14px;outline:none;}
+  input:focus{border-color:var(--accent);}
+  button{cursor:pointer;border:none;border-radius:8px;font-size:14px;font-weight:600;padding:10px 16px;}
+  .btn-primary{background:var(--accent);color:#06211e;width:100%;margin-top:14px;}
+  .btn-primary:hover{opacity:.9;}
+  .btn-secondary{background:var(--panel2);color:var(--text);border:1px solid var(--border);}
+  .btn-danger{background:var(--danger);color:#2a0a0a;}
+  .btn-small{padding:6px 10px;font-size:12px;}
+  #error-msg{color:var(--danger);font-size:13px;margin-top:10px;min-height:16px;}
+  #app{display:none;max-width:1100px;margin:0 auto;padding:28px 20px 60px;}
+  header.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px;flex-wrap:wrap;gap:10px;}
+  header.topbar h1{font-size:20px;margin:0;}
+  header.topbar .sub{color:var(--muted);font-size:12.5px;}
+  nav.tabs{display:flex;gap:6px;margin-bottom:20px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+  nav.tabs button{background:none;color:var(--muted);border-radius:8px 8px 0 0;padding:9px 16px;font-size:13.5px;}
+  nav.tabs button.active{color:var(--accent);background:var(--panel);}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px;}
+  .panel h2{font-size:14.5px;margin:0 0 4px;color:var(--text);}
+  .panel .hint{color:var(--muted);font-size:12px;margin:0 0 14px;}
+  .note{background:#2a2410;border:1px solid #5a4a1a;color:var(--warn);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:14px;line-height:1.5;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;}
+  .stat{background:var(--panel2);border:1px solid var(--border);border-radius:9px;padding:13px 14px;}
+  .stat .label{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;}
+  .stat .value{font-size:18px;font-weight:600;margin-top:4px;word-break:break-word;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;padding:8px 10px;border-bottom:1px solid var(--border);}
+  td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top;}
+  tr:last-child td{border-bottom:none;}
+  code{background:var(--panel2);padding:1px 6px;border-radius:5px;font-size:12px;color:var(--accent2);}
+  .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;}
+  .pill-good{background:#133225;color:var(--good);}
+  .pill-bad{background:#3a1515;color:var(--danger);}
+  .pill-warn{background:#3a2e10;color:var(--warn);}
+  .loading,.empty{color:var(--muted);font-size:13px;padding:10px 0;}
+  .row-actions{display:flex;gap:6px;}
+  pre.raw{white-space:pre-wrap;word-break:break-word;background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;color:var(--muted);max-height:360px;overflow:auto;}
+  .toolbar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;}
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+  <div class="login-card">
+    <h1>ASTRA Super Admin</h1>
+    <p>Single-operator portal. Not for consumer or staff use.</p>
+    <input type="password" id="secret-input" placeholder="Admin secret" autocomplete="off">
+    <button class="btn-primary" id="login-btn">Sign in</button>
+    <div id="error-msg"></div>
+  </div>
+</div>
+
+<div id="app">
+  <header class="topbar">
+    <div>
+      <h1>ASTRA Super Admin</h1>
+      <div class="sub">Full oversight of users, data and system state &mdash; not reachable from the consumer app.</div>
+    </div>
+    <button class="btn-secondary btn-small" id="logout-btn">Log out</button>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="users">Users &amp; Access</button>
+    <button data-tab="session">Session &amp; Research Data</button>
+    <button data-tab="market">Market &amp; Weather</button>
+    <button data-tab="models">Crop / ML Models</button>
+  </nav>
+
+  <div id="tab-overview" class="tab-content"></div>
+  <div id="tab-users" class="tab-content" style="display:none"></div>
+  <div id="tab-session" class="tab-content" style="display:none"></div>
+  <div id="tab-market" class="tab-content" style="display:none"></div>
+  <div id="tab-models" class="tab-content" style="display:none"></div>
+</div>
+
+<script>
+(function(){
+  var TOKEN_KEY = 'astra_admin_token';
+  var overviewCache = null;
+
+  function getToken(){ return sessionStorage.getItem(TOKEN_KEY) || ''; }
+  function setToken(t){ sessionStorage.setItem(TOKEN_KEY, t); }
+  function clearToken(){ sessionStorage.removeItem(TOKEN_KEY); }
+
+  function api(path, body){
+    body = body || {};
+    body.admin_token = getToken();
+    return fetch(path, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    }).then(function(r){
+      return r.json().then(function(data){
+        if (r.status === 401){ showLogin('Session expired. Please sign in again.'); throw new Error('unauthorized'); }
+        return data;
+      });
+    });
+  }
+
+  function esc(s){
+    if (s === null || s === undefined) return '<span class="empty">&mdash;</span>';
+    return String(s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function fmtDate(s){
+    if (!s) return '<span class="empty">never</span>';
+    try { return new Date(s).toLocaleString(); } catch(e){ return esc(s); }
+  }
+
+  function showLogin(err){
+    clearToken();
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('login-screen').style.display = 'flex';
+    document.getElementById('error-msg').textContent = err || '';
+  }
+  function showApp(){
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+    loadOverview();
+  }
+
+  document.getElementById('login-btn').addEventListener('click', function(){
+    var secret = document.getElementById('secret-input').value;
+    var errEl = document.getElementById('error-msg');
+    errEl.textContent = '';
+    fetch('/api/admin/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({secret: secret})
+    }).then(function(r){ return r.json().then(function(d){ return {status:r.status, data:d}; }); })
+      .then(function(res){
+        if (res.data && res.data.ok){
+          setToken(res.data.token);
+          document.getElementById('secret-input').value = '';
+          showApp();
+        } else {
+          errEl.textContent = (res.data && res.data.error) || 'Login failed.';
+        }
+      }).catch(function(){ errEl.textContent = 'Could not reach the server.'; });
+  });
+  document.getElementById('secret-input').addEventListener('keydown', function(e){
+    if (e.key === 'Enter') document.getElementById('login-btn').click();
+  });
+  document.getElementById('logout-btn').addEventListener('click', function(){
+    api('/api/admin/logout').catch(function(){}).then(function(){ showLogin(''); });
+  });
+
+  var tabButtons = document.querySelectorAll('nav.tabs button');
+  tabButtons.forEach(function(btn){
+    btn.addEventListener('click', function(){
+      tabButtons.forEach(function(b){ b.classList.remove('active'); });
+      btn.classList.add('active');
+      document.querySelectorAll('.tab-content').forEach(function(t){ t.style.display='none'; });
+      var name = btn.getAttribute('data-tab');
+      document.getElementById('tab-' + name).style.display = 'block';
+      if (name === 'users') loadUsers();
+      if (name === 'session' || name === 'market' || name === 'models') renderFromOverview(name);
+    });
+  });
+
+  function loadOverview(){
+    ['overview','session','market','models'].forEach(function(t){
+      document.getElementById('tab-' + t).innerHTML = '<div class="loading">Loading&hellip;</div>';
+    });
+    api('/api/admin/overview').then(function(data){
+      overviewCache = data;
+      renderOverview(data);
+      renderFromOverview('session');
+      renderFromOverview('market');
+      renderFromOverview('models');
+    }).catch(function(e){
+      if (e.message !== 'unauthorized'){
+        document.getElementById('tab-overview').innerHTML = '<div class="panel">Failed to load overview.</div>';
+      }
+    });
+  }
+
+  function renderOverview(data){
+    var auth = data.admin_auth || {};
+    var we = data.watering_engine || {};
+    var html = '<div class="panel"><h2>System snapshot</h2><p class="hint">Live status across every subsystem this operator view can see.</p>';
+    html += '<div class="grid">';
+    html += statCard('Admin secret', auth.admin_secret_configured ? pill('good','configured') : pill('bad','NOT SET'));
+    html += statCard('Supabase service role', auth.supabase_service_role_configured ? pill('good','configured') : pill('bad','NOT SET'));
+    html += statCard('Active admin sessions', esc(auth.active_admin_sessions));
+    html += statCard('Watering engine state', esc(we.state || (we.error ? 'error' : 'unknown')));
+    html += '</div></div>';
+    if (!auth.admin_secret_configured || !auth.supabase_service_role_configured){
+      html = '<div class="note">' +
+        (!auth.admin_secret_configured ? 'ASTRA_ADMIN_SECRET is not set on this server &mdash; the login above only works once it is. ' : '') +
+        (!auth.supabase_service_role_configured ? 'SUPABASE_SERVICE_ROLE_KEY is not set &mdash; the Users &amp; Access tab cannot reach Supabase until it is. ' : '') +
+        'Set these as environment variables on Render, never in the code.</div>' + html;
+    }
+    document.getElementById('tab-overview').innerHTML = html;
+  }
+
+  function renderFromOverview(which){
+    if (!overviewCache) return;
+    var data = overviewCache;
+    if (which === 'session'){
+      var s = data.active_session || {};
+      var html = '<div class="panel"><h2>Active analysis session</h2>';
+      html += '<div class="note">' + esc(s.note || 'ASTRA currently tracks one global active session; there is no per-farmer data isolation yet.') + '</div>';
+      if (s.error){
+        html += '<div class="empty">Could not read session: ' + esc(s.error) + '</div>';
+      } else {
+        html += '<div class="grid">';
+        html += statCard('Session ID', esc(s.session_id));
+        html += statCard('Target days', esc(s.target_days));
+        html += statCard('Readings collected', esc(s.readings_collected) + ' / ' + esc(s.target_readings));
+        html += statCard('Complete?', s.is_complete ? pill('good','yes') : pill('warn','in progress'));
+        html += statCard('Started', fmtDate(s.start_time ? new Date(s.start_time*1000).toISOString() : null));
+        html += '</div>';
+      }
+      html += '</div>';
+      var we = data.watering_engine || {};
+      html += '<div class="panel"><h2>Watering decision engine</h2><pre class="raw">' + esc(JSON.stringify(we, null, 2)) + '</pre></div>';
+      document.getElementById('tab-session').innerHTML = html;
+    }
+    if (which === 'market'){
+      var m = data.market_weather_cache || {};
+      var html = '<div class="panel"><h2>IMD / market data cache</h2>';
+      html += '<div class="toolbar"><button class="btn-secondary btn-small" id="force-refresh-btn">Force refresh IMD now</button><span id="refresh-status" class="hint" style="margin:0;"></span></div>';
+      html += '<pre class="raw">' + esc(JSON.stringify(m, null, 2)) + '</pre></div>';
+      document.getElementById('tab-market').innerHTML = html;
+      var btn = document.getElementById('force-refresh-btn');
+      if (btn) btn.addEventListener('click', function(){
+        btn.disabled = true;
+        api('/api/admin/force-refresh-imd').then(function(r){
+          document.getElementById('refresh-status').textContent = r.ok ? 'Refresh started.' : (r.error || 'Failed.');
+          setTimeout(function(){ btn.disabled = false; }, 2000);
+        }).catch(function(){ btn.disabled = false; });
+      });
+    }
+    if (which === 'models'){
+      var ml = data.ml_models || {};
+      var html = '<div class="panel"><h2>Crop &amp; ML model outputs</h2>';
+      if (ml.note) html += '<div class="note">' + esc(ml.note) + '</div>';
+      html += '<div class="grid">';
+      html += statCard('Crops in database', (ml.crops_in_database||[]).length);
+      html += statCard('Cached model files', (ml.cached_model_files||[]).length);
+      html += '</div>';
+      html += '<pre class="raw">' + esc(JSON.stringify(ml, null, 2)) + '</pre></div>';
+      document.getElementById('tab-models').innerHTML = html;
+    }
+  }
+
+  function statCard(label, valueHtml){
+    return '<div class="stat"><div class="label">' + esc(label) + '</div><div class="value">' + valueHtml + '</div></div>';
+  }
+  function pill(kind, text){
+    return '<span class="pill pill-' + kind + '">' + esc(text) + '</span>';
+  }
+
+  function loadUsers(){
+    document.getElementById('tab-users').innerHTML = '<div class="loading">Loading users from Supabase&hellip;</div>';
+    api('/api/admin/users', {page:1, per_page:200}).then(function(res){
+      if (!res.ok){
+        document.getElementById('tab-users').innerHTML = '<div class="panel"><h2>Users &amp; Access</h2><div class="note">Could not load users: ' + esc(JSON.stringify(res.error || res)) + '</div></div>';
+        return;
+      }
+      var rows = (res.users || []).map(function(u){
+        return '<tr>' +
+          '<td>' + esc(u.email) + '<div class="hint" style="font-size:10.5px;">' + esc(u.id) + '</div></td>' +
+          '<td>' + fmtDate(u.last_sign_in_at) + '</td>' +
+          '<td>' + fmtDate(u.created_at) + '</td>' +
+          '<td>' + (u.email_confirmed_at ? pill('good','verified') : pill('warn','unverified')) + '</td>' +
+          '<td>' + (u.banned_until ? pill('bad','banned') : pill('good','active')) + '</td>' +
+          '<td class="row-actions"><button class="btn-secondary btn-small reset-pw" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">Reset password</button></td>' +
+        '</tr>';
+      }).join('');
+      var html = '<div class="panel"><h2>Users &amp; Access</h2>' +
+        '<p class="hint">' + res.count + ' account(s) via Supabase Admin API. Login time = last_sign_in_at.</p>' +
+        '<table><thead><tr><th>Email</th><th>Last login</th><th>Created</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead>' +
+        '<tbody>' + (rows || '<tr><td colspan="6" class="empty">No users found.</td></tr>') + '</tbody></table></div>';
+      document.getElementById('tab-users').innerHTML = html;
+      document.querySelectorAll('.reset-pw').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var id = btn.getAttribute('data-id');
+          var email = btn.getAttribute('data-email');
+          var pw = prompt('New password for ' + email + ' (min 6 characters):');
+          if (!pw) return;
+          btn.disabled = true;
+          api('/api/admin/reset-password', {user_id:id, new_password:pw}).then(function(r){
+            alert(r.ok ? 'Password reset for ' + email : 'Failed: ' + (r.error && JSON.stringify(r.error)));
+            btn.disabled = false;
+          }).catch(function(){ btn.disabled = false; });
+        });
+      });
+    }).catch(function(e){
+      if (e.message !== 'unauthorized'){
+        document.getElementById('tab-users').innerHTML = '<div class="panel">Failed to load users.</div>';
+      }
+    });
+  }
+
+  // Boot: if we already have a token this tab, skip the login screen and verify it
+  // by making an authenticated call; on 401 the api() helper drops back to login.
+  if (getToken()){
+    showApp();
+  }
+})();
+</script>
+</body>
+</html>
