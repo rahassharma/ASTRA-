@@ -623,6 +623,14 @@ void connectWiFiIfEnabled() {
 // thing to test after flashing is whether client.connect() below actually succeeds.
 // Enrolled boards use the isolated fleet endpoint, never the shared analysis session.
 // Diagnostic updates affect reporting only, not sampling or relay behaviour.
+#ifdef ASTRA_FIREBASE_PING_HOST
+#if !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN)
+#error "Firebase ping requires a unique device ID and enrollment token"
+#endif
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+#error "Firebase ping is telemetry-only. Disable ASTRA_ENABLE_OTA or use the Core channel."
+#endif
+#endif
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
 #define ASTRA_FLEET_NODE
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
@@ -757,26 +765,35 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   String body;
   serializeJson(doc, body);
 
+#ifdef ASTRA_FIREBASE_PING_HOST
+  const char *pingHost = ASTRA_FIREBASE_PING_HOST;
+#else
+  const char *pingHost = BACKEND_HOST;
+#endif
   WiFiSSLClient client;
-  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
+  if (!client.connect(pingHost, 443)) {
     Serial.print("[WIFI] WARN: could not reach backend over HTTPS -- skipping this snapshot's push. ");
     Serial.print("(WiFi.status()=");
     Serial.print(WiFi.status());
     Serial.print(" RSSI=");
     Serial.print(WiFi.RSSI());
-    Serial.println("dBm -- a cold/sleeping Render free-tier dyno looks identical to this from here; see the keep-render-awake workflow)");
+    Serial.println("dBm)");
     return;
   }
 
 #ifdef ASTRA_FLEET_NODE
+#ifdef ASTRA_FIREBASE_PING_HOST
+  client.println("POST /astraPing HTTP/1.1");
+#else
   client.println("POST /api/fleet/check-in HTTP/1.0");
+#endif
   client.print("X-Device-Token: ");
   client.println(ASTRA_DEVICE_TOKEN);
 #else
   client.println("POST /api/sensor-reading HTTP/1.1");
 #endif
   client.print("Host: ");
-  client.println(BACKEND_HOST);
+  client.println(pingHost);
   client.println("Content-Type: application/json");
   client.print("Content-Length: ");
   client.println(body.length());
@@ -790,12 +807,16 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
     delay(10);
   }
   String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
-#ifdef ASTRA_FLEET_NODE
+#if defined(ASTRA_FLEET_NODE) && !defined(ASTRA_FIREBASE_PING_HOST)
   if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
 #endif
   client.stop();
 
+#ifdef ASTRA_FIREBASE_PING_HOST
+  Serial.print("[FIREBASE] Fleet ping -> ");
+#else
   Serial.print("[WIFI] Snapshot response -> ");
+#endif
   Serial.println(statusLine);
 }
 
@@ -1190,7 +1211,7 @@ void setup() {
   Serial.println("   BLE: Live streaming mode (every 1-2 seconds)");
   Serial.println("   Snapshots: Every 5 minutes (first one immediately at boot)");
   Serial.println("   Target: 25 readings for analysis");
-  Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- snapshots also posted to the backend directly"
+  Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- reporting to the configured endpoint"
                                    : "   WiFi logging: off (BLE-only, as always)");
   if (ENABLE_BACKEND_DECISION_VALIDATION) {
     Serial.println("   Backend decision validation: ON -- each snapshot also asks the real decision engine directly and logs its answer");

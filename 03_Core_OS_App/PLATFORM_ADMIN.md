@@ -1,5 +1,7 @@
 # ASTRA platform administration
 
+For direct device check-ins that survive Render sleep or filesystem loss, see [Firebase device check-ins](FIREBASE_PINGS.md). The remaining instructions describe the Core channel and shared portal requirements.
+
 ## Activate on the existing ASTRA service
 
 **This repository is not a deployment.** Use the existing Render service to preserve the Core OS, Android WebView and UNO host (`astra-1-uf7q.onrender.com`). Do not expose a folder with a static HTTP server. The separate offline preview never contacts production. Take a backup before changing the existing service or applying any SQL.

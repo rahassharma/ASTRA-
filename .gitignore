@@ -45,3 +45,11 @@ astra-fleet.sqlite3*
 *.key
 astra-releases/
 astra-firebase-service-account.json
+
+# Local Firebase Functions configuration and credentials
+03_Core_OS_App/firebase_ping/.env*
+03_Core_OS_App/firebase_ping/venv/
+03_Core_OS_App/firebase_ping/*.json
+03_Core_OS_App/.firebase/
+firebase-service-account.json
+firebase-debug*.log

@@ -31,6 +31,7 @@ import sqlite3
 import hashlib
 from fleet import Fleet
 from cloud_bridge import research_page
+from firebase_fleet import configured_fleet, CloudUnavailable
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
@@ -2451,7 +2452,7 @@ def _supabase_admin_request(method, path, body=None):
         return 502, {"message": "Supabase is unreachable. Try again later."}
 
 
-FLEET = Fleet()
+FLEET = Fleet(cloud=configured_fleet())
 
 
 # Signed-in Core clients share neither the legacy soil session nor its relay engine.
@@ -3162,7 +3163,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             if path == '/api/fleet/check-in':
                 result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/member':
-                result = FLEET.member(_fleet_owner(self.headers.get('Authorization', '')), p)
+                owner = _fleet_owner(self.headers.get('Authorization', ''))
+                if FLEET.cloud and p.get('action') in ('sync', 'inbox'):
+                    FLEET.cloud.refresh(FLEET)
+                result = FLEET.member(owner, p)
             elif p.get('action') == 'import':
                 result = _sync_workflows()
             elif p.get('action') == 'connections':
@@ -3170,7 +3174,11 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             elif p.get('action') == 'research':
                 result = _research_page(p)
             else:
+                if FLEET.cloud and p.get('action', 'snapshot') in ('snapshot', 'analytics', 'history'):
+                    FLEET.cloud.refresh(FLEET)
                 result = FLEET.admin(p)
+        except CloudUnavailable as error:
+            return self._send_json_error(503, str(error))
         except PermissionError as error:
             return self._send_json_error(403, str(error))
         except (ValueError, TypeError, OverflowError) as error:

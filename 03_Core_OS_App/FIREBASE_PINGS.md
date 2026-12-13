@@ -1,0 +1,49 @@
+# Firebase device check-ins (optional)
+
+This changes the **board → portal ping**, not the original anonymous archive. Firebase mode sends the existing five-minute managed snapshot directly to an HTTPS Firebase Function. No Render request or wake-up is needed to accept it. The collector checks the device token, validates the measurements, and timestamps receipt with its server clock. The portal must still run to display data.
+
+## 1. Prepare private storage
+
+Use a **locked** Firebase Realtime Database instance, preferably separate from the legacy archive. Check billing first: deploying Functions requires Blaze; set budgets and monitor invocations and database bandwidth. Do not deploy to a database with public or untrusted parent grants. Admin SDK/service account access bypasses client rules. On a new dedicated instance the entire Rules tab should be:
+
+```json
+{"rules":{".read":false,".write":false}}
+```
+
+Do **not** paste this over the rules of an existing archive. It would break old clients. The existing `readings`, `decisions` and `serial_log` streams are independent and are never used to verify identity. Keep their rules private. No archive records are moved or deleted.
+
+## 2. Deploy the collector
+
+From `03_Core_OS_App`, with the Firebase CLI signed in to the intended project and Python 3.11 available:
+
+```sh
+python3.11 -m venv firebase_ping/venv
+firebase_ping/venv/bin/python -m pip install -r firebase_ping/requirements.txt
+# Use the exact private RTDB URL from the console, without a trailing slash.
+printf 'ASTRA_FIREBASE_FLEET_URL=https://YOUR-INSTANCE.asia-southeast1.firebasedatabase.app\n' > firebase_ping/.env
+firebase deploy --only functions:astra-ping --project YOUR-PROJECT-ID
+```
+
+Use the same project for the function and the private instance. Grant the runtime service account RTDB read/write access. The HTTPS endpoint must allow calls from boards (the handler authenticates `X-Device-Token`); the database itself must not be public. Use the `asia-southeast1-YOUR-PROJECT-ID.cloudfunctions.net/astraPing` endpoint, **not** the database hostname. Verify that a POST with a JSON object and no device token returns 403 before flashing. Never log request headers or device secrets.
+
+## 3. Configure the portal
+
+Deploy the backend revision containing `firebase_fleet.py`. Set these on the backend server only:
+
+| Variable | Value |
+|---|---|
+| `ASTRA_FIREBASE_FLEET_URL` | Same private HTTPS database URL as in the function |
+| `ASTRA_FIREBASE_PING_HOST` | `asia-southeast1-YOUR-PROJECT-ID.cloudfunctions.net` (host only, no path or scheme) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Absolute path to a private mounted Google service account JSON file, e.g. `/etc/secrets/astra-firebase-service-account.json` |
+
+The server identity now needs **write** access for enrollment and revocation, not just read access. Restrict it to the intended Firebase project. This credential also supplies the existing archive reader; grant separate read access there if necessary. Never put this JSON in Git, the app, firmware or a chat. With both `ASTRA_FIREBASE_*` variables absent the existing Core flow remains unchanged.
+
+**Scope:** `fleet_v1/nodes/d_<id>` holds the enrollment, token hash, farm/owner snapshot at enrollment and latest authenticated ping. `fleet_v1/history/d_<id>` keeps up to 288 recent samples. Admin views and member inbox requests pull changes at most once per 30 seconds per server, retaining original times, on top of the portal's refresh interval. Research and Devices show synchronization state. A failed sync uses cached data; a cached check-in expires at 12 minutes. This is not a complete migration of SQLite. Keep a persistent disk and backups per `PLATFORM_ADMIN.md` for tickets, Core sessions, other farms, updates and legacy devices. `run_production.py` still enforces the storage checks. Do not enable new-database initialization on every restart.
+
+## 4. Assign a physical board
+
+1. **Farms → Register farm** under the farmer's account if necessary. Choose **Enroll device** on the correct farm and select **Firebase**. Use a fresh ID per physical board; existing Core devices are not silently migrated. Retire any previous enrollment once the replacement works.
+2. Save all three private definitions from enrollment (`ASTRA_DEVICE_ID`, `ASTRA_DEVICE_TOKEN`, `ASTRA_FIREBASE_PING_HOST`) in that sketch's ignored `arduino_secrets.h`. Keep Wi-Fi settings. For ESP32, set `ASTRA_ROOT_CA` to the trusted root for the function host. For UNO R4 ensure the Wi-Fi module has current trusted certificates. Do not disable TLS verification.
+3. Leave `ASTRA_ENABLE_OTA` off. Firebase-only nodes are telemetry-only, updated by USB. For remote jobs use the alternative Core channel with no Firebase host definition. UNO's optional decision validation is separate from check-ins and remains off by default.
+4. Flash the managed sketch by USB. Look for `[FIREBASE] Fleet ping ->` and HTTP 200. A 403 means check the ID, token, revocation and function invocation permissions. A successful **archive** write is not a successful **fleet** ping.
+5. Check the private `latest/seen` (Unix seconds), then refresh **Devices** and **Research → All farms**. Verify on staging by stopping the portal for two snapshots, reopening it, checking farm ownership and verifying the original timestamps, not restart time. De-enroll a test node and confirm the function rejects further pings. Never test revocation on an operating installation.

@@ -171,7 +171,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       if (result?.credential) {
         openPanel(
           "Device credential",
-          `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. This credential is shown once. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
+          `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. This credential is shown once. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"${result.ping_host ? `\n#define ASTRA_FIREBASE_PING_HOST "${result.ping_host}"` : ""}`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
         );
       } else
         toast(
@@ -228,7 +228,7 @@ function fleetTable(
   let current = 0,
     visible = [];
   const size = 25;
-  const eligibleDevice = (d) => !d.revoked && !d.pending;
+  const eligibleDevice = (d) => !d.revoked && !d.pending && !d.firebase;
   const oldQuery = panel.querySelector("input[type=search]")?.value || "";
   const oldFilter = panel.querySelector("select")?.value || "";
   panel.innerHTML = `<div class="card registry"><div class="line"><h2>${title}</h2><div class="cluster">${tools}</div></div><p>${description}</p>
@@ -367,7 +367,7 @@ async function loadPlatform() {
   const enroll = (farm) =>
     fleetForm(
       "Enroll device",
-      `${
+      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · persistent telemetry, USB updates</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : '<p>Core check-ins only. Firebase fleet is not configured.</p>'}${
         farm
           ? `<p>${esc(farm.name)}</p>`
           : choices(
@@ -533,7 +533,7 @@ async function loadPlatform() {
       search: (d) =>
         `${d.id} ${d.model} ${d.mode} ${d.firmware} ${farmFor(d).name} ${owner(farmFor(d).owner)}`,
       render: (d) => [
-        subtitle(d.id, d.model),
+        subtitle(d.id, `${d.model} · ${d.firebase ? "Firebase" : "Core"}`),
         subtitle(farmFor(d).name, owner(farmFor(d).owner)),
         badge(status(d)),
         esc(d.mode),
@@ -541,7 +541,7 @@ async function loadPlatform() {
         when(d.seen),
         actionButton("vitals", "Vitals") +
           (!d.revoked
-            ? (d.pending
+            ? (d.firebase ? "" : d.pending
                 ? actionButton("pending", "Pending")
                 : actionButton("update", "Update")) +
               actionButton("revoke", "De-enroll", "danger")
@@ -742,6 +742,7 @@ async function loadPlatform() {
         );
       },
     });
+  if (f.firebase && name === "devices") panel.insertAdjacentHTML("afterbegin",pingSummary(f.firebase));
   if (users.error)
     panel.insertAdjacentHTML(
       "afterbegin",
@@ -1085,13 +1086,17 @@ function fleetTrend(series, unit, step) {
     .join("");
   return `<svg class="research-plot" viewBox="0 0 650 235" role="img" aria-label="Time series of sensor means from ${low} to ${high} ${unit}"><defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="var(--accent)" stop-opacity=".22"/><stop offset="1" stop-color="var(--accent)" stop-opacity=".015"/></linearGradient></defs>${grid}${ticks}<path d="${area}" fill="url(#wash)"/><path d="${lines}" stroke="var(--accent)" stroke-width="2.4" stroke-linejoin="round" fill="none"/>${dots}</svg><div class="line meta"><span>${step / 60}-minute means · local time</span><span>Low ${low} · High ${high} ${unit}</span></div>`;
 }
+function pingSummary(cloud) {
+  if (!cloud) return "";
+  return `<p class="${cloud.state === 'Synced' ? 'meta' : 'notice notice--warning'}">Firebase fleet · ${esc(cloud.state)}${cloud.updated ? ` · Last sync ${when(cloud.updated)}` : ''}</p>`;
+}
 async function loadResearch() {
   const signal = request.signal,
     panel = $("#tab-research");
   const sensor = $("#research-sensor")?.value || "moisture_pct",
     hours = Number($("#research-hours")?.value || 24),
     farm = $("#research-farm")?.value || "";
-  const { farms, nodes, series, step, now } = await fleetCall("analytics", {
+  const { farms, nodes, series, step, now, firebase } = await fleetCall("analytics", {
     sensor,
     hours,
     farm,
@@ -1126,7 +1131,7 @@ async function loadResearch() {
       )
       .join("");
   const samples = series.reduce((s, p) => s + p.count, 0);
-  panel.innerHTML = `<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
+  panel.innerHTML = `${pingSummary(firebase)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
     nodeChannels.map(([k, l]) => [k, l]),
     sensor,
   )}</select></label><label>Time window<select id="research-hours">${options(

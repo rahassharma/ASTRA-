@@ -1,0 +1,8 @@
+{
+  "functions": [{
+    "source": "firebase_ping",
+    "codebase": "astra-ping",
+    "runtime": "python311",
+    "ignore": ["venv", "__pycache__", ".env*", "*.json"]
+  }]
+}

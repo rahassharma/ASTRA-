@@ -132,6 +132,14 @@ float readEC(float currentSoilTemp) {
 #if __has_include("arduino_secrets.h")
 #include "arduino_secrets.h"
 #endif
+#ifdef ASTRA_FIREBASE_PING_HOST
+#if !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN)
+#error "Firebase ping requires a unique device ID and enrollment token"
+#endif
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+#error "Firebase ping is telemetry-only. Disable ASTRA_ENABLE_OTA or use the Core channel."
+#endif
+#endif
 #if defined(ASTRA_DEVICE_TOKEN) && defined(ASTRA_DEVICE_ID)
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
@@ -191,7 +199,11 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
   WiFiClientSecure tls;
   tls.setCACert(ASTRA_ROOT_CA);
   HTTPClient http;
+#ifdef ASTRA_FIREBASE_PING_HOST
+  if (!http.begin(tls, "https://" ASTRA_FIREBASE_PING_HOST "/astraPing")) return;
+#else
   if (!http.begin(tls, "https://" ASTRA_BACKEND_HOST "/api/fleet/check-in")) return;
+#endif
   http.setTimeout(4000);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Device-Token", ASTRA_DEVICE_TOKEN);
@@ -218,6 +230,10 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
   if (fleetAck.length()) body["ack"] = fleetAck;
   String payload;
   serializeJson(body, payload);
+#ifdef ASTRA_FIREBASE_PING_HOST
+  Serial.print("[FIREBASE] Fleet ping -> ");
+  Serial.println(http.POST(payload));
+#else
   if (http.POST(payload) == 200) {
     StaticJsonDocument<1024> offer;
     if (!deserializeJson(offer, http.getString())) {
@@ -244,6 +260,7 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
       }
     }
   }
+#endif
   http.end();
 }
 #endif

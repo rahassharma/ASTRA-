@@ -1,0 +1,118 @@
+"""Exercise both sides of the Firebase contract with an in-memory RTDB."""
+
+from copy import deepcopy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from firebase_fleet import FirebaseFleet, CloudUnavailable
+from firebase_ping.telemetry import accept
+from fleet import Fleet
+
+
+class Reference:
+    def __init__(self, tree, key=None):
+        self.tree, self.key = tree, key
+
+    def child(self, path):
+        data = self.tree
+        *parts, key = path.split("/")
+        for part in parts:
+            data = data.setdefault(part, {})
+        return Reference(data, key)
+
+    def transaction(self, update):
+        value = update(deepcopy(self.tree.get(self.key)))
+        self.tree[self.key] = value
+        return value
+
+
+class FirebaseTests(unittest.TestCase):
+    def setUp(self):
+        self.data = {}
+        self.root = Reference(self.data)
+        self.cloud = FirebaseFleet(
+            "https://private.firebaseio.com", "asia-southeast1-test.cloudfunctions.net"
+        )
+        self.enterContext(patch.object(self.cloud, "request", side_effect=self.rest))
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.fleet = Fleet(self.folder / "first.db", self.cloud)
+        self.fleet.member("alice", dict(action="sync", name="Field 1"))
+        result = self.fleet.admin(dict(action="enroll", device="uno", farm="workflow-alice"))
+        self.assertEqual(result["ping_host"], self.cloud.host)
+        self.token = result["credential"]
+        self.payload = dict(
+            device="uno",
+            firmware="2",
+            mode="Autonomous",
+            moisture_pct=31,
+            soil_ok=False,
+            soil_temp_c=25,
+            ota=True,
+            seen=9999999999,
+            credential="ignore",
+        )
+
+    def rest(self, method, path, data=None):
+        ref = self.root.child(path)
+        if method == "PUT":
+            self.assertNotIn(ref.key, ref.tree)
+            ref.tree[ref.key] = json.loads(json.dumps(data))
+        elif method == "PATCH":
+            ref.tree[ref.key].update(data)
+        return deepcopy(ref.tree.get(ref.key, {}))
+
+    def test_offline_then_empty_render(self):
+        for ts in (1000, 1300, 1600):
+            with patch("firebase_ping.telemetry.time.time", return_value=ts):
+                accept(self.root, self.token, self.payload)
+        self.assertNotIn(self.token, json.dumps(self.data))
+        fresh = Fleet(self.folder / "new.db", self.cloud)
+        for i in range(2):
+            self.cloud.next_sync = 0
+            self.cloud.refresh(fresh)
+            self.assertEqual(self.cloud.status["state"], "Synced")
+        self.assertEqual(len(fresh.admin(dict(action="history", device="uno"))["samples"]), 3)
+        self.assertEqual(fresh.member("bob", dict(action="inbox"))["devices"], [])
+        node = fresh.member("alice", dict(action="inbox"))["devices"][0]
+        self.assertEqual(node["farm"], "Field 1")
+        self.assertEqual(node["seen"], 1600)
+        self.assertNotIn("ota", node["vitals"])
+        self.assertNotIn("credential", json.dumps(fresh.snapshot()))
+        with patch("fleet.time.time", return_value=1610):
+            report = fresh.admin(dict(action="analytics", sensor="moisture_pct", hours=1))
+            self.assertEqual(sum(r["count"] for r in report["series"]), 3)
+            self.assertIsNone(report["nodes"][0]["soil_temp_c"])
+        with self.assertRaises(ValueError):
+            fresh.admin(dict(action="update", devices=["uno"], kind="Diagnostics", target="Extended"))
+        with self.assertRaises(PermissionError):
+            fresh.heartbeat(self.token, self.payload)
+
+    def test_invalid_tokens_and_revocation(self):
+        with self.assertRaises(PermissionError):
+            accept(self.root, "bad", self.payload)
+        with self.assertRaises(ValueError):
+            accept(self.root, self.token, dict(self.payload, moisture_pct=101))
+        self.assertNotIn("latest", self.data["nodes"]["d_uno"])
+        self.fleet.admin(dict(action="revoke", device="uno", reason="Replaced"))
+        with self.assertRaises(PermissionError):
+            accept(self.root, self.token, self.payload)
+        fresh = Fleet(self.folder / "new.db", self.cloud)
+        self.cloud.refresh(fresh)
+        self.assertTrue(fresh.snapshot()["devices"][0]["revoked"])
+
+    def test_no_local_only_enrollment_or_revocation_on_outage(self):
+        self.cloud.request.side_effect = CloudUnavailable("offline")
+        for command in [
+            dict(action="enroll", device="new", farm="workflow-alice"),
+            dict(action="revoke", device="uno", reason="Replaced"),
+        ]:
+            with self.assertRaises(CloudUnavailable):
+                self.fleet.admin(command)
+        self.cloud.refresh(self.fleet)
+        devices = self.fleet.snapshot()["devices"]
+        self.assertEqual(len(devices), 1)
+        self.assertFalse(devices[0]["revoked"])
+        self.assertIn("Sync failed", self.cloud.status["state"])

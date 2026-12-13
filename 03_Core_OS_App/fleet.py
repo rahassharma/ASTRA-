@@ -1,9 +1,9 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
+from firebase_ping.telemetry import identifier, text, number, measurement
 from releases import verified_release, version
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS devices(
  id TEXT PRIMARY KEY, farm TEXT NOT NULL REFERENCES farms(id), model TEXT NOT NULL,
  credential TEXT UNIQUE, enrolled INTEGER NOT NULL, revoked INTEGER,
  seen INTEGER, firmware TEXT, mode TEXT, vitals TEXT);
+CREATE TABLE IF NOT EXISTS firebase_links(device TEXT PRIMARY KEY REFERENCES devices(id),seq INTEGER);
 CREATE TABLE IF NOT EXISTS samples(
  device TEXT REFERENCES devices(id), seen INTEGER, mode TEXT, firmware TEXT, vitals TEXT);
 CREATE INDEX IF NOT EXISTS samples_by_device ON samples(device,seen);
@@ -49,31 +50,6 @@ CREATE TABLE IF NOT EXISTS audit(
 
 def uid():
     return secrets.token_hex(10)
-
-
-def text(data, field, limit=100, optional=False):
-    val = data.get(field, "")
-    if not isinstance(val, str) or len(val) > limit or (not optional and not val.strip()):
-        raise ValueError(f"Invalid {field} (maximum {limit} characters).")
-    return val.strip()
-
-
-def number(value, low, high):
-    if value is None or value == "":
-        return None
-    if not isinstance(value, (float, int, str)) or isinstance(value, bool):
-        raise ValueError("Invalid measurement.")
-    n = float(value)
-    if not math.isfinite(n) or not low <= n <= high:
-        raise ValueError(f"Expected a value between {low} and {high}.")
-    return n
-
-
-def identifier(data, key):
-    value = text(data, key, 64)
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
-        raise ValueError(f"Invalid {key}. Use letters, digits, underscores or hyphens.")
-    return value
 
 
 def many(db, sql, params=()):
@@ -228,8 +204,24 @@ def update_ticket(db, p, now, owner=None):
     db.execute("UPDATE support SET message=? WHERE id=?", (message, ticket))
 
 
+def store_sample(db, device, now, firmware, mode, vitals):
+    db.execute(
+        "UPDATE devices SET seen=?,firmware=?,mode=?,vitals=? WHERE id=?",
+        (now, firmware, mode, json.dumps(vitals), device),
+    )
+    db.execute(
+        "INSERT INTO samples VALUES(?,?,?,?,?)",
+        (device, now, mode, firmware, json.dumps(vitals)),
+    )
+    db.execute(
+        "DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples WHERE device=? ORDER BY seen DESC,rowid DESC LIMIT -1 OFFSET 288)",
+        (device,),
+    )
+
+
 class Fleet:
-    def __init__(self, path=None):
+    def __init__(self, path=None, cloud=None):
+        self.cloud = cloud
         self.path = Path(
             path or os.getenv("ASTRA_FLEET_DB") or Path(__file__).with_name("astra-fleet.sqlite3")
         )
@@ -247,16 +239,61 @@ class Fleet:
         finally:
             db.close()
 
+    def project(self, device, node, missed):
+        """Restore Firebase enrollments and import unseen samples, never replay jobs."""
+        farm = node["farm"]
+        with self.connect() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
+                tuple(
+                    farm.get(k) for k in ("id", "owner", "name", "district", "area", "crop", "updated")
+                ),
+            )
+            owner = db.execute("SELECT owner FROM farms WHERE id=?", (farm["id"],)).fetchone()
+            if not owner or owner["owner"] != farm["owner"]:
+                raise ValueError("Firebase farm ownership conflict.")
+            row = db.execute(
+                """SELECT d.farm,d.revoked,l.seq FROM devices d
+                                LEFT JOIN firebase_links l ON d.id=l.device WHERE d.id=?""",
+                (device,),
+            ).fetchone()
+            if row and (row["seq"] is None or row["farm"] != farm["id"]):
+                raise ValueError("Firebase device identity conflict.")
+            if not row:
+                db.execute(
+                    "INSERT INTO devices(id,farm,model,enrolled) VALUES(?,?,?,?)",
+                    (device, farm["id"], node["model"], node["enrolled"]),
+                )
+                db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
+            if row and row["revoked"]:
+                return
+            if node.get("revoked"):
+                db.execute("UPDATE devices SET revoked=? WHERE id=?", (node["revoked"], device))
+                return
+            previous = row["seq"] if row else 0
+            latest = node.get("latest")
+            if not latest or latest["seq"] <= previous:
+                return
+            records = [r for r in missed if previous < r["seq"] < latest["seq"]]
+            for record in sorted(records, key=lambda r: r["seq"]) + [latest]:
+                values = measurement(
+                    {**record.get("vitals", {}), "firmware": record["firmware"], "mode": record["mode"]}
+                )
+                store_sample(db, device, record["seen"], *values)
+            db.execute("UPDATE firebase_links SET seq=? WHERE device=?", (latest["seq"], device))
+
     def snapshot(self):
         with self.connect(False) as db:
             devices = many(
                 db,
-                """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals
+                """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals,
+                                  id IN (SELECT device FROM firebase_links) AS firebase
                                   FROM devices ORDER BY enrolled DESC""",
             )
             for d in devices:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
             return dict(
+                firebase=self.cloud.status if self.cloud else None,
                 sessions=many(
                     db, "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC"
                 ),
@@ -273,7 +310,9 @@ class Fleet:
         action = p.get("action", "snapshot")
         if action == "analytics":
             with self.connect(False) as db:
-                return research(db, p, int(time.time()))
+                return dict(
+                    research(db, p, int(time.time())), firebase=self.cloud.status if self.cloud else None
+                )
         if action == "snapshot":
             return self.snapshot()
         now = int(time.time())
@@ -305,20 +344,28 @@ class Fleet:
                 return {"id": farm}
             if action == "enroll":
                 device, farm = identifier(p, "device"), text(p, "farm")
-                if not db.execute("SELECT 1 FROM farms WHERE id=?", (farm,)).fetchone():
+                assignment = db.execute("SELECT * FROM farms WHERE id=?", (farm,)).fetchone()
+                if not assignment:
                     raise ValueError("Choose a registered farm.")
                 if db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone():
                     raise ValueError("That ID already exists. Use a new ID for a new enrollment.")
                 model = p.get("model", "UNO R4 WiFi")
                 if model not in ("UNO R4 WiFi", "ESP32"):
                     raise ValueError("Unsupported device model.")
+                cloud = self.cloud if p.get("channel") != "core" else None
+                if p.get("channel") == "firebase" and not cloud:
+                    raise ValueError("Configure Firebase before enrollment.")
                 token = secrets.token_urlsafe(32)
+                digest = hashlib.sha256(token.encode()).hexdigest()
                 db.execute(
                     "INSERT INTO devices(id,farm,model,credential,enrolled) VALUES(?,?,?,?,?)",
-                    (device, farm, model, hashlib.sha256(token.encode()).hexdigest(), now),
+                    (device, farm, model, None if cloud else digest, now),
                 )
+                if cloud:
+                    db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
+                    cloud.enroll(device, assignment, model, digest, now)
                 audit(db, "Device enrolled", device, farm)
-                return {"credential": token}
+                return {"credential": token, "ping_host": cloud.host if cloud else None}
             if action == "revoke":
                 device = identifier(p, "device")
                 if not db.execute(
@@ -331,6 +378,10 @@ class Fleet:
                     (now, device),
                 )
                 audit(db, "Device de-enrolled", device, text(p, "reason", 240))
+                if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
+                    if not self.cloud:
+                        raise ValueError("Restore Firebase connectivity before revoking this device.")
+                    self.cloud.revoke(device, now)
             elif action == "update":
                 return self.queue(db, p, now)
             elif action == "cancel":
@@ -398,6 +449,8 @@ class Fleet:
         batch = uid()
         models = set()
         for device in set(targets):
+            if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
+                raise ValueError("Firebase-only nodes require USB updates.")
             node = db.execute(
                 "SELECT * FROM devices WHERE id=? AND revoked IS NULL", (device,)
             ).fetchone()
@@ -490,64 +543,9 @@ class Fleet:
             ).fetchone()
             if not node:
                 raise PermissionError("Device enrollment invalid.")
-            firmware, mode = text(p, "firmware", 32), text(p, "mode", 40)
-            bounds = {
-                "moisture_pct": (0, 100),
-                "humidity_pct": (0, 100),
-                "air_temp_c": (-80, 120),
-                "soil_temp_c": (-80, 150),
-                "ec_uscm": (0, 1e7),
-                "light_lux": (0, 1e7),
-                "rssi": (-150, 0),
-                "uptime_s": (0, 1e10),
-                "buffer": (0, 1e6),
-                "free_heap": (0, 1e8),
-                "battery_pct": (0, 100),
-                "ec_adc": (0, 16383),
-                "ec_v": (0, 5),
-                "adc_dry": (0, 16383),
-                "adc_wet": (0, 16383),
-                "adc_raw": (0, 16383),
-                "ble_ms": (1, 86400000),
-                "snapshot_ms": (1, 86400000),
-                "relay_elapsed_s": (0, 1e10),
-                "relay_limit_s": (1, 1e10),
-                "buffer_max": (1, 1e6),
-                "crop_id": (0, 255),
-                "vwc_low": (0, 100),
-                "vwc_high": (0, 100),
-                "temp_low": (-80, 150),
-                "temp_high": (-80, 150),
-                "ec_limit": (0, 1e7),
-            }
-            vitals = {k: number(p.get(k), *limits) for k, limits in bounds.items() if k in p}
-            for k in (
-                "relay",
-                "profile",
-                "light_ok",
-                "soil_ok",
-                "air_ok",
-                "humidity_ok",
-                "ble_ready",
-                "ota",
-                "ble_connected",
-            ):
-                if type(p.get(k)) is bool:
-                    vitals[k] = p[k]
-            level = text(p, "diagnostics", 20, True)
-            vitals["diagnostics"] = level
-            db.execute(
-                "UPDATE devices SET seen=?,firmware=?,mode=?,vitals=? WHERE id=?",
-                (now, firmware, mode, json.dumps(vitals), device),
-            )
-            db.execute(
-                "INSERT INTO samples VALUES(?,?,?,?,?)",
-                (device, now, mode, firmware, json.dumps(vitals)),
-            )
-            db.execute(
-                "DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples WHERE device=? ORDER BY seen DESC,rowid DESC LIMIT -1 OFFSET 288)",
-                (device,),
-            )
+            firmware, mode, vitals = measurement(p)
+            level = vitals["diagnostics"]
+            store_sample(db, device, now, firmware, mode, vitals)
             job = db.execute(
                 "SELECT * FROM jobs WHERE device=? AND status IN ('Queued','Offered','Received')",
                 (device,),
@@ -628,7 +626,8 @@ class Fleet:
                 )
             elif action == "advice":
                 crop, message = text(p, "crop"), text(p, "message", 2000)
-                if not db.execute("SELECT 1 FROM farms WHERE id=?", (farm,)).fetchone():
+                assignment = db.execute("SELECT * FROM farms WHERE id=?", (farm,)).fetchone()
+                if not assignment:
                     raise ValueError("Sync your farm first.")
                 last = db.execute(
                     "SELECT * FROM advice WHERE farm=? ORDER BY rowid DESC LIMIT 1", (farm,)
