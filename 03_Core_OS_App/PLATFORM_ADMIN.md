@@ -2,7 +2,7 @@
 
 ## Activate on the existing ASTRA service
 
-**This repository is not a deployment.** Use the existing Render service to preserve the Core OS, Android WebView and UNO host (`astra-1-uf7q.onrender.com`). Do not expose a folder with a static HTTP server. `preview_admin.py` never contacts production. Take a backup before changing the existing service or applying any SQL.
+**This repository is not a deployment.** Use the existing Render service to preserve the Core OS, Android WebView and UNO host (`astra-1-uf7q.onrender.com`). Do not expose a folder with a static HTTP server. The separate offline preview never contacts production. Take a backup before changing the existing service or applying any SQL.
 
 1. Run **ASTRA platform checks** on the branch before releasing. It tests Python and attempts both board builds with test-only definitions and the Android debug build. These builds are not production firmware. Locally use Python 3.11 and `python -m pip install -r requirements.txt`, then `python -m unittest test_admin test_fleet test_live` from `03_Core_OS_App`.
 2. Check `public.soilsense_workflows` in the Supabase project already configured in Core. Confirm a unique `user_id`, JSON `payload`, `phone`, `updated_at` and owner-only row-level policies. `supabase_workflows.sql` is a reviewable setup script; do not blindly replace existing policies. Do not paste credentials into chat, source control or the admin page.
@@ -24,11 +24,7 @@ Keep disabled until **bench tested** with stable power, disconnected pump loads,
 
 ## Opening the console
 
-`python preview_admin.py` opens a **simulation** on port 8080. The standalone `ASTRA Admin Demo.html` is the same demo. Neither requires a password, contacts the backend, nor persists changes across reloads. To regenerate the standalone HTML from this directory:
-
-```sh
-python -c "from preview_admin import *; Path('../ASTRA Admin Demo.html').write_text(preview_html(), encoding='utf-8')"
-```
+Offline demo files and the uploaded reference sketch are intentionally excluded from the production release.
 
 For real use serve `run_production.py` behind HTTPS and open `/admin`. Do not expose the application directory or database through a static web server. Set environment variables before starting the backend:
 
@@ -53,7 +49,5 @@ For real use serve `run_production.py` behind HTTPS and open `/admin`. Do not ex
 Run `python -m unittest test_fleet` for offline lifecycle tests. Run `python -m unittest test_admin test_fleet test_live` with the backend dependencies installed. Live Supabase, certificates, serial output and both board builds require separate staging verification before deployment.
 
 ## Node 09 telemetry
-
-`python compare_admin.py` rebuilds the standalone demo and `ASTRA Dashboard + 09.html`, the offline split view. The right pane displays the unchanged `Uploaded firmware/09/09.ino`, not the credentials header. Do not host the split file publicly; it contains firmware source. Only the standalone dashboard uses simulated reports; the real `/admin` reads enrolled devices.
 
 To report live data, flash `astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino` with private enrollment definitions as above. This is based on the supplied 09 sketch, including dry/wet ADC 16288/7680 and the quiet Firebase serial logger. The original unmodified sketch only posts to the shared legacy endpoint and cannot identify an enrolled node. Default managed version: `2.0.0-09`. The extended diagnostic setting includes the buffer count. **Telemetry** filters the fleet by last reported mode, relay, missing profiles and fallback flags. Online status is based solely on server check-in age. An offline node's displayed state is historical. The 1.5-second BLE interval is local; Wi-Fi snapshots are scheduled every 5 minutes. A profile ID is the numeric ID stored on the board, not a guarantee that the crop still matches the farm record. The conductivity calculation uses an experimental factor in 09.ino, so verify raw EC measurements before acting on it.
