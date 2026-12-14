@@ -219,3 +219,50 @@ class FirebaseTests(unittest.TestCase):
         self.assertEqual(len(devices), 1)
         self.assertFalse(devices[0]["revoked"])
         self.assertIn("Sync failed", self.cloud.status["state"])
+
+
+class FirebaseAccessTests(unittest.TestCase):
+    def test_separate_read_identity(self):
+        from cloud_bridge import firebase_headers, research_page
+        from unittest.mock import Mock
+        import os
+
+        with patch.dict(
+            os.environ,
+            GOOGLE_APPLICATION_CREDENTIALS="fleet.json",
+            ASTRA_FIREBASE_ARCHIVE_CREDENTIALS="reader.json",
+        ), patch("cloud_bridge._credentials", {}), patch(
+            "google.oauth2.service_account.Credentials.from_service_account_file",
+            side_effect=lambda path, **kw: Mock(valid=True, token=path),
+        ) as load, patch(
+            "cloud_bridge.urllib.request.urlopen"
+        ) as read:
+            read.return_value.__enter__.return_value.read.return_value = b"{}"
+            self.assertEqual(firebase_headers()["Authorization"], "Bearer fleet.json")
+            research_page("https://archive.firebaseio.com")
+            self.assertEqual(read.call_args.args[0].get_header("Authorization"), "Bearer reader.json")
+            self.assertEqual(firebase_headers()["Authorization"], "Bearer fleet.json")
+            self.assertEqual(load.call_count, 2)
+            del os.environ["ASTRA_FIREBASE_ARCHIVE_CREDENTIALS"]
+            self.assertEqual(firebase_headers(archive=True), firebase_headers())
+
+    def test_independent_redacted_diagnostics(self):
+        from cloud_bridge import Connectivity
+        from urllib.error import HTTPError
+
+        report = dict(now=2000, devices=[dict(id="uno", enrolled=100, seen=None, firebase=False)])
+        with patch("cloud_bridge.firebase_headers", return_value={}), patch(
+            "cloud_bridge.urllib.request.urlopen",
+            side_effect=HTTPError("secret", 403, "secret", {}, None),
+        ):
+            Connectivity("https://archive.firebaseio.com").annotate(report)
+        self.assertIn("403", report["archive_error"])
+        self.assertNotIn("secret", json.dumps(report))
+        cloud = FirebaseFleet("https://private.firebaseio.com", "")
+        with patch("firebase_fleet.firebase_headers", return_value={"Authorization": "secret"}), patch(
+            "firebase_fleet.requests.request"
+        ) as get:
+            get.return_value.status_code = 401
+            cloud.refresh(None)
+        self.assertIn("401", cloud.status["reason"])
+        self.assertNotIn("secret", json.dumps(cloud.status))

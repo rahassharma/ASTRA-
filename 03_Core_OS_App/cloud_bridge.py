@@ -11,29 +11,49 @@ import urllib.parse
 import urllib.request
 
 _lock = threading.Lock()
-_credentials = None
+_credentials = {}
 
 
-def firebase_headers():
-    global _credentials
-    if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
-        # Existing deployments may already allow reads by the remote monitor.
+class FirebaseError(ValueError):
+    """Only static, operator-safe messages, never upstream response bodies."""
+
+
+def firebase_headers(*, archive=False):
+    setting = (
+        "ASTRA_FIREBASE_ARCHIVE_CREDENTIALS"
+        if archive and os.getenv("ASTRA_FIREBASE_ARCHIVE_CREDENTIALS")
+        else "GOOGLE_APPLICATION_CREDENTIALS"
+    )
+    path = os.getenv(setting)
+    if not path:
         return {}
     from google.oauth2 import service_account
     from google.auth.transport.requests import Request
 
     with _lock:
-        if _credentials is None:
-            _credentials = service_account.Credentials.from_service_account_file(
-                os.environ["GOOGLE_APPLICATION_CREDENTIALS"],
-                scopes=[
-                    "https://www.googleapis.com/auth/firebase.database",
-                    "https://www.googleapis.com/auth/userinfo.email",
-                ],
-            )
-        if not _credentials.valid:
-            _credentials.refresh(Request())
-        return {"Authorization": "Bearer " + _credentials.token}
+        credentials = _credentials.get(path)
+        if credentials is None:
+            try:
+                credentials = service_account.Credentials.from_service_account_file(
+                    path,
+                    scopes=[
+                        "https://www.googleapis.com/auth/firebase.database",
+                        "https://www.googleapis.com/auth/userinfo.email",
+                    ],
+                )
+            except Exception:
+                raise FirebaseError(
+                    f"Check {setting}: unreadable or invalid service account file."
+                ) from None
+            _credentials[path] = credentials
+        if not credentials.valid:
+            try:
+                credentials.refresh(Request())
+            except Exception:
+                raise FirebaseError(
+                    f"Google authorization failed. Check the key for {setting} and server connectivity."
+                ) from None
+        return {"Authorization": "Bearer " + credentials.token}
 
 
 def research_page(base, stream="readings", before="", size=100, *, timeout=8):
@@ -48,11 +68,25 @@ def research_page(base, stream="readings", before="", size=100, *, timeout=8):
         params["endAt"] = json.dumps(before)
     url = f"{base}/{stream}.json?" + urllib.parse.urlencode(params)
     try:
-        request = urllib.request.Request(url, headers=firebase_headers())
+        request = urllib.request.Request(url, headers=firebase_headers(archive=True))
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             data = json.loads(resp.read(2_000_000)) or {}
         if not isinstance(data, dict):
             raise ValueError()
+    except FirebaseError:
+        raise
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise FirebaseError(
+                f"Sensor database denied access (HTTP {error.code}). Grant the server read access in the sensor project or set ASTRA_FIREBASE_ARCHIVE_CREDENTIALS."
+            ) from None
+        raise FirebaseError(
+            f"Sensor database returned HTTP {error.code}. Check the archive instance."
+        ) from None
+    except (TimeoutError, urllib.error.URLError):
+        raise FirebaseError(
+            "Cannot reach sensor database. Check server connectivity and retry."
+        ) from None
     except Exception as e:
         raise ValueError(
             "Firebase read failed. Check the database, service account and read permissions."
@@ -91,6 +125,7 @@ class Connectivity:
         self.refresh_lock = threading.Lock()
         self.retry = 0
         self.recent = None
+        self.archive_error = None
         self.reject_lock = threading.Lock()
         self.rejections = {}
 
@@ -114,7 +149,12 @@ class Connectivity:
                         if device and stamp and 0 < stamp <= time.time() * 1000:
                             latest[device] = max(latest.get(device, 0), int(stamp / 1000))
                     self.recent = latest
-                except ValueError:
+                except ValueError as error:
+                    self.archive_error = (
+                        str(error)
+                        if isinstance(error, FirebaseError)
+                        else "Check sensor database availability and read access."
+                    )
                     self.recent = None
                 self.retry = time.monotonic() + 30
             return self.recent
@@ -125,6 +165,8 @@ class Connectivity:
             return
         latest = self.readings()
         report["archive_available"] = latest is not None
+        if latest is None:
+            report["archive_error"] = self.archive_error
         now = report["now"]
         with self.reject_lock:
             for d in devices:

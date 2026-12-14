@@ -6,7 +6,7 @@ import threading
 import time
 
 import requests
-from cloud_bridge import firebase_headers
+from cloud_bridge import FirebaseError, firebase_headers
 
 
 class CloudUnavailable(Exception):
@@ -31,7 +31,7 @@ class FirebaseFleet:
         try:
             headers = firebase_headers()
             if not headers:
-                raise CloudUnavailable()
+                raise CloudUnavailable("Check GOOGLE_APPLICATION_CREDENTIALS on the server.")
             if method == "PUT":
                 # An enrollment may never overwrite an existing or retired identity.
                 headers = {**headers, "if-match": "null_etag"}
@@ -44,8 +44,16 @@ class FirebaseFleet:
                 allow_redirects=False,
             )
             if not 200 <= reply.status_code < 300 and reply.status_code != 412:
-                raise CloudUnavailable()
+                raise CloudUnavailable(
+                    f"Fleet database {method} returned HTTP {reply.status_code}. Check the fleet URL and service account permissions."
+                )
             result = reply.json()
+        except CloudUnavailable:
+            raise
+        except FirebaseError as error:
+            raise CloudUnavailable(str(error)) from None
+        except requests.Timeout:
+            raise CloudUnavailable("Fleet database request timed out. Retry shortly.") from None
         except Exception:
             raise CloudUnavailable(
                 "Private Firebase fleet unavailable. Check URL and credentials."
@@ -104,17 +112,17 @@ class FirebaseFleet:
                         "SELECT id,seen FROM devices WHERE credential IS NOT NULL AND revoked IS NULL"
                     )
                 )
-            failed = False
+            failure = None
             timestamps = {}
             for device in core:
                 if "d_" + device not in nodes:
                     if device in recovered:
-                        failed = True
+                        failure = "A registered board is missing from the fleet database. Check ASTRA_FIREBASE_FLEET_URL."
                         continue
                     try:
                         fleet.backup_core(device)
                     except Exception:
-                        failed = True
+                        failure = "Core registration backup failed. Check fleet write access and duplicate IDs."
             for key, node in nodes.items():
                 if not re.fullmatch(r"d_[a-zA-Z0-9_-]{1,64}", key):
                     continue
@@ -135,7 +143,7 @@ class FirebaseFleet:
                             missed = self.request("GET", "history/" + key).values()
                         except CloudUnavailable:
                             # Restore the identity even when historical sensor data is unavailable.
-                            failed = True
+                            failure = "Fleet history unavailable. Check read access."
                             if device not in cursors:
                                 fleet.project(device, dict(node, latest=None), [])
                             continue
@@ -143,14 +151,23 @@ class FirebaseFleet:
                         fleet.project(device, node, missed)
                 except Exception:
                     # A conflicting identity must not hide the rest of the registry.
-                    failed = True
+                    failure = f"Cannot restore {device}. Check its registration and farm assignment."
             if timestamps:
                 self.request("PATCH", "nodes", timestamps)
-            if failed:
-                raise CloudUnavailable()
+            if failure:
+                raise CloudUnavailable(failure)
             self.status = {"state": "Synced", "updated": int(time.time())}
-        except Exception:
-            self.status = {"state": "Sync failed · cached data", "updated": self.status.get("updated")}
+        except Exception as error:
+            reason = (
+                str(error)
+                if isinstance(error, CloudUnavailable)
+                else "Check registry format and local storage."
+            )
+            self.status = {
+                "state": "Sync failed · cached data",
+                "updated": self.status.get("updated"),
+                "reason": reason,
+            }
         finally:
             self.next_sync = time.monotonic() + 30
             self.lock.release()

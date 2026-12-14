@@ -17,10 +17,10 @@ function source(d, now) {
   if (deviceStatus(d, now) !== "Online") return "";
   return recent(d.seen, now) ? "Verified check-in" : "Sensor only · unverified";
 }
-function activitySummary(devices, available, now) {
+function activitySummary(devices, available, now, error) {
   if (available == null) return "";
   if (!available)
-    return '<p class="notice notice--warning">Sensor archive unavailable. Online counts use verified check-ins only. Check Firebase readings access in Core connections.</p>';
+    return `<p class="notice notice--warning">Sensor archive unavailable. ${esc(error || "Check Firebase readings access in Core connections.")} Online counts use verified check-ins only.</p>`;
   const online = devices.filter((d) => deviceStatus(d, now) === "Online");
   const verified = online.filter((d) => recent(d.seen, now)).length;
   return `<p class="meta">Online in the last 12 min: <strong>${verified} verified · ${online.length - verified} sensor only</strong>. Sensor-only matches use unverified IDs from the latest 500 Firebase readings.</p>`;
@@ -964,7 +964,7 @@ async function loadPlatform() {
   if (["overview", "devices"].includes(name))
     panel.insertAdjacentHTML(
       "afterbegin",
-      activitySummary(f.devices, f.archive_available, f.now),
+      activitySummary(f.devices, f.archive_available, f.now, f.archive_error),
     );
   if (f.firebase && ["devices", "overview", "telemetry"].includes(name))
     panel.insertAdjacentHTML("afterbegin", pingSummary(f.firebase));
@@ -1313,7 +1313,7 @@ function fleetTrend(series, unit, step) {
 }
 function pingSummary(cloud) {
   if (!cloud) return "";
-  return `<p class="${cloud.state === "Synced" ? "meta" : "notice notice--warning"}">Firebase fleet · ${esc(cloud.state)}${cloud.updated ? ` · Last sync ${when(cloud.updated)}` : ""}</p>`;
+  return `<p class="${cloud.state === "Synced" ? "meta" : "notice notice--warning"}">Firebase fleet · ${esc(cloud.state)}${cloud.reason ? ` · ${esc(cloud.reason)}` : ""}${cloud.updated ? ` · Last sync ${when(cloud.updated)}` : ""}</p>`;
 }
 async function loadResearch() {
   const signal = request.signal,
@@ -1321,13 +1321,21 @@ async function loadResearch() {
   const sensor = $("#research-sensor")?.value || "moisture_pct",
     hours = Number($("#research-hours")?.value || 24),
     farm = $("#research-farm")?.value || "";
-  const { farms, nodes, series, step, now, firebase, archive_available } =
-    await fleetCall("analytics", {
-      connectivity: true,
-      sensor,
-      hours,
-      farm,
-    });
+  const {
+    farms,
+    nodes,
+    series,
+    step,
+    now,
+    firebase,
+    archive_available,
+    archive_error,
+  } = await fleetCall("analytics", {
+    connectivity: true,
+    sensor,
+    hours,
+    farm,
+  });
   if (signal.aborted) return;
   const [, label, unit] = nodeChannels.find((c) => c[0] === sensor);
   const names = new Map(farms.map((r) => [r.id, r.name]));
@@ -1360,7 +1368,7 @@ async function loadResearch() {
       )
       .join("");
   const samples = series.reduce((s, p) => s + p.count, 0);
-  panel.innerHTML = `${pingSummary(firebase)}${activitySummary(nodes, archive_available, now)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
+  panel.innerHTML = `${pingSummary(firebase)}${activitySummary(nodes, archive_available, now, archive_error)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
     nodeChannels.map(([k, l]) => [k, l]),
     sensor,
   )}</select></label><label>Time window<select id="research-hours">${options(
