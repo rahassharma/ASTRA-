@@ -752,11 +752,15 @@
             await releaseInfo();
           const sig = await signature(k, message);
           if (revision !== r) return;
+          const signingId = await keyId(
+            bytes(await subtle.exportKey("raw", k.publicKey)),
+          );
+          if (revision !== r) return;
           const name =
-            `${device}-${version}-${digest.slice(0, 8)}` +
+            `${device}-${version}-${digest.slice(0, 8)}-${signingId}` +
             (board === "ESP32" ? ".bin" : ".ota");
           $("summary").textContent =
-            `${device} · ${board} · ${version} · Ed25519 verified\nSHA-256: ${digest}`;
+            `${device} · ${board} · ${version} · Ed25519 verified\nKey ID: ${signingId}\nSHA-256: ${digest}`;
           for (const [id, filename, data] of [
             ["image", name, img],
             ["sig", name + ".sig", sig],

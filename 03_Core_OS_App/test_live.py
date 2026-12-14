@@ -196,16 +196,20 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(method, "GET")
                 body = json.dumps(bucket).encode()
             elif method == "POST":
-                self.assertEqual(path, "object/" + name)
+                obj = path.removeprefix("object/")
+                self.assertTrue(obj == name or obj.startswith(name + ".sig."))
                 self.assertEqual(headers["x-upsert"], "false")
-                if name in objects:
+                if obj in objects:
                     status = 409
                 else:
-                    objects[name] = data
+                    objects[obj] = data
                 body = b"{}"
             else:
-                self.assertEqual(path, "object/authenticated/" + name)
-                body = objects[name]
+                obj = path.removeprefix("object/authenticated/")
+                self.assertTrue(obj == name or obj.startswith(name + ".sig."))
+                if obj not in objects:
+                    status = 404
+                body = objects.get(obj, b"")
             response = MagicMock()
             response.__enter__.return_value = response
             response.status_code = status
@@ -234,6 +238,15 @@ class LiveTests(unittest.TestCase):
         self.upload(b"different", sign(b"different"), 400)
         self.assertEqual(objects[name], sig + image)
         self.assertFalse(Path(self.root, "node").exists())
+        self.key = Ed25519PrivateKey.generate()
+        os.environ["ASTRA_OTA_PUBLIC_KEY"] = self.key.public_key().public_bytes_raw().hex()
+        self.upload(image, sig, 400)
+        self.assertEqual(len(objects), 1)
+        self.upload(image, sign(image))
+        self.upload(image, sign(image))
+        self.upload(b"other", sign(b"other"), 400)
+        self.assertEqual(len(objects), 2)
+        self.assertEqual(objects[name], sig + image)
         report = dict(
             device="node",
             firmware="2.0.0",
@@ -263,6 +276,28 @@ class LiveTests(unittest.TestCase):
             os.environ["ASTRA_OTA_BUCKET"] = "astra-ota"
             os.environ["ASTRA_OTA_PUBLIC_KEY"] = ""
             self.assertIn("ASTRA_OTA_PUBLIC_KEY", self.fleet.snapshot()["ota_error"])
+
+    def test_disk_rotation_keeps_firmware_immutable(self):
+        from releases import verified_release
+
+        self.enroll()
+        image = b"original"
+
+        def sign(content):
+            return self.key.sign(
+                signed_message("node", "UNO R4 WiFi", "2.0.1", hashlib.sha256(content).hexdigest())
+            )
+
+        previous = sign(image)
+        self.upload(image, previous)
+        self.key = Ed25519PrivateKey.generate()
+        os.environ["ASTRA_OTA_PUBLIC_KEY"] = self.key.public_key().public_bytes_raw().hex()
+        with self.assertRaises(ValueError):
+            verified_release("node", "UNO R4 WiFi", "2.0.1")
+        self.upload(image, previous, 400)
+        self.upload(image, sign(image))
+        self.upload(b"other", sign(b"other"), 400)
+        self.assertEqual(verified_release("node", "UNO R4 WiFi", "2.0.1")[1], image)
 
     def test_signature_diagnostics(self):
         self.enroll()
