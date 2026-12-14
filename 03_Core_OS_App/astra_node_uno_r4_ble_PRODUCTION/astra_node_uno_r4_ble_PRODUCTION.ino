@@ -627,9 +627,6 @@ void connectWiFiIfEnabled() {
 #if !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN)
 #error "Firebase ping requires a unique device ID and enrollment token"
 #endif
-#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-#error "Firebase ping is telemetry-only. Disable ASTRA_ENABLE_OTA or use the Core channel."
-#endif
 #endif
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
 #define ASTRA_FLEET_NODE
@@ -648,17 +645,20 @@ void applyPendingRelease(bool phoneConnected) {
   if (!pendingTicket.length()) return;
   String ticket = pendingTicket;
   pendingTicket = "";
-  if (relayState || phoneConnected || ticket.length() != 64) return;
+  if (relayState || phoneConnected || (bleInitialized && BLE.central()) || ticket.length() != 64) return;
   for (size_t i = 0; i < ticket.length(); ++i) {
     if (!isxdigit(ticket[i])) return;
   }
   String url = String("https://") + BACKEND_HOST + "/api/fleet/release/" + ticket;
   OTAUpdate ota;
   otaFailed = true;
+  Serial.println("[OTA] Fetching signed release from Core");
   if (ota.begin("/update.bin") != OTAUpdate::OTA_ERROR_NONE) return;
   if (ota.setCACert(ASTRA_ROOT_CA) != OTAUpdate::OTA_ERROR_NONE) return;
   if (ota.download(url.c_str(), "/update.bin") <= 0) return;
   if (ota.verify() != OTAUpdate::OTA_ERROR_NONE) return;
+  if (relayState || (bleInitialized && BLE.central())) return;
+  Serial.println("[OTA] Package verified; requesting installation");
   if (ota.update("/update.bin") == OTAUpdate::OTA_ERROR_NONE) otaFailed = false;
 }
 #endif
@@ -818,6 +818,35 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   Serial.print("[WIFI] Snapshot response -> ");
 #endif
   Serial.println(statusLine);
+#if defined(ASTRA_FIREBASE_PING_HOST) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  // Separate command-only poll. A Core outage cannot lose the Firebase snapshot.
+  if (relayState || phoneConnected || (bleInitialized && BLE.central())) return;
+  doc.clear();
+  doc["device"] = ASTRA_DEVICE_ID;
+  doc["firmware"] = ASTRA_FIRMWARE_VERSION;
+  doc["mode"] = "OTA poll";
+  doc["ota"] = true;
+  doc["relay"] = false;
+  doc["ble_connected"] = false;
+  if (lastFleetOffer.length()) doc["ack"] = lastFleetOffer;
+  if (otaFailed) doc["failed"] = true;
+  body = "";
+  serializeJson(doc, body);
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return;
+  client.println("POST /api/fleet/ota HTTP/1.0");
+  client.print("Host: "); client.println(BACKEND_HOST);
+  client.print("X-Device-Token: "); client.println(ASTRA_DEVICE_TOKEN);
+  client.println("Content-Type: application/json");
+  client.print("Content-Length: "); client.println(body.length());
+  client.println("Connection: close");
+  client.println();
+  client.print(body);
+  client.setTimeout(5000);
+  statusLine = client.readStringUntil('\n');
+  Serial.print("[OTA] Poll: "); Serial.println(statusLine);
+  if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
+  client.stop();
+#endif
 }
 
 // ============================================================================

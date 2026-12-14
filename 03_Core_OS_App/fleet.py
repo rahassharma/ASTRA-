@@ -1,7 +1,7 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
 from firebase_ping.telemetry import identifier, text, number, measurement
-from releases import verified_release, version
+from releases import verified_release, version, stage_release, ota_ready
 import hashlib
 import json
 import os
@@ -332,6 +332,7 @@ class Fleet:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
             return dict(
                 firebase=self.cloud.status if self.cloud else None,
+                ota_ready=ota_ready(),
                 sessions=many(
                     db, "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC"
                 ),
@@ -485,6 +486,50 @@ class Fleet:
                 raise ValueError("Unknown fleet operation.")
         return {}
 
+    def upload(self, device, target, image, signature):
+        version(target)
+        if len(target) > 32:
+            raise ValueError("Version must be at most 32 characters.")
+        with self.connect() as db:
+            node = db.execute(
+                "SELECT model,firmware FROM devices WHERE id=? AND revoked IS NULL", (device,)
+            ).fetchone()
+            if not node:
+                raise ValueError("Select an enrolled device.")
+            if node["firmware"] and version(node["firmware"]) >= version(target):
+                raise ValueError("Choose a newer major.minor.patch version.")
+            digest = stage_release(device, node["model"], target, image, signature)
+            audit(db, "Signed OTA staged", device, f"{target} · {digest}")
+            return dict(device=device, target=target, digest=digest, size=len(image))
+
+    def poll_ota(self, token, p):
+        """Firebase boards poll for releases separately. This never records a heartbeat."""
+        if not self.cloud or not token:
+            raise PermissionError("Firebase enrollment required.")
+        device = identifier(p, "device")
+        # Check current revocation and credential against the authoritative registry.
+        remote = self.cloud.request("GET", "nodes/d_" + device)
+        if remote.get("revoked") or not secrets.compare_digest(
+            remote.get("credential", ""), hashlib.sha256(token.encode()).hexdigest()
+        ):
+            raise PermissionError("Device enrollment invalid.")
+        firmware, _, vitals = measurement(p)
+        with self.connect() as db:
+            node = db.execute(
+                """SELECT d.* FROM devices d JOIN firebase_links l ON d.id=l.device
+                               WHERE d.id=? AND d.revoked IS NULL""",
+                (device,),
+            ).fetchone()
+            if not node or remote["farm"]["id"] != node["farm"] or remote["model"] != node["model"]:
+                raise PermissionError("Device enrollment invalid.")
+            job = db.execute(
+                "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",
+                (device,),
+            ).fetchone()
+            if not job:
+                return {}
+            return self._ota_offer(db, job, firmware, vitals, p, int(time.time()))
+
     def queue(self, db, p, now):
         targets = p.get("devices")
         if (
@@ -517,7 +562,8 @@ class Fleet:
         models = set()
         for device in set(targets):
             if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
-                raise ValueError("Firebase-only nodes require USB updates.")
+                if not self.cloud or kind != "OTA":
+                    raise ValueError("Firebase boards require a configured signed OTA channel.")
             node = db.execute(
                 "SELECT * FROM devices WHERE id=? AND revoked IS NULL", (device,)
             ).fetchone()
@@ -537,6 +583,8 @@ class Fleet:
                 if version(target) <= version(node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, _ = verified_release(device, node["model"], target)
+                if "digest" in p and p["digest"] != digest:
+                    raise ValueError("Release changed. Review the signed image again.")
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
             db.execute(

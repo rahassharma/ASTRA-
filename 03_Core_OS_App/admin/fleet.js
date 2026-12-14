@@ -113,7 +113,7 @@ function deviceVitals(d, now) {
     ["Mode", esc(d.mode)],
     ["Board", esc(d.model)],
     ["Firmware", esc(d.firmware)],
-    ["Signed OTA", v.ota ? "Enabled" : "Not advertised"],
+    ["Signed OTA", otaStatus(d)],
     ["Last seen", when(d.seen)],
     [
       "Age at refresh",
@@ -168,6 +168,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       const result = await run(params);
       if (!form.isConnected || !popup.open) return;
       popup.close();
+      if (result?.staged) return reviewOTA(result);
       if (result?.credential) {
         openPanel(
           "Device credential",
@@ -188,24 +189,148 @@ function fleetForm(title, fields, submit, run, danger = false) {
     }
   };
 }
+function otaStatus(d) {
+  if (!d.seen) return "Waiting for first report";
+  if (!d.vitals?.ota) return "Not advertised · USB setup required";
+  if (d.vitals.relay || d.vitals.ble_connected)
+    return "Enabled · waiting for idle";
+  return "Enabled";
+}
+
+function uploadOTA(fleet, selected) {
+  const devices = fleet.devices.filter((d) => !d.revoked);
+  if (!devices.length)
+    return openPanel(
+      "Upload signed OTA",
+      "<p>Enroll a device first. Each release is signed for one device.</p>",
+    );
+  const enabled = !preview && fleet.ota_ready;
+  fleetForm(
+    "Upload signed OTA",
+    `${enabled ? "" : `<div class="notice notice--warning">${preview ? "Preview only. Uploads are disabled." : "Uploads disabled. Configure ASTRA_OTA_DIR on private persistent storage and ASTRA_OTA_PUBLIC_KEY on the server."}</div>`}
+  ${choices(
+    "device",
+    "Target device",
+    devices.map((d) => [
+      d.id,
+      `${d.id} · ${d.model} · ${d.firmware || "Unknown version"}`,
+    ]),
+  )}
+  <p id="ota-state" role="status"></p>
+  ${inputField("target", "Version compiled into the image", 'maxlength="32" placeholder="2.0.1"')}
+  ${inputField("image", "Firmware image · max 8 MiB", 'type="file" accept=".ota,.bin"')}
+  ${inputField("signature", "Detached Ed25519 signature", 'type="file" accept=".sig"')}
+  <p>Use the UNO R4 .ota package or ESP32 application .bin, not source code. Sign offline with releases.py. Never upload a signing key. Uploading alone does not restart the board.</p>`,
+    "Upload & verify",
+    async ({ device, target, image, signature }) => {
+      if (!enabled) throw Error("OTA storage unavailable.");
+      const board = devices.find((d) => d.id === device);
+      const ext = board.model === "ESP32" ? ".bin" : ".ota";
+      if (
+        !image.name.toLowerCase().endsWith(ext) ||
+        !image.size ||
+        image.size > 8388608
+      )
+        throw Error(`Select a ${ext} image up to 8 MiB.`);
+      if (
+        signature.size !== 64 ||
+        !signature.name.toLowerCase().endsWith(".sig")
+      )
+        throw Error("Select the matching 64-byte .sig file.");
+      const hex = Array.from(
+        new Uint8Array(await signature.arrayBuffer()),
+        (b) => b.toString(16).padStart(2, "0"),
+      ).join("");
+      const response = await fetch("/api/admin/ota-upload", {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "X-Admin-Token": session.getItem(TOKEN_KEY),
+          "X-Device-ID": device,
+          "X-Firmware-Version": target,
+          "X-Release-Signature": hex,
+          "Content-Type": "application/octet-stream",
+        },
+        body: image,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.digest)
+        throw Error(result.error || `Upload failed (${response.status}).`);
+      return { staged: result, board };
+    },
+  );
+  const form = $("#fleet-form");
+  const picker = form.elements.device;
+  if (selected) picker.value = selected.id;
+  picker.onchange = () => {
+    const d = devices.find((d) => d.id === picker.value);
+    form.elements.image.value = form.elements.signature.value = "";
+    form.elements.image.accept = !d
+      ? ".ota,.bin"
+      : d.model === "ESP32"
+        ? ".bin"
+        : ".ota";
+    $("#ota-state").textContent = d
+      ? `OTA: ${otaStatus(d)}. ${d.vitals?.ota ? "" : "Install an OTA-enabled build by USB before queuing."}`
+      : "";
+  };
+  picker.onchange();
+  form.querySelector("[type=submit]").disabled = !enabled;
+}
+
+function reviewOTA({ staged, board }) {
+  const info = `<p>${esc(board.id)} · ${esc(board.model)} · ${esc(board.firmware || "Unknown")} → ${esc(staged.target)}</p><p>Verified and staged · ${staged.size.toLocaleString()} bytes</p><pre>SHA-256\n${esc(staged.digest)}</pre>`;
+  if (!board.vitals?.ota)
+    return openPanel(
+      "Release staged",
+      info +
+        "<p>Not queued. This device must first advertise OTA support. Flash the starter firmware by USB and check Vitals.</p>",
+    );
+  fleetForm(
+    "Queue Wi-Fi installation?",
+    info +
+      `<p>The board will download the image on its next eligible poll and restart. Only proceed after bench testing with equipment safely isolated.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
+    "Queue installation",
+    ({ confirm }) =>
+      fleetCall("update", {
+        devices: [board.id],
+        target: staged.target,
+        kind: "OTA",
+        confirm,
+        digest: staged.digest,
+      }),
+    true,
+  );
+}
+
 function rollout(devices) {
   if (!devices.length) return;
+  const firebase = devices.some((d) => d.firebase);
+  const unsupported = devices.filter((d) => !d.vitals?.ota);
   fleetForm(
     "Push update",
     `<p>${devices.length} selected · ${[...new Set(devices.map((d) => esc(d.model)))].join(", ")}</p><details><summary>Review targets</summary>${devices.map((d) => esc(d.id)).join(", ")}</details>
- <label>Update type<select name="kind"><option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option><option value="OTA">Signed OTA · install</option></select></label><div id="update-fields"></div>
+ <label>Update type<select name="kind">${firebase ? "" : '<option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option>'}<option value="OTA">Signed OTA · install</option></select></label><div id="update-fields"></div>
  <p>Offline devices receive the update on their next check-in. A batch is rejected if any target has a pending update.</p>`,
     "Queue update",
     (p) => fleetCall("update", { ...p, devices: devices.map((d) => d.id) }),
   );
   const type = $("#fleet-form select");
-  type.onchange = () =>
-    ($("#update-fields").innerHTML =
+  type.onchange = () => {
+    const blocked = type.value === "OTA" && unsupported.length;
+    $("#fleet-form [type=submit]").disabled = !!blocked;
+    if (blocked) {
+      $("#update-fields").innerHTML =
+        `<div class="notice notice--warning">${unsupported.map((d) => esc(d.id)).join(", ")}: OTA not advertised. Flash an OTA-enabled build with a trusted Core CA over USB first. For Firebase boards, update the collector as well.</div>`;
+      return;
+    }
+    $("#update-fields").innerHTML =
       type.value === "OTA"
-        ? `<div class="notice">${preview ? "Simulation only. " : ""}Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
+        ? `<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release (Updates → Upload OTA). Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
         : type.value === "Diagnostics"
           ? `<label>Reporting level<select name="target"><option>Extended</option><option>Standard</option></select></label><p>Extended adds buffer counts on UNO or free heap on ESP32. This does not change pump control.</p>`
-          : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`);
+          : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`;
+  };
   type.onchange();
 }
 function fleetTable(
@@ -228,7 +353,8 @@ function fleetTable(
   let current = 0,
     visible = [];
   const size = 25;
-  const eligibleDevice = (d) => !d.revoked && !d.pending && !d.firebase;
+  const eligibleDevice = (d) =>
+    !d.revoked && !d.pending && (!d.firebase || d.vitals?.ota);
   const oldQuery = panel.querySelector("input[type=search]")?.value || "";
   const oldFilter = panel.querySelector("select")?.value || "";
   panel.innerHTML = `<div class="card registry"><div class="line"><h2>${title}</h2><div class="cluster">${tools}</div></div><p>${description}</p>
@@ -367,7 +493,7 @@ async function loadPlatform() {
   const enroll = (farm) =>
     fleetForm(
       "Enroll device",
-      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · persistent telemetry, USB updates</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : "<p>Core check-ins only. Firebase fleet is not configured.</p>"}${
+      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · telemetry + optional Core OTA</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : "<p>Core check-ins only. Firebase fleet is not configured.</p>"}${
         farm
           ? `<p>${esc(farm.name)}</p>`
           : choices(
@@ -562,15 +688,14 @@ async function loadPlatform() {
         subtitle(farmFor(d).name, owner(farmFor(d).owner)),
         badge(status(d)),
         esc(d.mode),
-        esc(d.firmware),
+        subtitle(d.firmware || "—", "OTA: " + otaStatus(d)),
         when(d.seen),
         actionButton("vitals", "Vitals") +
           (!d.revoked
-            ? (d.firebase
-                ? ""
-                : d.pending
-                  ? actionButton("pending", "Pending")
-                  : actionButton("update", "Update")) +
+            ? (d.pending
+                ? actionButton("pending", "Pending")
+                : actionButton("update", "Update")) +
+              (!d.pending ? actionButton("upload-ota", "Upload OTA") : "") +
               actionButton("revoke", "De-enroll", "danger")
             : ""),
       ],
@@ -626,6 +751,7 @@ async function loadPlatform() {
             `<p>${esc(job.kind)} → ${esc(job.target)} · ${esc(job.status)}</p><p>Batch ${esc(job.batch)} · ${when(job.updated)}</p>`,
           );
         }
+        if (op === "upload-ota") return uploadOTA(f, d);
         if (op === "update") return rollout([d]);
         fleetForm(
           "De-enroll device",
@@ -644,8 +770,10 @@ async function loadPlatform() {
     table({
       title: "Update history",
       description:
-        "Queued → Offered on check-in → Received by the device → Applied when confirmed. For OTA, Received means download requested; only a matching firmware check-in confirms installation.",
-      tools: actionButton("devices", "Select devices", "primary"),
+        "OTA: Queued waits for a Wi-Fi poll. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
+      tools:
+        actionButton("upload-ota", "Upload OTA", "primary") +
+        actionButton("devices", "Select devices"),
       columns: [
         "Device",
         "Batch",
@@ -674,11 +802,12 @@ async function loadPlatform() {
             : ""),
       ],
       operate: (op, j) => {
+        if (op === "upload-ota") return uploadOTA(f);
         if (op === "devices") return go("devices");
         if (op === "detail")
           return openPanel(
             "Delivery details",
-            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : ""}`,
+            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
           );
         fleetForm(
           "Cancel update",

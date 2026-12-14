@@ -31,6 +31,7 @@ import sqlite3
 import hashlib
 from fleet import Fleet
 from cloud_bridge import research_page
+from releases import MAX_IMAGE
 from firebase_fleet import configured_fleet, CloudUnavailable
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
@@ -3160,7 +3161,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         try:
             if not isinstance(p, dict):
                 raise ValueError('Expected a JSON object.')
-            if path == '/api/fleet/check-in':
+            if path == '/api/fleet/ota':
+                result = FLEET.poll_ota(self.headers.get('X-Device-Token'), p)
+            elif path == '/api/fleet/check-in':
                 result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/member':
                 owner = _fleet_owner(self.headers.get('Authorization', ''))
@@ -3245,6 +3248,26 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             content_length = int(self.headers.get('Content-Length', 0))
         except ValueError:
             return self._send_json_error(400, 'Invalid content length.')
+        if urllib.parse.urlparse(self.path).path == '/api/admin/ota-upload':
+            # Authenticate before reading a binary body. Never accept a client file path.
+            if not ADMIN_SESSIONS.validate(self.headers.get('X-Admin-Token')):
+                return self._send_json_error(401, 'Sign in to upload a release.')
+            if not 0 < content_length <= MAX_IMAGE:
+                return self._send_json_error(413, 'Expected an image up to 8 MiB.')
+            if self.headers.get_content_type() != 'application/octet-stream':
+                return self._send_json_error(415, 'Expected a binary firmware image.')
+            try:
+                signature = bytes.fromhex(self.headers.get('X-Release-Signature', ''))
+                image = self.rfile.read(content_length)
+                if len(image) != content_length:
+                    raise ValueError('Incomplete image.')
+                result = FLEET.upload(self.headers.get('X-Device-ID', ''),
+                                      self.headers.get('X-Firmware-Version', ''), image, signature)
+            except ValueError as error:
+                return self._send_json_error(400, str(error))
+            except (OSError, sqlite3.Error):
+                return self._send_json_error(503, 'Private release storage unavailable.')
+            return self._send_private(result)
         if not 0 <= content_length <= 1024*1024:
             return self._send_json_error(413, 'Request too large.')
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
@@ -3275,7 +3298,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return self._send_json_error(400, str(error))
             except sqlite3.Error:
                 return self._send_json_error(503, 'Account storage unavailable.')
-        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member'):
+        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member', '/api/fleet/ota'):
             return self._fleet_request(parsed_path, payload)
         # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
         # Every /api/admin/* route is POST-only (login included) and, except login

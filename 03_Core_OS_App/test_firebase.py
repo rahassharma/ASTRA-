@@ -98,7 +98,7 @@ class FirebaseTests(unittest.TestCase):
         node = fresh.member("alice", dict(action="inbox"))["devices"][0]
         self.assertEqual(node["farm"], "Field 1")
         self.assertEqual(node["seen"], 1600)
-        self.assertNotIn("ota", node["vitals"])
+        self.assertTrue(node["vitals"]["ota"])
         self.assertNotIn("credential", json.dumps(fresh.snapshot()))
         with patch("fleet.time.time", return_value=1610):
             report = fresh.admin(dict(action="analytics", sensor="moisture_pct", hours=1))
@@ -108,6 +108,23 @@ class FirebaseTests(unittest.TestCase):
             fresh.admin(dict(action="update", devices=["uno"], kind="Diagnostics", target="Extended"))
         with self.assertRaises(PermissionError):
             fresh.heartbeat(self.token, self.payload)
+
+    def test_cloud_ota_poll_is_not_telemetry(self):
+        report = dict(self.payload, firmware="2.0.0", relay=False, ble_connected=False)
+        accept(self.root, self.token, report)
+        self.cloud.refresh(self.fleet)
+        with patch("fleet.verified_release", return_value=("a" * 64, b"fixture")):
+            self.fleet.admin(
+                dict(action="update", kind="OTA", devices=["uno"], target="2.0.1", confirm="INSTALL")
+            )
+            with self.assertRaises(PermissionError):
+                self.fleet.poll_ota("wrong", report)
+            self.assertEqual(self.fleet.poll_ota(self.token, dict(report, relay=True)), {})
+            offer = self.fleet.poll_ota(self.token, report)
+            self.assertEqual(self.fleet.download(offer["ticket"]), b"fixture")
+            self.fleet.poll_ota(self.token, dict(report, firmware="2.0.1"))
+            self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
+            self.assertEqual(len(self.fleet.admin(dict(action="history", device="uno"))["samples"]), 1)
 
     def test_invalid_tokens_and_revocation(self):
         with self.assertRaises(PermissionError):

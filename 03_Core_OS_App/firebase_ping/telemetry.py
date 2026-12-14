@@ -88,8 +88,7 @@ def accept(root, token, payload):
     key = "d_" + identifier(payload, "device")
     digest = hashlib.sha256(token.encode()).hexdigest()
     firmware, mode, vitals = measurement(payload)
-    # The Firebase collector never issues commands or advertises an OTA channel.
-    vitals.pop("ota", None)
+    # Capability only. The collector cannot issue jobs or authorize downloads.
     now = int(time.time())
 
     def update(node):

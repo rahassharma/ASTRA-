@@ -136,9 +136,6 @@ float readEC(float currentSoilTemp) {
 #if !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN)
 #error "Firebase ping requires a unique device ID and enrollment token"
 #endif
-#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-#error "Firebase ping is telemetry-only. Disable ASTRA_ENABLE_OTA or use the Core channel."
-#endif
 #endif
 #if defined(ASTRA_DEVICE_TOKEN) && defined(ASTRA_DEVICE_ID)
 #include <HTTPClient.h>
@@ -233,7 +230,26 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
 #ifdef ASTRA_FIREBASE_PING_HOST
   Serial.print("[FIREBASE] Fleet ping -> ");
   Serial.println(http.POST(payload));
+  http.end();
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  // This is a command poll, not a duplicate sensor report.
+  tls.stop();
+  if (!http.begin(tls, "https://" ASTRA_BACKEND_HOST "/api/fleet/ota")) return;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Token", ASTRA_DEVICE_TOKEN);
+  body.clear();
+  body["device"] = ASTRA_DEVICE_ID;
+  body["firmware"] = ASTRA_FIRMWARE_VERSION;
+  body["mode"] = "OTA poll";
+  body["ota"] = true;
+  if (fleetAck.length()) body["ack"] = fleetAck;
+  if (fleetFlashFailed) body["failed"] = true;
+  payload = "";
+  serializeJson(body, payload);
 #else
+  return;
+#endif
+#endif
   if (http.POST(payload) == 200) {
     StaticJsonDocument<1024> offer;
     if (!deserializeJson(offer, http.getString())) {
@@ -260,7 +276,6 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
       }
     }
   }
-#endif
   http.end();
 }
 #endif

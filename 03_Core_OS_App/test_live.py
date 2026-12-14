@@ -157,6 +157,59 @@ class LiveTests(unittest.TestCase):
         self.check.update(relay=False)
         return self.post("fleet/check-in", self.check, self.device)["ticket"]
 
+    def upload(self, image, signature, expected=200, authorized=True):
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "X-Device-ID": "node",
+            "X-Firmware-Version": "2.0.1",
+            "X-Release-Signature": signature.hex(),
+        }
+        if authorized:
+            headers.update(self.admin)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/admin/ota-upload", image, headers)
+        res = conn.getresponse()
+        data = json.loads(res.read())
+        conn.close()
+        self.assertEqual(res.status, expected, data)
+        return data
+
+    def test_upload_then_confirm(self):
+        device = self.enroll()
+        image = b"\x00\xfftest firmware"
+        digest = hashlib.sha256(image).hexdigest()
+        signature = self.key.sign(signed_message("node", "UNO R4 WiFi", "2.0.1", digest))
+        self.upload(image, signature, 401, False)
+        self.upload(image + b"x", signature, 400)
+        self.assertFalse(Path(self.root, "node").exists())
+        self.assertEqual(self.upload(image, signature)["digest"], digest)
+        self.assertFalse(self.fleet.snapshot()["jobs"])
+        command = dict(
+            action="update",
+            kind="OTA",
+            devices=["node"],
+            target="2.0.1",
+            confirm="INSTALL",
+            digest=digest,
+        )
+        self.post("admin/fleet", command, self.admin, 400)
+        report = dict(
+            device="node",
+            mode="Autonomous",
+            firmware="2.0.0",
+            ota=True,
+            relay=False,
+            ble_connected=False,
+        )
+        self.post("fleet/check-in", report, device)
+        self.post("admin/fleet", dict(command, digest="0" * 64), self.admin, 400)
+        self.post("admin/fleet", command, self.admin)
+        ticket = self.post("fleet/check-in", report, device)["ticket"]
+        self.assertEqual(self.download(ticket, 200), image)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Received")
+        self.post("fleet/check-in", dict(report, firmware="2.0.1"), device)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
+
     def test_signed_delivery(self):
         ticket = self.offer()
         self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))

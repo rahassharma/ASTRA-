@@ -1539,6 +1539,12 @@ button {
   gap: 16px;
   min-width: 0;
 }
+#fleet-form input[type="file"],
+#fleet-form select,
+#fleet-form label {
+  min-width: 0;
+  max-width: 100%;
+}
 #fleet-form label {
   display: grid;
   gap: 7px;
