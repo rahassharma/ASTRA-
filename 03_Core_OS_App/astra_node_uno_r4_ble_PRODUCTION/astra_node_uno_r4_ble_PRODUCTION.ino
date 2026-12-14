@@ -121,9 +121,7 @@ const uint16_t BACKEND_PORT = 443;                       // HTTPS -- Render only
 // i.e. validating that ASTRA/Core UI is useful, not just that this board's own hysteresis
 // is. See queryBackendDecisionAndLog() below. Requires ENABLE_WIFI_LOGGING = true above.
 const bool ENABLE_BACKEND_DECISION_VALIDATION = false;  // opt-in -- flip true to collect this
-const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000;     // give up after this long so a
-                                                          // misconfigured/absent network can
-                                                          // never hang BLE/relay setup
+const uint32_t WIFI_CONNECT_TIMEOUT_MS = 20000;  // association + DHCP per attempt
 
 // Render's free tier has no persistent disk -- confirmed on real hardware that its
 // local research_log.jsonl gets wiped every time the free instance restarts (idle
@@ -248,7 +246,7 @@ void setRelay(bool on, const char* decisionReason) {
   relayState = on;
   bool pinLevel = RELAY_ACTIVE_LOW ? !on : on;
   digitalWrite(PIN_RELAY, pinLevel ? HIGH : LOW);
-  relayCharacteristic.writeValue(on ? 1 : 0);
+  if (bleInitialized) relayCharacteristic.writeValue(on ? 1 : 0);
   if (on) {
     relayOnSince = millis();
   } else {
@@ -558,65 +556,72 @@ void pushLiveDataToBLE() {
 // ============================================================================
 // WIFI DATA LOGGING (OPTIONAL) -- push the snapshot straight to the backend
 // ============================================================================
-// Separate from everything above: never touches BLE, the relay, or the crop profile.
-// Only runs if ENABLE_WIFI_LOGGING is true, and only at the same cadence the
-// FULL SNAPSHOT block in loop() already samples at -- it reuses the exact reading
-// addToBuffer() just received, so the BLE-buffered snapshot and the WiFi-logged one
-// always agree. Posts to /api/sensor-reading, the same endpoint Core_UI.html itself
-// already calls when a phone is bridging BLE to the backend, so no new backend
-// ingestion logic was needed -- just this new sender.
+// Association and DHCP run independently of sampling. WiFiS3 normally waits
+// inside begin(); let the modem associate while loop() services BLE instead.
+bool wifiLoggingReady = false;
+bool wifiJoining = false;
+uint32_t wifiAttemptAt = 0, wifiPollAt = 0, wifiPollDelay = 0;
+uint32_t wifiBackoff = 5000;
+bool deferredUpload = false;
+bool retryFleet = false;
+uint32_t retryFleetAt = 0;
 
-bool wifiLoggingReady = false;  // true once WiFi.begin() has actually succeeded
+void releaseWiFiLink() {
+  wifiLoggingReady = false;
+  wifiJoining = false;
+  WiFi.end();  // clear stale WiFiS3 sockets, not the board or the BLE service
+  wifiPollAt = millis();
+  wifiPollDelay = wifiBackoff;
+  Serial.print("[WIFI] Rejoin in seconds: "); Serial.println(wifiBackoff / 1000);
+  wifiBackoff = wifiBackoff >= 15000 ? 30000 : wifiBackoff * 2;
+}
 
-void connectWiFiIfEnabled() {
-  if (!ENABLE_WIFI_LOGGING) {
-    Serial.println("[WIFI] Logging disabled (ENABLE_WIFI_LOGGING = false) -- BLE-only, as always.");
+void serviceWiFi() {
+  if (!ENABLE_WIFI_LOGGING) return;
+  const uint32_t now = millis();
+  if (uint32_t(now - wifiPollAt) < wifiPollDelay) return;
+  wifiPollAt = now;
+  if (!wifiJoining && !wifiLoggingReady) {
+    Serial.println("[WIFI] Starting station; waiting for association and DHCP");
+    WiFi.setTimeout(250);
+    WiFi.begin(ssid, password); // a timeout here does not cancel association
+    wifiAttemptAt = millis();
+    wifiJoining = true;
+    wifiPollDelay = 1000;
     return;
   }
-  Serial.print("[WIFI] Connecting to \"");
-  Serial.print(ssid);
-  Serial.println("\"...");
-  WiFi.begin(ssid, password);
-
-  unsigned long startAttempt = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - startAttempt) < WIFI_CONNECT_TIMEOUT_MS) {
-    delay(250);
-    Serial.print(".");
+  const int status = WiFi.status();
+  IPAddress ip(0, 0, 0, 0);
+  if (status == WL_CONNECTED) ip = WiFi.localIP();
+  if (ip[0] != 0 && ip[0] < 224 && ip[0] != 127 && !(ip[0] == 169 && ip[1] == 254)) {
+    if (!wifiLoggingReady) {
+      Serial.print("[WIFI] Connected. IP: "); Serial.println(ip);
+    }
+    wifiLoggingReady = true;
+    wifiJoining = false;
+    wifiBackoff = 5000;
+    wifiPollDelay = 5000;
+    return;
   }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    // WL_CONNECTED only means the radio associated with the router (L2) -- on this
-    // board's WiFiS3 core the DHCP lease (L3) can take a moment longer to land, so
-    // localIP() can still read 0.0.0.0 right after status flips to WL_CONNECTED.
-    // Wait for a real address before declaring success, so we never log "Connected"
-    // while the board actually has no usable IP yet.
-    unsigned long ipWaitStart = millis();
-    while (WiFi.localIP() == IPAddress(0, 0, 0, 0) && (millis() - ipWaitStart) < 5000) {
-      delay(200);
-      Serial.print(".");
+  if (wifiLoggingReady || uint32_t(now - wifiAttemptAt) >= WIFI_CONNECT_TIMEOUT_MS) {
+    Serial.print(status == WL_CONNECTED ? "[WIFI] No usable DHCP lease. Status: " : "[WIFI] Station unavailable. Status: ");
+    Serial.println(status);
+#if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
+    if (wifiLoggingReady && !retryFleet) {
+      retryFleet = true;
+      retryFleetAt = now;
     }
-
-    if (WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
-      wifiLoggingReady = true;
-      Serial.print("\n[WIFI] Connected. IP: ");
-      Serial.println(WiFi.localIP());
-    } else {
-      wifiLoggingReady = false;
-      Serial.println("\n[WIFI] WARN: associated to the network but never got an IP (DHCP didn't complete) -- continuing BLE-only.");
-      Serial.println("[WIFI]       Try power-cycling the router or the board, or check the router's DHCP client list/lease count.");
-    }
-  } else {
-    wifiLoggingReady = false;
-    Serial.println("\n[WIFI] WARN: could not connect within the timeout -- continuing BLE-only.");
-    Serial.println("[WIFI]       Check ssid/password above -- or this venue's WiFi may just be out of reach.");
+#endif
+    releaseWiFiLink();
   }
 }
 
-// Sends one snapshot reading to /api/sensor-reading over HTTPS. Best-effort: on any
-// failure this logs a warning and returns -- it never retries in a tight loop and never
-// blocks for longer than WIFI_CONNECT_TIMEOUT_MS, so a bad network can cost at most a
-// few seconds once every 5 minutes, never hang the board.
-//
+// One bounded extra fleet attempt after a transport timeout. Never repeat a
+// rejected credential or duplicate an archive POST just because Core slept.
+bool fleetRetryDue(uint32_t now) {
+  return wifiLoggingReady && retryFleet && uint32_t(now - retryFleetAt) >= 60000;
+}
+
 // NOTE (verify on real hardware before relying on this at the exhibition): WiFiSSLClient
 // on the UNO R4's WiFiS3 core should validate Render's certificate against its bundled
 // root CA store, but this hasn't been run against real hardware here -- the very first
@@ -636,7 +641,7 @@ void connectWiFiIfEnabled() {
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.0-09"
+#define ASTRA_FIRMWARE_VERSION "2.0.3"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -707,17 +712,8 @@ void readFleetOffer(WiFiSSLClient &client) {
 #define ASTRA_LOG_ID "ASTRA-UNO-R4-01"
 #endif
 
-void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool soilOK, bool airOK, bool humidityOK, bool luxOK) {
-  if (!ENABLE_WIFI_LOGGING) return;
-
-  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
-    Serial.println("[WIFI] Not connected -- retrying once before this snapshot's push...");
-    connectWiFiIfEnabled();
-    if (!wifiLoggingReady) {
-      Serial.println("[WIFI] Still not connected -- skipping this snapshot's WiFi push (BLE snapshot already buffered).");
-      return;
-    }
-  }
+bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool soilOK, bool airOK, bool humidityOK, bool luxOK) {
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return false;
 
   StaticJsonDocument<1280> doc;
 #ifdef ASTRA_FLEET_NODE
@@ -782,7 +778,7 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
     Serial.print(" RSSI=");
     Serial.print(WiFi.RSSI());
     Serial.println("dBm)");
-    return;
+    return false;
   }
 
 #ifdef ASTRA_FLEET_NODE
@@ -822,6 +818,7 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   Serial.print("[WIFI] Snapshot response -> ");
 #endif
   Serial.println(statusLine);
+  const bool responseReceived = statusLine.startsWith("HTTP/");
 #ifdef ASTRA_FLEET_NODE
   if (statusLine.indexOf(" 403 ") >= 0) Serial.println("[FLEET] Rejected. Compare this sketch's header using Admin > Devices > Check setup.");
   if (statusLine.indexOf(" 400 ") >= 0) Serial.println("[FLEET] Check-in data rejected. Check report format and sensor ranges.");
@@ -829,7 +826,7 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 #endif
 #if defined(ASTRA_FIREBASE_PING_HOST) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   // Separate command-only poll. A Core outage cannot lose the Firebase snapshot.
-  if (relayState || phoneConnected || (bleInitialized && BLE.central())) return;
+  if (relayState || phoneConnected || (bleInitialized && BLE.central())) return responseReceived;
   doc.clear();
   doc["device"] = ASTRA_DEVICE_ID;
   doc["firmware"] = ASTRA_FIRMWARE_VERSION;
@@ -841,7 +838,7 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   if (otaFailed) doc["failed"] = true;
   body = "";
   serializeJson(doc, body);
-  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return;
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return responseReceived;
   client.println("POST /api/fleet/ota HTTP/1.0");
   client.print("Host: "); client.println(BACKEND_HOST);
   client.print("X-Device-Token: "); client.println(ASTRA_DEVICE_TOKEN);
@@ -856,6 +853,7 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
   client.stop();
 #endif
+  return responseReceived;
 }
 
 // ============================================================================
@@ -866,14 +864,8 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 // one snapshot's Firebase copy is skipped. Posts to Firebase Realtime Database's
 // REST API, which auto-generates a unique key per POST -- exactly like appending
 // one line to an unbounded log, but it actually survives a backend restart.
-void pushReadingToFirebase(const SoilReading &reading) {
-  if (!ENABLE_WIFI_LOGGING) return;
-
-  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
-    // pushReadingOverWiFi() already tried a reconnect for this same snapshot --
-    // if it's still down, there's nothing more to try here.
-    return;
-  }
+bool pushReadingToFirebase(const SoilReading &reading) {
+  if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return false;
 
   StaticJsonDocument<384> doc;
   doc["node_id"] = ASTRA_LOG_ID;
@@ -895,7 +887,7 @@ void pushReadingToFirebase(const SoilReading &reading) {
   WiFiSSLClient client;
   if (!client.connect(FIREBASE_HOST, FIREBASE_PORT)) {
     Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this snapshot's push.");
-    return;
+    return false;
   }
 
   client.println("POST /readings.json HTTP/1.1");
@@ -917,6 +909,7 @@ void pushReadingToFirebase(const SoilReading &reading) {
 
   Serial.print("[FIREBASE] Snapshot pushed -> ");
   Serial.println(statusLine);
+  return statusLine.startsWith("HTTP/");
 }
 
 // ============================================================================
@@ -1071,7 +1064,7 @@ void queryBackendDecisionAndLog(const SoilReading &reading) {
   if (!ENABLE_WIFI_LOGGING || !ENABLE_BACKEND_DECISION_VALIDATION) return;
 
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) {
-    return;  // pushReadingOverWiFi() already tried a reconnect for this same snapshot
+    return;  // serviceWiFi will rejoin independently
   }
 
   StaticJsonDocument<384> doc;
@@ -1201,16 +1194,16 @@ void queryBackendDecisionAndLog(const SoilReading &reading) {
 // ============================================================================
 
 void setup() {
-  Serial.begin(115200);
-  delay(2000);
-
-  Serial.println("\n\nASTRA Node - UNO R4 BLE LIVE STREAMING\n");
-
-  // Relay: default OFF at boot, always -- never assume a prior state. Set the raw pin
-  // directly here (before BLE is up) so the pump is guaranteed off from power-on;
+  // Set the relay to OFF before starting any sensor or radio initialization;
   // setRelay() is called again after setupBLE() below to sync the GATT characteristic.
+  digitalWrite(PIN_RELAY, RELAY_ACTIVE_LOW ? HIGH : LOW);
   pinMode(PIN_RELAY, OUTPUT);
   digitalWrite(PIN_RELAY, RELAY_ACTIVE_LOW ? HIGH : LOW);
+  Serial.begin(115200);
+
+  delay(2000); // let the connectivity module boot with the relay already off
+  Serial.println("\nASTRA Node - UNO R4 WiFi / automatic recovery");
+  serviceWiFi(); // start association before BLE starts using the shared modem
 
   // Initialize sensors
   soilTempSensor.begin();
@@ -1242,12 +1235,13 @@ void setup() {
 
   float initialReading = readRawMoisturePercent();
   ekf_x_hat = initialReading;
-
-  connectWiFiIfEnabled();  // optional -- never blocks longer than WIFI_CONNECT_TIMEOUT_MS
+  currentVWC = initialReading; // do not use a zero-initialized reading on a cold boot
+  serviceWiFi();
 
   Serial.println("\nOK SYSTEM READY");
 #ifdef ASTRA_FLEET_NODE
   Serial.print("[FLEET] Device: "); Serial.println(ASTRA_DEVICE_ID);
+  Serial.print("[FLEET] Firmware: "); Serial.println(ASTRA_FIRMWARE_VERSION);
 #ifdef ASTRA_FIREBASE_PING_HOST
   Serial.print("[FLEET] Firebase check-in: "); Serial.println(ASTRA_FIREBASE_PING_HOST);
 #else
@@ -1259,12 +1253,12 @@ void setup() {
   Serial.println("   BLE: Live streaming mode (every 1-2 seconds)");
   Serial.println("   Snapshots: Every 5 minutes (first one immediately at boot)");
   Serial.println("   Target: 25 readings for analysis");
-  Serial.println(wifiLoggingReady ? "   WiFi logging: ON -- reporting to the configured endpoint"
+  Serial.println(ENABLE_WIFI_LOGGING ? "   WiFi logging: enabled (automatic reconnect)"
                                    : "   WiFi logging: off (BLE-only, as always)");
   if (ENABLE_BACKEND_DECISION_VALIDATION) {
     Serial.println("   Backend decision validation: ON -- each snapshot also asks the real decision engine directly and logs its answer");
   }
-  Serial.println(wifiLoggingReady ? "   Serial log mirror: ON -- crop-profile syncs and offline-autonomy decisions also go straight to Firebase (bypasses Render entirely)"
+  Serial.println(ENABLE_WIFI_LOGGING ? "   Serial log mirror: ON -- crop-profile syncs and offline-autonomy decisions also go straight to Firebase (bypasses Render entirely)"
                                    : "   Serial log mirror: off (needs WiFi logging on)");
   Serial.println();
 }
@@ -1280,15 +1274,14 @@ void loop() {
   // sees "GATT server disconnected -- cannot retrieve services" right after connecting,
   // even though advertising and the initial connect handshake succeed. This one call is
   // the fix for that exact symptom.
-  BLE.poll();
+  if (bleInitialized) BLE.poll();
 
   // Whether the phone is here right now. When it is, its WATERING_ENGINE decision (which
   // also sees weather/forecast data this board can't reach on its own) drives the relay
   // via the write-from-phone block below. When it isn't, applyAutonomousIrrigation() takes
   // over using whatever crop profile was last synced (UP1/UP2) -- see loadCropProfile()/
   // saveCropProfileIfChanged() above for how that profile gets here and survives reboots.
-  BLEDevice central = BLE.central();
-  bool phoneConnected = (bool)central;
+  bool phoneConnected = bleInitialized && (bool)BLE.central();
 
   unsigned long currentMillis = millis();
 
@@ -1296,7 +1289,7 @@ void loop() {
   // Core_UI.html writes 1 or 0 to relayCharacteristic whenever the WATERING_ENGINE
   // decision it polled from the Render backend changes. .written() is only true once
   // per incoming write, so this only fires on an actual command, not every loop.
-  if (relayCharacteristic.written()) {
+  if (bleInitialized && relayCharacteristic.written()) {
     bool wantOn = (relayCharacteristic.value() != 0);
     if (wantOn != relayState) {
       // Mirrors the backend watering engine's decision -- Core_UI.html logs this event
@@ -1307,7 +1300,7 @@ void loop() {
   }
 
   // ======== CROP PROFILE: apply UP1 (crop just selected) or UP2 (daily sync) writes ========
-  if (cropProfileCharacteristic.written()) {
+  if (bleInitialized && cropProfileCharacteristic.written()) {
     int len = cropProfileCharacteristic.valueLength();
     if (len == (int)sizeof(CropProfile)) {
       CropProfile incoming;
@@ -1374,11 +1367,19 @@ void loop() {
   }
 
   // ======== FULL SNAPSHOT (every 5 minutes, first one immediately at boot) ========
-  if (!firstSnapshotTaken || (currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS)) {
-    lastSampleTime = currentMillis;
-    firstSnapshotTaken = true;
-
-    Serial.println("\nSNAPSHOT: Taking reading...");
+  serviceWiFi();
+  currentMillis = millis();
+  const bool scheduled = !firstSnapshotTaken || currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS;
+  const bool catchUp = wifiLoggingReady && deferredUpload;
+  const bool fleetOnly = !scheduled && !catchUp && fleetRetryDue(currentMillis);
+  if (scheduled || catchUp || fleetOnly) {
+    if (scheduled) {
+      lastSampleTime = currentMillis;
+      firstSnapshotTaken = true;
+      Serial.println("\nSNAPSHOT: Taking reading...");
+    } else {
+      Serial.println("[WIFI] Sending fresh recovery report");
+    }
 
     float rawMoisture = readRawMoisturePercent();
     float ekfMoisture = execute_EKF(rawMoisture);
@@ -1417,33 +1418,49 @@ void loop() {
       lightLux
     };
 
-    addToBuffer(reading);
-    pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);        // optional -- no-op unless ENABLE_WIFI_LOGGING is true
+    // Keep local analysis on the five-minute clock. Do not replay a stale
+    // reading with a new timestamp after a long outage.
+    if (scheduled) addToBuffer(reading);
+    deferredUpload = ENABLE_WIFI_LOGGING && !wifiLoggingReady;
+    retryFleet = false;
+    if (wifiLoggingReady) {
+      const bool reachedServer = pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);
 #if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-    applyPendingRelease(phoneConnected);
+      applyPendingRelease(phoneConnected);
 #endif
-    pushReadingToFirebase(reading);      // the durable copy Remote Monitor actually reads from
-    queryBackendDecisionAndLog(reading); // optional -- no-op unless ENABLE_BACKEND_DECISION_VALIDATION is true
-
-    // Build JSON for snapshot
-    Serial.print("{\"node_id\":\"" ASTRA_LOG_ID "\",");
-    Serial.print("\"timestamp_unix\":");
-    Serial.print(reading.timestamp_unix);
-    Serial.print(",\"ekf_moisture\":");
-    Serial.print(ekfMoisture, 2);
-    Serial.print(",\"soil_temp\":");
-    Serial.print(soilTemp, 2);
-    Serial.print(",\"air_temp\":");
-    Serial.print(airTemp, 2);
-    Serial.print(",\"humidity\":");
-    Serial.print(humidity, 2);
-    Serial.print(",\"ec\":");
-    Serial.print(ec, 1);
-    Serial.print(",\"light_lux\":");
-    Serial.print((int)lightLux);
-    Serial.print(",\"buffer_size\":");
-    Serial.println(bufferCount);
-    Serial.println("}");
+      if (!fleetOnly) {
+        const bool reachedArchive = pushReadingToFirebase(reading);
+        queryBackendDecisionAndLog(reading);
+        if (!reachedServer && !reachedArchive) releaseWiFiLink();
+#ifdef ASTRA_FLEET_NODE
+        if (!reachedServer) {
+          retryFleet = true;
+          retryFleetAt = millis();
+        }
+#endif
+      }
+    }
+    if (scheduled) {
+      // Build JSON for snapshot
+      Serial.print("{\"node_id\":\"" ASTRA_LOG_ID "\",");
+      Serial.print("\"timestamp_unix\":");
+      Serial.print(reading.timestamp_unix);
+      Serial.print(",\"ekf_moisture\":");
+      Serial.print(ekfMoisture, 2);
+      Serial.print(",\"soil_temp\":");
+      Serial.print(soilTemp, 2);
+      Serial.print(",\"air_temp\":");
+      Serial.print(airTemp, 2);
+      Serial.print(",\"humidity\":");
+      Serial.print(humidity, 2);
+      Serial.print(",\"ec\":");
+      Serial.print(ec, 1);
+      Serial.print(",\"light_lux\":");
+      Serial.print((int)lightLux);
+      Serial.print(",\"buffer_size\":");
+      Serial.println(bufferCount);
+      Serial.println("}");
+    }
   }
 
   // ======== SERIAL COMMANDS ========
@@ -1452,6 +1469,7 @@ void loop() {
     cmd.trim();
 
     if (cmd == "STATUS") {
+      Serial.print("[WIFI] Link ready: "); Serial.println(wifiLoggingReady);
       Serial.print("{\"readings_buffered\":");
       Serial.print(bufferCount);
       Serial.print(",\"current_vwc\":");
