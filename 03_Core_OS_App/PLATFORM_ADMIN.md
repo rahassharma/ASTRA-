@@ -116,3 +116,14 @@ Set Supabase Auth Site URL and allowlisted redirect to the exact production HTTP
 - **Super Admin → Farms → Remove farm**: verify the owner, ID and device count, then type the farm name. This archives the complete farm, removes its devices, jobs and advisories from active views, revokes board credentials and cancels pending jobs. It cannot recall a downloaded release or switch off equipment. Verify site safety separately. There is no portal undo. The farmer login, workflow, support threads, audit entries and historical samples are not erased. Other farms are unaffected.
 - Removed primary farms are excluded from workflow import and member sync. With Firebase fleet enabled, removal writes a marker under `fleet_v1/nodes/removed_<farm-id>` together with credential revocations, so even a rebuilt cache excludes the farm. If Firebase sync fails, reconcile the fleet before retrying. Back up the registry before changes.
 - **Core → Dashboard → Edit location**, or **Account → Edit location**: select the state/UT and district and save. This updates the current user's primary workflow and refreshes local weather and market information without resetting the crop or restarting analysis. The existing workflow sync saves the location to Supabase when connected. It does not relocate other farms or restore an archived farm.
+
+### OTA Studio inside Admin
+
+Open **Updates → OTA Studio** to package and sign a compiled UNO `.bin` or
+existing `.ota` in the browser, then select **Upload to Admin**. The private
+signing key remains in the sandboxed browser frame; the server receives only
+the signed image and signature. Upload verifies and stages the release; a
+separate `INSTALL` confirmation is still required before a board can install.
+The device ID, board and compiled version must match the actual image. This
+studio does not compile `.ino`, `.h`, or project ZIP files. Arduino IDE or an
+independently secured build environment is still needed for compilation.

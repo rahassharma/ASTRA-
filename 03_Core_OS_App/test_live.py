@@ -61,6 +61,17 @@ class LiveTests(unittest.TestCase):
         self.alice = {"Authorization": "Bearer alice"}
         self.bob = {"Authorization": "Bearer bob"}
 
+    def test_admin_studio_asset_is_same_origin_framed(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/admin/ota-studio.html")
+        response = conn.getresponse()
+        data = response.read()
+        self.assertEqual(response.status, 200)
+        self.assertIn("frame-ancestors 'self'", response.getheader("Content-Security-Policy"))
+        self.assertIn(b'astra-studio-stage', data)
+        self.assertIn(b"connect-src 'none'", data)
+        conn.close()
+
     def post(self, path, body, headers=None, expected=200):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("POST", "/api/" + path, json.dumps(body), headers or {})

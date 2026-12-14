@@ -2932,6 +2932,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/admin/panel.css': 'text/css', '/admin/panel.js': 'text/javascript',
             '/admin/tokens.css': 'text/css',
             '/admin/components.css': 'text/css', '/admin/fleet.js': 'text/javascript',
+            '/admin/ota-studio.html': 'text/html; charset=utf-8',
         }
         if path in admin_assets:
             import os
@@ -2943,6 +2944,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header('Content-Type', admin_assets[path])
+            if path == '/admin/ota-studio.html':
+                self.send_header('Content-Security-Policy', "frame-ancestors 'self'")
+                self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', str(len(asset)))
             self.end_headers()
             self.wfile.write(asset)

@@ -328,6 +328,46 @@ function otaStatus(d) {
   return "Enabled";
 }
 
+function openOTAStudio(fleet) {
+  if (preview || !fleet.ota_ready)
+    return openPanel("OTA Studio unavailable", "<p>Sign in and configure private OTA storage and the verification key first.</p>");
+  openPanel("OTA Studio", `<p>Package and sign locally in your browser. Your private key is never uploaded. A verified upload only stages the release; installation still requires confirmation.</p><p id="studio-status" role="status"></p><iframe id="ota-studio-frame" title="OTA Studio" src="/admin/ota-studio.html" sandbox="allow-scripts allow-downloads" style="width:100%;height:70vh;border:0;background:white"></iframe>`);
+  const frame = $("#ota-studio-frame");
+  let busy = false;
+  async function receive(event) {
+    if (!popup.open || !frame.isConnected) {
+      window.removeEventListener("message", receive);
+      return;
+    }
+    if (event.source !== frame.contentWindow || event.origin !== "null" || event.data?.type !== "astra-studio-stage" || busy) return;
+    const {device, version, board, image, signature} = event.data;
+    const selected = fleet.devices.find(d => !d.revoked && d.id === device && d.model === board);
+    const status = $("#studio-status");
+    if (!selected || !(image instanceof Uint8Array) || !image.length || image.length > 8388608 || !(signature instanceof Uint8Array) || signature.length !== 64 || typeof version !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version)) {
+      status.textContent = "Invalid release or target device. Check the device ID, board and version.";
+      return;
+    }
+    busy = true;
+    status.textContent = "Uploading and verifying signed release…";
+    try {
+      const hex = Array.from(signature, b => b.toString(16).padStart(2, "0")).join("");
+      const response = await fetch("/api/admin/ota-upload", {method:"POST", redirect:"error", headers:{"X-Admin-Token":session.getItem(TOKEN_KEY), "X-Device-ID":device, "X-Firmware-Version":version, "X-Release-Signature":hex, "Content-Type":"application/octet-stream"}, body:image});
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.digest) throw Error(result.error || `Upload failed (${response.status}).`);
+      if (frame.isConnected && popup.open) {
+        window.removeEventListener("message", receive);
+        popup.close();
+        reviewOTA({staged:result, board:selected});
+      }
+      refresh();
+    } catch (e) {
+      if (frame.isConnected) status.textContent = e.message || "Upload failed.";
+    } finally { busy = false; }
+  }
+  window.addEventListener("message", receive);
+  popup.addEventListener("close", () => window.removeEventListener("message", receive), {once:true});
+}
+
 function uploadOTA(fleet, selected) {
   const devices = fleet.devices.filter((d) => !d.revoked);
   if (!devices.length)
@@ -1025,7 +1065,8 @@ async function loadPlatform() {
       description:
         "OTA: Queued waits for a Wi-Fi poll. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
       tools:
-        actionButton("upload-ota", "Upload OTA", "primary") +
+        actionButton("studio", "OTA Studio", "primary") +
+        actionButton("upload-ota", "Upload OTA") +
         actionButton("devices", "Select devices"),
       columns: [
         "Device",
@@ -1057,6 +1098,7 @@ async function loadPlatform() {
             : ""),
       ],
       operate: (op, j) => {
+        if (op === "studio") return openOTAStudio(f);
         if (op === "upload-ota") return uploadOTA(f);
         if (op === "devices") return go("devices");
         if (op === "detail")
