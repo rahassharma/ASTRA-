@@ -32,6 +32,8 @@ using String=std::string;
 const char *backendHost="test.invalid";
 #define ASTRA_ROOT_CA "fixture"
 #define _OTA_DOWNLOAD_START "+OTADOWNLOADSTART"
+#define _OTA_SETCAROOT "+OTASETCAROOT"
+#define PROMPT(x) x ":"
 #define CMD_WRITE(x) "AT" x "="
 #define MAX_BUFF_SIZE 128
 uint32_t clockMs=UINT32_MAX-200;
@@ -42,6 +44,17 @@ struct IPAddress {IPAddress(int,int,int,int){} int operator[](int){return 20;}};
 struct {int hostByName(const char*,IPAddress&){return dns;}} WiFi;
 struct {template<class T> void print(T){} template<class T> void println(T){}} Serial;
 int failure, calls, bytes, length, installs, receipts, latency;
+int declaredCertSize=0, sentCertSize=0;
+struct FakeModem {
+  void write_nowait(const std::string &prompt,std::string &,const char *fmt,const char *cmd,int size){
+    assert(prompt=="+OTASETCAROOT:" && !strcmp(fmt,"%s%d\r\n") && !strcmp(cmd,"AT+OTASETCAROOT="));
+    declaredCertSize=size;
+  }
+  bool passthrough(const uint8_t *data,size_t n){
+    ++calls;sentCertSize=n;assert(n==strlen(ASTRA_ROOT_CA)+1 && data[n-1]==0);
+    assert(!memcmp(data,ASTRA_ROOT_CA,n));return failure!=2;
+  }
+} modem;
 void reportVerifiedTransfer(){receipts++;if(failure==6)connected=true;}
 struct OTAUpdate {
   enum {OTA_ERROR_NONE=0};
@@ -57,7 +70,7 @@ struct OTAUpdate {
         test = r"""
 void reset(){
   otaActive=otaLocked=relayState=connected=false;otaFailure=nullptr;dns=true;
-  calls=installs=receipts=latency=failure=0;backendHost="test.invalid";
+  calls=installs=receipts=latency=failure=declaredCertSize=sentCertSize=0;backendHost="test.invalid";
   otaExpected=length=bytes=500; strcpy(otaModem,"0.5.0");pendingTicket=String(64,'a');
 }
 void poll(int ms=500){clockMs+=ms;serviceOta(false);}
@@ -70,6 +83,10 @@ int main(){
     if(n) assert(calls==n && otaNative==-26 && !strcmp(otaFailure,codes[n]));
     else assert(!otaFailure && calls==5 && installs==1 && receipts==1 && otaElapsed==1000);
   }
+  reset();applyPendingRelease(false);
+  assert(declaredCertSize==(int)strlen(ASTRA_ROOT_CA)+1 && sentCertSize==declaredCertSize);
+  reset();assert(setTerminatedOtaCA(nullptr)==-25 && !calls);
+  assert(setTerminatedOtaCA("")==-25 && !calls);
   reset();relayState=true;applyPendingRelease(false);failed("OTA_NOT_IDLE");assert(!calls);
   reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls);
   reset();backendHost="abcdefghijklmnopqrstuvwxyzabc.invalid";applyPendingRelease(false);failed("OTA_URL_TOO_LONG");assert(!calls && !otaLocked);

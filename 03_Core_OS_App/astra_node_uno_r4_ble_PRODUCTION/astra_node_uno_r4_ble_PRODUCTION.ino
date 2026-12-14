@@ -665,7 +665,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.8"
+#define ASTRA_FIRMWARE_VERSION "2.0.10"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -680,6 +680,20 @@ int otaNative = 0, otaExpected = 0, otaBytes = 0;
 uint32_t otaStarted, otaLastByte, otaLastPoll, otaElapsed;
 bool otaActive = false, otaBusy = false, otaLocked = false;
 const uint32_t OTA_STALL_MS = 30000, OTA_TOTAL_MS = 120000;
+
+// WiFiS3 OTAUpdate::setCACert sends strlen bytes, but bridge firmware 0.6.0
+// stores those bytes in a vector and treats the data as a C string. Send the
+// trailing NUL too, using the same modem command and response handling. This
+// keeps the configured CA validation; it does not disable TLS verification.
+int setTerminatedOtaCA(const char *pem) {
+  if (!pem) return -25;
+  const size_t n = strlen(pem);
+  if (!n || n > 8191) return -25;
+  std::string response;
+  modem.write_nowait(std::string(PROMPT(_OTA_SETCAROOT)), response,
+                     "%s%d\r\n", CMD_WRITE(_OTA_SETCAROOT), (int)(n + 1));
+  return modem.passthrough((const uint8_t *)pem, n + 1) ? 0 : -26;
+}
 
 void recordOtaFailure(const char *stage, int result) {
   otaActive = false;
@@ -700,6 +714,7 @@ void applyPendingRelease(bool phoneConnected) {
   String ticket = pendingTicket;
   pendingTicket = "";
   otaStarted = millis();
+  Serial.println("[OTA] Offer received; starting preflight");
   otaPhase = "preflight";
   otaBytes = 0;
   otaBusy = false;
@@ -717,6 +732,7 @@ void applyPendingRelease(bool phoneConnected) {
   if (strspn(otaModem, "0123456789.") != strlen(otaModem) || !strcmp(otaModem, "99.99.99") || sscanf(otaModem, "%3d.%3d.%3d%c", &majorVer, &minorVer, &patchVer, &extra) != 3)
     return recordOtaFailure("OTA_MODEM_UNKNOWN", 0);
   if (majorVer == 0 && minorVer < 5) return recordOtaFailure("OTA_MODEM_UNSUPPORTED", 0);
+  Serial.println("[OTA] Preflight: DNS");
   IPAddress address(0, 0, 0, 0);
   if (WiFi.hostByName(BACKEND_HOST, address) != 1 || !address[0] || address[0] >= 224)
     return recordOtaFailure("OTA_DNS_FAILED", 0);
@@ -727,16 +743,20 @@ void applyPendingRelease(bool phoneConnected) {
   const char *otaPath = "/u";
   if (strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + url.length() + 1 + strlen(otaPath) + 2 >= MAX_BUFF_SIZE)
     return recordOtaFailure("OTA_URL_TOO_LONG", 0);
+  Serial.println("[OTA] Preflight: initialize storage");
   int result = updater.begin(otaPath);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_INIT_FAILED", result);
-  result = updater.setCACert(ASTRA_ROOT_CA);
+  Serial.println("[OTA] Preflight: send trusted CA");
+  result = setTerminatedOtaCA(ASTRA_ROOT_CA);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_CA_FAILED", result);
   if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
   otaPhase = "start";
   // The bridge offers no safe per-transfer cancellation. Never overlap a
   // second transfer with a possibly live task, or reset the shared BLE radio.
   otaLocked = true;
+  Serial.println("[OTA] Starting download");
   result = updater.startDownload(url.c_str(), otaPath);
+  Serial.print("[OTA] Download start result="); Serial.println(result);
   if (result <= 0) return recordOtaFailure("OTA_DOWNLOAD_FAILED", result);
   if (result != otaExpected) return recordOtaFailure("OTA_SIZE_INVALID", result);
   otaPhase = "progress";
@@ -769,6 +789,7 @@ void serviceOta(bool phoneConnected) {
   otaElapsed = now - otaStarted;
   if (otaBusy || otaNotIdle(phoneConnected)) return recordOtaFailure("OTA_NOT_IDLE", 0);
   otaPhase = "verify";
+  Serial.println("[OTA] Download complete; verifying package");
   int result = updater.verify();
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_VERIFY_FAILED", result);
   if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
