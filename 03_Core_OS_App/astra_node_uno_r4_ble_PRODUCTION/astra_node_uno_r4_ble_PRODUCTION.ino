@@ -641,14 +641,24 @@ bool fleetRetryDue(uint32_t now) {
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.3"
+#define ASTRA_FIRMWARE_VERSION "2.0.4"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
 // .ota file. Do not accept URLs from manifests, or update during irrigation.
 #include <OTAUpdate.h>
 String pendingTicket;
-bool otaFailed = false;
+// Retain only a fixed stage and the library result until the next authenticated
+// check-in/poll. Never put the ticket, URL or certificate in telemetry.
+const char *otaFailure = nullptr;
+int otaNative = 0;
+
+void recordOtaFailure(const char *stage, int result) {
+  otaFailure = stage;
+  otaNative = result;
+  Serial.print("[OTA] "); Serial.print(stage);
+  Serial.print(" result="); Serial.println(result);
+}
 
 void applyPendingRelease(bool phoneConnected) {
   if (!pendingTicket.length()) return;
@@ -660,15 +670,19 @@ void applyPendingRelease(bool phoneConnected) {
   }
   String url = String("https://") + BACKEND_HOST + "/api/fleet/release/" + ticket;
   OTAUpdate ota;
-  otaFailed = true;
   Serial.println("[OTA] Fetching signed release from Core");
-  if (ota.begin("/update.bin") != OTAUpdate::OTA_ERROR_NONE) return;
-  if (ota.setCACert(ASTRA_ROOT_CA) != OTAUpdate::OTA_ERROR_NONE) return;
-  if (ota.download(url.c_str(), "/update.bin") <= 0) return;
-  if (ota.verify() != OTAUpdate::OTA_ERROR_NONE) return;
-  if (relayState || (bleInitialized && BLE.central())) return;
+  int result = ota.begin("/update.bin");
+  if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_INIT_FAILED", result);
+  result = ota.setCACert(ASTRA_ROOT_CA);
+  if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_CA_FAILED", result);
+  result = ota.download(url.c_str(), "/update.bin");
+  if (result <= 0) return recordOtaFailure("OTA_DOWNLOAD_FAILED", result);
+  result = ota.verify();
+  if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_VERIFY_FAILED", result);
+  if (relayState || (bleInitialized && BLE.central())) return recordOtaFailure("OTA_NOT_IDLE", 0);
   Serial.println("[OTA] Package verified; requesting installation");
-  if (ota.update("/update.bin") == OTAUpdate::OTA_ERROR_NONE) otaFailed = false;
+  result = ota.update("/update.bin");
+  if (result != OTAUpdate::OTA_ERROR_NONE) recordOtaFailure("OTA_INSTALL_FAILED", result);
 }
 #endif
 bool extendedDiagnostics = false;
@@ -695,7 +709,7 @@ void readFleetOffer(WiFiSSLClient &client) {
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   } else if (strcmp(kind, "OTA") == 0) {
     pendingTicket = offer["ticket"] | "";
-    otaFailed = false;
+    otaFailure = nullptr;
 #endif
   } else if (strcmp(kind, "Firmware") == 0) {
     // No arbitrary remote flash. A technician verifies and installs the release via USB.
@@ -704,7 +718,7 @@ void readFleetOffer(WiFiSSLClient &client) {
     Serial.print("[FLEET] SHA256: "); Serial.println(offer["digest"] | "");
   } else return;
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-  if (strcmp(kind, "OTA")) otaFailed = false;
+  if (strcmp(kind, "OTA")) otaFailure = nullptr;
 #endif
   lastFleetOffer = id;
 }
@@ -719,7 +733,11 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 #ifdef ASTRA_FLEET_NODE
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   doc["ota"] = true;
-  if (otaFailed) doc["failed"] = true;
+  if (otaFailure) {
+    doc["failed"] = true;
+    doc["ota_error"] = otaFailure;
+    doc["ota_native"] = otaNative;
+  }
 #endif
   doc["device"] = ASTRA_DEVICE_ID;
   doc["firmware"] = ASTRA_FIRMWARE_VERSION;
@@ -835,7 +853,11 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   doc["relay"] = false;
   doc["ble_connected"] = false;
   if (lastFleetOffer.length()) doc["ack"] = lastFleetOffer;
-  if (otaFailed) doc["failed"] = true;
+  if (otaFailure) {
+    doc["failed"] = true;
+    doc["ota_error"] = otaFailure;
+    doc["ota_native"] = otaNative;
+  }
   body = "";
   serializeJson(doc, body);
   if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return responseReceived;

@@ -15,6 +15,57 @@ class UnoRecoveryTests(unittest.TestCase):
         with zipfile.ZipFile(ROOT.parent / "ASTRA-UNO-R4-Setup.zip") as kit:
             self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), SKETCH.read_bytes())
 
+    def test_ota_stages(self):
+        sketch = SKETCH.read_text()
+        source = sketch[
+            sketch.index("String pendingTicket;") : sketch.index("\n#endif\nbool extendedDiagnostics")
+        ]
+        mock = r"""
+#include <cassert>
+#include <cctype>
+#include <string>
+#include <cstring>
+using String=std::string;
+#define BACKEND_HOST "test.invalid"
+#define ASTRA_ROOT_CA "fixture"
+bool relayState=false,bleInitialized=true;
+struct {bool central(){return false;}} BLE;
+struct {template<class T> void print(T){} template<class T> void println(T){}} Serial;
+int failure, calls;
+struct OTAUpdate {
+  enum {OTA_ERROR_NONE=0};
+  int result(){return ++calls==failure ? -calls : 0;}
+  int begin(const char*){return result();}
+  int setCACert(const char*){return result();}
+  int download(const char*,const char*){int rc=result();return rc ? rc : 500;}
+  int verify(){return result();}
+  int update(const char*){return result();}
+};
+"""
+        test = r"""
+int main(){
+  const char *codes[]={nullptr,"OTA_INIT_FAILED","OTA_CA_FAILED","OTA_DOWNLOAD_FAILED","OTA_VERIFY_FAILED","OTA_INSTALL_FAILED"};
+  for(failure=0;failure<=5;++failure){
+    pendingTicket=String(64,'a'); calls=0; otaFailure=nullptr;
+    applyPendingRelease(false);
+    assert(pendingTicket.empty());
+    if(failure) assert(calls==failure && otaNative==-failure && !strcmp(otaFailure,codes[failure]));
+    else assert(!otaFailure && calls==5);
+  }
+  pendingTicket=String(64,'a'); calls=0; relayState=true;
+  applyPendingRelease(false); assert(!calls);
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            executable = str(Path(folder) / "ota")
+            subprocess.run(
+                ["g++", "-std=c++17", "-x", "c++", "-", "-o", executable],
+                input=mock + source + test,
+                text=True,
+                check=True,
+            )
+            subprocess.run([executable], check=True, timeout=3)
+
     def test_recovery(self):
         sketch = SKETCH.read_text()
         scheduler = sketch[

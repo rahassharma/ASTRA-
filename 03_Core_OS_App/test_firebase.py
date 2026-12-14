@@ -193,6 +193,21 @@ class FirebaseTests(unittest.TestCase):
             self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
             self.assertEqual(len(self.fleet.admin(dict(action="history", device="uno"))["samples"]), 1)
 
+    def test_remote_failure_poll(self):
+        report = dict(self.payload, firmware="2.0.0", relay=False, ble_connected=False)
+        accept(self.root, self.token, report)
+        self.cloud.refresh(self.fleet)
+        with patch("fleet.verified_release", return_value=("a" * 64, b"fixture")):
+            self.fleet.admin(
+                dict(action="update", kind="OTA", devices=["uno"], target="2.0.1", confirm="INSTALL")
+            )
+        offer = self.fleet.poll_ota(self.token, report)
+        self.fleet.poll_ota(
+            self.token,
+            dict(report, ack=offer["id"], failed=True, ota_error="OTA_CA_FAILED", ota_native=-1),
+        )
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_CA_FAILED")
+
     def test_invalid_tokens_and_revocation(self):
         with self.assertRaises(PermissionError):
             accept(self.root, "bad", self.payload)

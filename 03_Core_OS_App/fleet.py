@@ -1,7 +1,15 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
 from firebase_ping.telemetry import identifier, text, number, measurement
-from releases import verified_release, version, stage_release, ota_configuration_error, ota_key_id
+from releases import (
+    bind_queued_release,
+    ReleaseVerificationError,
+    verified_release,
+    version,
+    stage_release,
+    ota_configuration_error,
+    ota_key_id,
+)
 import hashlib
 import json
 import os
@@ -37,6 +45,9 @@ CREATE TABLE IF NOT EXISTS jobs(
  id TEXT PRIMARY KEY, batch TEXT, device TEXT REFERENCES devices(id), kind TEXT,
  target TEXT, url TEXT, digest TEXT, status TEXT, created INTEGER, updated INTEGER);
 CREATE INDEX IF NOT EXISTS by_device ON jobs(device,status);
+CREATE TABLE IF NOT EXISTS ota_diagnostics(
+ job TEXT PRIMARY KEY REFERENCES jobs(id),code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
+CREATE INDEX IF NOT EXISTS release_history ON jobs(device,digest);
 CREATE TABLE IF NOT EXISTS advice(
  id TEXT PRIMARY KEY, farm TEXT REFERENCES farms(id), crop TEXT, message TEXT,
  issued INTEGER, response TEXT, responded INTEGER);
@@ -62,6 +73,44 @@ def many(db, sql, params=()):
 
 def audit(db, event, subject, detail=""):
     db.execute("INSERT INTO audit VALUES(?,?,?,?)", (int(time.time()), event, subject, detail))
+
+
+# Only accept documented device stages. Server-side failures are never supplied
+# by clients; neither upstream responses nor download credentials enter the log.
+BOARD_OTA_ERRORS = {
+    "OTA_INIT_FAILED",
+    "OTA_CA_FAILED",
+    "OTA_DOWNLOAD_FAILED",
+    "OTA_VERIFY_FAILED",
+    "OTA_INSTALL_FAILED",
+    "OTA_NOT_IDLE",
+}
+
+
+def ota_diagnostic(db, job, code, source, native=None):
+    if type(native) is not int or not -2147483648 <= native <= 2147483647:
+        native = None
+    db.execute(
+        "INSERT OR REPLACE INTO ota_diagnostics VALUES(?,?,?,?)", (job["id"], code, source, native)
+    )
+    detail = f"{job['id']} · {code} · {source}"
+    if native is not None:
+        detail += f" ({native})"
+    audit(db, "OTA diagnostic", job["device"], detail)
+
+
+def check_release_history(db, device, target, digest):
+    # Includes pre-upgrade staged releases, even when never queued.
+    match = db.execute(
+        """SELECT target FROM jobs WHERE device=? AND kind='OTA' AND digest=? AND target<>?
+        UNION ALL SELECT substr(detail,1,instr(detail,' · ')-1) FROM audit
+        WHERE subject=? AND event='Signed OTA staged' AND detail LIKE '% · '||? AND detail<>? LIMIT 1""",
+        (device, digest, target, device, digest, f"{target} · {digest}"),
+    ).fetchone()
+    if match:
+        raise ValueError(
+            f"{device}: identical firmware already recorded as {match[0]}. Change ASTRA_FIRMWARE_VERSION, rebuild and sign the new image."
+        )
 
 
 SENSORS = {
@@ -416,7 +465,9 @@ class Fleet:
                 devices=devices,
                 jobs=many(
                     db,
-                    "SELECT * FROM jobs WHERE device IN (SELECT id FROM devices WHERE farm IN (SELECT id FROM active_farms)) ORDER BY created DESC",
+                    """SELECT j.*,d.code AS ota_error,d.source AS ota_source,d.native AS ota_native
+                    FROM jobs j LEFT JOIN ota_diagnostics d ON d.job=j.id
+                    WHERE j.device IN (SELECT id FROM devices WHERE farm IN (SELECT id FROM active_farms)) ORDER BY j.created DESC""",
                 ),
                 advice=many(
                     db,
@@ -612,6 +663,7 @@ class Fleet:
                 raise ValueError("Select an enrolled device.")
             if node["firmware"] and version(node["firmware"]) >= version(target):
                 raise ValueError("Choose a newer major.minor.patch version.")
+            check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
             digest = stage_release(device, node["model"], target, image, signature)
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
@@ -697,8 +749,10 @@ class Fleet:
                 if version(target) <= version(node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, _ = verified_release(device, node["model"], target)
+                check_release_history(db, device, target, digest)
                 if "digest" in p and p["digest"] != digest:
                     raise ValueError("Release changed. Review the signed image again.")
+                bind_queued_release(device, node["model"], target, digest)
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
             db.execute(
@@ -714,25 +768,36 @@ class Fleet:
         status = job["status"]
         if firmware == job["target"]:
             status = "Applied"
-        elif p.get("ack") == job["id"] and p.get("failed") is True:
+            db.execute("DELETE FROM ota_diagnostics WHERE job=?", (job["id"],))
+        elif status in ("Offered", "Received") and p.get("ack") == job["id"] and p.get("failed") is True:
             status = "Failed"
+            # The board sees only a generic HTTP error when a ticket or storage
+            # check fails. Preserve the more specific server finding.
+            if not db.execute("SELECT 1 FROM ota_diagnostics WHERE job=?", (job["id"],)).fetchone():
+                code = p.get("ota_error")
+                if not isinstance(code, str) or code not in BOARD_OTA_ERRORS:
+                    code = "OTA_DEVICE_FAILED"
+                ota_diagnostic(db, job, code, "Device", p.get("ota_native"))
         elif status == "Received":
             if now - job["updated"] < 1800:
                 return {}
             status = "Failed"
+            ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
         elif not vitals.get("ota") or vitals.get("relay") or vitals.get("ble_connected"):
             return {}
         elif version(firmware) >= version(job["target"]):
             status = "Failed"
+            ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
         else:
             status = "Offered"
+            db.execute("DELETE FROM ota_diagnostics WHERE job=?", (job["id"],))
         if status != job["status"]:
             db.execute("UPDATE jobs SET status=?,updated=? WHERE id=?", (status, now, job["id"]))
             audit(db, "OTA " + status.lower(), job["device"], job["id"])
         if status != "Offered":
             return {}
         ticket = secrets.token_hex(32)
-        db.execute("DELETE FROM grants WHERE expires<? OR job=?", (now, job["id"]))
+        db.execute("DELETE FROM grants WHERE expires<? OR job=?", (now - 3600, job["id"]))
         db.execute(
             "INSERT INTO grants VALUES(?,?,?)",
             (hashlib.sha256(ticket.encode()).hexdigest(), job["id"], now + 90),
@@ -745,20 +810,35 @@ class Fleet:
         now = int(time.time())
         with self.connect() as db:
             row = db.execute(
-                """SELECT j.*,d.model FROM grants g JOIN jobs j ON j.id=g.job
-              JOIN devices d ON d.id=j.device WHERE g.hash=? AND g.expires>? AND j.status='Offered'
+                """SELECT j.*,d.model,g.expires FROM grants g JOIN jobs j ON j.id=g.job
+              JOIN devices d ON d.id=j.device WHERE g.hash=? AND j.status='Offered'
               AND j.kind='OTA' AND d.revoked IS NULL""",
-                (hashlib.sha256(ticket.encode()).hexdigest(), now),
+                (hashlib.sha256(ticket.encode()).hexdigest(),),
             ).fetchone()
             if not row:
                 raise PermissionError()
-            digest, content = verified_release(row["device"], row["model"], row["target"])
-            if not secrets.compare_digest(digest, row["digest"]):
-                raise PermissionError()
-            db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
-            db.execute("UPDATE jobs SET status='Received',updated=? WHERE id=?", (now, row["id"]))
-            audit(db, "OTA download requested", row["device"], row["id"])
-        return content
+            failure = None
+            if row["expires"] <= now:
+                failure = "OTA_TICKET_EXPIRED"
+                db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
+            else:
+                try:
+                    digest, content = verified_release(row["device"], row["model"], row["target"])
+                    if not secrets.compare_digest(digest, row["digest"]):
+                        failure = "OTA_VERIFY_FAILED"
+                except ReleaseVerificationError:
+                    failure = "OTA_VERIFY_FAILED"
+                except (OSError, ValueError):
+                    failure = "OTA_STORAGE_FAILED"
+            if not failure:
+                db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
+                db.execute("DELETE FROM ota_diagnostics WHERE job=?", (row["id"],))
+                db.execute("UPDATE jobs SET status='Received',updated=? WHERE id=?", (now, row["id"]))
+                audit(db, "OTA download requested", row["device"], row["id"])
+                return content
+            ota_diagnostic(db, row, failure, "Server")
+        # Commit the diagnostic before the HTTP handler returns its generic 404.
+        raise PermissionError()
 
     def heartbeat(self, token, p):
         if not isinstance(token, str) or not token:

@@ -146,24 +146,35 @@ float readEC(float currentSoilTemp) {
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 #include <esp_ota_ops.h>
 #include <mbedtls/md.h>
-static bool fleetFlashFailed = false;
+static const char *fleetFlashError = nullptr;
+static int fleetFlashNative = 0;
+
+bool flashError(const char *stage, int result) {
+  fleetFlashError = stage;
+  fleetFlashNative = result;
+  Serial.print("[OTA] "); Serial.print(stage);
+  Serial.print(" result="); Serial.println(result);
+  return false;
+}
 
 // Write only the inactive application partition. Both the digest and ESP-IDF
 // image validation must pass before selecting it as the boot partition.
 bool installRelease(const String &ticket, const String &digest) {
-  if (ticket.length() != 64 || digest.length() != 64) return false;
-  for (size_t i = 0; i < 64; ++i) if (!isxdigit(ticket[i])) return false;
+  if (ticket.length() != 64 || digest.length() != 64) return flashError("OTA_INIT_FAILED", 0);
+  for (size_t i = 0; i < 64; ++i) if (!isxdigit(ticket[i])) return flashError("OTA_INIT_FAILED", 0);
   const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
-  if (!slot) return false;
+  if (!slot) return flashError("OTA_INIT_FAILED", 0);
   WiFiClientSecure tls;
   tls.setCACert(ASTRA_ROOT_CA);
   HTTPClient http;
-  if (!http.begin(tls, String("https://" ASTRA_BACKEND_HOST "/api/fleet/release/") + ticket)) return false;
-  if (http.GET() != 200) return false;
+  if (!http.begin(tls, String("https://" ASTRA_BACKEND_HOST "/api/fleet/release/") + ticket)) return flashError("OTA_INIT_FAILED", 0);
+  int response = http.GET();
+  if (response != 200) return flashError("OTA_DOWNLOAD_FAILED", response);
   int remaining = http.getSize();
-  if (remaining <= 0 || (size_t)remaining > slot->size) return false;
+  if (remaining <= 0 || (size_t)remaining > slot->size) return flashError("OTA_INIT_FAILED", 0);
   esp_ota_handle_t handle;
-  if (esp_ota_begin(slot, remaining, &handle) != ESP_OK) return false;
+  esp_err_t rc = esp_ota_begin(slot, remaining, &handle);
+  if (rc != ESP_OK) return flashError("OTA_INIT_FAILED", rc);
   mbedtls_md_context_t ctx;
   mbedtls_md_init(&ctx);
   bool ok = mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 0) == 0 &&
@@ -171,7 +182,15 @@ bool installRelease(const String &ticket, const String &digest) {
   uint8_t buffer[1024], hash[32];
   while (ok && remaining > 0) {
     size_t count = http.getStream().readBytes(buffer, remaining > 1024 ? 1024 : remaining);
-    ok = count && mbedtls_md_update(&ctx, buffer, count) == 0 && esp_ota_write(handle, buffer, count) == ESP_OK;
+    if (!count) {
+      mbedtls_md_free(&ctx); esp_ota_abort(handle);
+      return flashError("OTA_DOWNLOAD_FAILED", 0);
+    }
+    ok = mbedtls_md_update(&ctx, buffer, count) == 0;
+    if (ok) {
+      rc = esp_ota_write(handle, buffer, count);
+      ok = rc == ESP_OK;
+    }
     remaining -= count;
   }
   http.end();
@@ -181,8 +200,15 @@ bool installRelease(const String &ticket, const String &digest) {
   for (size_t i = 0; ok && i < 32; ++i) {
     ok = digest[2*i] == hex[hash[i] >> 4] && digest[2*i+1] == hex[hash[i] & 15];
   }
-  if (!ok) { esp_ota_abort(handle); return false; }
-  return esp_ota_end(handle) == ESP_OK && esp_ota_set_boot_partition(slot) == ESP_OK;
+  if (!ok) {
+    esp_ota_abort(handle);
+    return flashError(rc == ESP_OK ? "OTA_VERIFY_FAILED" : "OTA_INSTALL_FAILED", rc);
+  }
+  rc = esp_ota_end(handle);
+  if (rc != ESP_OK) return flashError("OTA_VERIFY_FAILED", rc);
+  rc = esp_ota_set_boot_partition(slot);
+  if (rc != ESP_OK) return flashError("OTA_INSTALL_FAILED", rc);
+  return true;
 }
 #endif
 static bool fleetExtended = false;
@@ -207,7 +233,11 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
   StaticJsonDocument<768> body;
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   body["ota"] = true;
-  if (fleetFlashFailed) body["failed"] = true;
+  if (fleetFlashError) {
+    body["failed"] = true;
+    body["ota_error"] = fleetFlashError;
+    body["ota_native"] = fleetFlashNative;
+  }
 #endif
   body["device"] = ASTRA_DEVICE_ID;
   body["firmware"] = ASTRA_FIRMWARE_VERSION;
@@ -243,7 +273,11 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
   body["mode"] = "OTA poll";
   body["ota"] = true;
   if (fleetAck.length()) body["ack"] = fleetAck;
-  if (fleetFlashFailed) body["failed"] = true;
+  if (fleetFlashError) {
+    body["failed"] = true;
+    body["ota_error"] = fleetFlashError;
+    body["ota_native"] = fleetFlashNative;
+  }
   payload = "";
   serializeJson(body, payload);
 #else
@@ -259,11 +293,11 @@ void reportFleet(float moisture, float soil, float air, float humidity, float ec
       if (!strcmp(kind, "OTA")) {
         fleetAck = offer["id"] | "";
         http.end();
-        fleetFlashFailed = !installRelease(offer["ticket"] | "", offer["digest"] | "");
-        if (!fleetFlashFailed) ESP.restart();
+        fleetFlashError = nullptr;
+        if (installRelease(offer["ticket"] | "", offer["digest"] | "")) ESP.restart();
         return;
       }
-      fleetFlashFailed = false;
+      fleetFlashError = nullptr;
 #endif
       if (!strcmp(kind, "Diagnostics")) {
         fleetExtended = !strcmp(target, "Extended");

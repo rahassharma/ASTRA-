@@ -232,6 +232,41 @@ function fleetForm(title, fields, submit, run, danger = false) {
     }
   };
 }
+function otaDiagnostic(j) {
+  if (!j.ota_error)
+    return j.kind === "OTA" && j.status === "Failed"
+      ? "<p>No failure stage was recorded for this delivery.</p>"
+      : "";
+  const hints = {
+    OTA_INIT_FAILED:
+      "The updater could not start. Check the board’s OTA support and available update space.",
+    OTA_CA_FAILED:
+      "The modem rejected the CA setup. Check the trusted PEM in the flashed header.",
+    OTA_DOWNLOAD_FAILED:
+      "The board could not finish downloading. Check Wi-Fi, HTTPS trust and Core availability. This code alone does not identify a TLS fault.",
+    OTA_TICKET_EXPIRED:
+      "The request arrived after the 90-second download window. Check network and server delays.",
+    OTA_STORAGE_FAILED:
+      "Core could not read the signed release. Check private storage access, object and signature availability.",
+    OTA_VERIFY_FAILED:
+      j.ota_source === "Server"
+        ? "Core rejected release verification. Check the stored image, digest and signing key."
+        : "The board rejected the package. Check the board model, package format and integrity.",
+    OTA_INSTALL_FAILED:
+      "The board reported an install error. Inspect it locally with stable power and USB recovery available.",
+    OTA_VERSION_MISMATCH:
+      "The reported version does not match the target. Check the compiled ASTRA_FIRMWARE_VERSION and rebuild before retrying.",
+    OTA_NOT_IDLE:
+      "The relay or BLE became active before installation. Wait for an idle maintenance window.",
+    OTA_DEVICE_FAILED:
+      "The board reported failure without a recognized stage. Install diagnostic firmware to see future stages.",
+  };
+  const result = Number.isInteger(j.ota_native)
+    ? ` · result ${j.ota_native}`
+    : "";
+  return `<div class="notice notice--warning"><strong>${esc(j.ota_error)}</strong> · ${esc(j.ota_source)}${result}<p>${esc(hints[j.ota_error] || "Check the fleet audit log.")}</p></div>`;
+}
+
 function otaStatus(d) {
   if (!d.seen) return "Waiting for first report";
   if (!d.vitals?.ota) return "Not advertised · USB setup required";
@@ -951,13 +986,15 @@ async function loadPlatform() {
       rows: f.jobs,
       filters: [...pendingStates, "Applied", "Failed", "Cancelled"],
       status: (j) => j.status,
-      search: (j) => `${j.batch} ${j.device} ${j.target} ${j.kind}`,
+      search: (j) =>
+        `${j.batch} ${j.device} ${j.target} ${j.kind} ${j.ota_error || ""}`,
       render: (j) => [
         esc(j.device),
         esc(j.batch),
         esc(j.kind),
         esc(j.target),
-        badge(j.status),
+        badge(j.status) +
+          (j.ota_error ? `<br><small>${esc(j.ota_error)}</small>` : ""),
         when(j.updated),
         actionButton("detail", "Details") +
           (j.status === "Queued" ||
@@ -972,7 +1009,7 @@ async function loadPlatform() {
         if (op === "detail")
           return openPanel(
             "Delivery details",
-            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
+            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${otaDiagnostic(j)}${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
           );
         fleetForm(
           "Cancel update",

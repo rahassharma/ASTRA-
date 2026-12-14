@@ -6,6 +6,10 @@ import re
 from pathlib import Path
 
 
+class ReleaseVerificationError(ValueError):
+    """Stored bytes did not pass integrity or signature checks."""
+
+
 def version(value):
     match = re.fullmatch(r"(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-[A-Za-z0-9.-]+)?", value or "")
     if not match:
@@ -63,7 +67,7 @@ def verify_image(device, model, target, content, signature):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
     if not 0 < len(content) <= MAX_IMAGE or len(signature) != 64:
-        raise ValueError("Expected a firmware image up to 8 MiB and a 64-byte signature.")
+        raise ReleaseVerificationError("Expected a firmware image up to 8 MiB and a 64-byte signature.")
     digest = hashlib.sha256(content).hexdigest()
     public = bytes.fromhex(os.environ["ASTRA_OTA_PUBLIC_KEY"])
     key = Ed25519PublicKey.from_public_bytes(public)
@@ -75,15 +79,36 @@ def verify_image(device, model, target, content, signature):
         try:
             key.verify(signature, public)
         except InvalidSignature:
-            raise ValueError(
+            raise ReleaseVerificationError(
                 f"Uploaded signature mismatch for {device} · {model} · {target}. "
                 f"Server key ID: {ota_key_id()}. Image SHA-256: {digest}. "
                 "Compare these with OTA Studio and select the matching firmware .sig."
             ) from exc
-        raise ValueError(
+        raise ReleaseVerificationError(
             "This signs the public key, not firmware. Use the .ota.sig or .bin.sig from Signed release."
         ) from exc
     return digest
+
+
+def check_disk_duplicates(path, digest):
+    for other in path.parent.glob("*" + path.suffix):
+        if other == path or other.is_symlink() or not other.is_file():
+            continue
+        with other.open("rb") as src:
+            if hashlib.sha256(src.read(MAX_IMAGE + 1)).hexdigest() == digest:
+                raise ValueError(
+                    "Identical firmware already exists for another version. Change ASTRA_FIRMWARE_VERSION, rebuild and sign again."
+                )
+
+
+def bind_queued_release(device, model, target, digest):
+    # Also cover releases staged before digest indexing or outside Admin.
+    if os.getenv("ASTRA_OTA_BUCKET"):
+        from supabase_storage import reserve_version
+
+        reserve_version(device, digest, target)
+    elif os.getenv("ASTRA_OTA_DIR"):
+        check_disk_duplicates(release_path(os.environ["ASTRA_OTA_DIR"], device, model, target), digest)
 
 
 def stage_release(device, model, target, content, signature):
@@ -94,9 +119,10 @@ def stage_release(device, model, target, content, signature):
         raise ValueError("Configure private OTA storage and a verification key on the server.")
     digest = verify_image(device, model, target, content, signature)
     if os.getenv("ASTRA_OTA_BUCKET"):
-        from supabase_storage import publish, read
+        from supabase_storage import publish, read, reserve_version
 
         name = release_path("v1", device, model, target).as_posix()
+        reserve_version(device, digest, target, name, content)
         if not publish(name, signature, content):
             # The upload has already verified under the active key. A previously
             # staged copy can carry a signature from before a key rotation.
@@ -117,6 +143,7 @@ def stage_release(device, model, target, content, signature):
     path.parent.mkdir(mode=0o700, exist_ok=True)
     if path.parent.is_symlink():
         raise ValueError("Invalid release directory.")
+    check_disk_duplicates(path, digest)
     if path.exists():
         with path.open("rb") as existing:
             if existing.read(MAX_IMAGE + 1) != content:
@@ -161,7 +188,7 @@ def verified_release(device, model, target):
                 signature, _ = read(name + ".sig." + ota_key_id(), 0)
                 return verify_image(device, model, target, content, signature), content
             except ValueError as exc:
-                raise ValueError(
+                raise ReleaseVerificationError(
                     "Cannot verify the stored release with the active key. Check storage and re-upload the same image signed with the current key."
                 ) from exc
     if not root or not os.getenv("ASTRA_OTA_PUBLIC_KEY"):
@@ -172,6 +199,8 @@ def verified_release(device, model, target):
             content = src.read(MAX_IMAGE + 1)
         signature = Path(str(path) + ".sig").read_bytes()
         return verify_image(device, model, target, content, signature), content
+    except ReleaseVerificationError:
+        raise
     except (OSError, ValueError) as exc:
         raise ValueError(f"Missing or invalid signed release for {device}.") from exc
 

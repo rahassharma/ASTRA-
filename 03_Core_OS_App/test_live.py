@@ -197,7 +197,11 @@ class LiveTests(unittest.TestCase):
                 body = json.dumps(bucket).encode()
             elif method == "POST":
                 obj = path.removeprefix("object/")
-                self.assertTrue(obj == name or obj.startswith(name + ".sig."))
+                self.assertTrue(
+                    obj in (name, "astra-ota/v1/node/2.0.2.ota")
+                    or obj.startswith(name + ".sig.")
+                    or obj.startswith("astra-ota/digests/node/")
+                )
                 self.assertEqual(headers["x-upsert"], "false")
                 if obj in objects:
                     status = 409
@@ -206,7 +210,11 @@ class LiveTests(unittest.TestCase):
                 body = b"{}"
             else:
                 obj = path.removeprefix("object/authenticated/")
-                self.assertTrue(obj == name or obj.startswith(name + ".sig."))
+                self.assertTrue(
+                    obj in (name, "astra-ota/v1/node/2.0.2.ota")
+                    or obj.startswith(name + ".sig.")
+                    or obj.startswith("astra-ota/digests/node/")
+                )
                 if obj not in objects:
                     status = 404
                 body = objects.get(obj, b"")
@@ -235,17 +243,25 @@ class LiveTests(unittest.TestCase):
         bucket["public"] = False
         self.upload(image, sig)
         self.upload(image, sig)
+        with self.fleet.connect() as db:
+            db.execute("DELETE FROM audit")
+        signature = self.key.sign(
+            signed_message("node", "UNO R4 WiFi", "2.0.2", hashlib.sha256(image).hexdigest())
+        )
+        with self.assertRaisesRegex(ValueError, "Identical firmware"):
+            self.fleet.upload("node", "2.0.2", image, signature)
+        self.assertNotIn("astra-ota/v1/node/2.0.2.ota", objects)
         self.upload(b"different", sign(b"different"), 400)
         self.assertEqual(objects[name], sig + image)
         self.assertFalse(Path(self.root, "node").exists())
         self.key = Ed25519PrivateKey.generate()
         os.environ["ASTRA_OTA_PUBLIC_KEY"] = self.key.public_key().public_bytes_raw().hex()
         self.upload(image, sig, 400)
-        self.assertEqual(len(objects), 1)
+        self.assertEqual([k for k in objects if k.startswith("astra-ota/v1/")], [name])
         self.upload(image, sign(image))
         self.upload(image, sign(image))
         self.upload(b"other", sign(b"other"), 400)
-        self.assertEqual(len(objects), 2)
+        self.assertEqual(len([k for k in objects if k.startswith("astra-ota/v1/")]), 2)
         self.assertEqual(objects[name], sig + image)
         report = dict(
             device="node",
@@ -348,6 +364,80 @@ class LiveTests(unittest.TestCase):
         self.post("fleet/check-in", dict(report, firmware="2.0.1"), device)
         self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
 
+    def fail_ota(self, **fields):
+        job = self.fleet.snapshot()["jobs"][0]
+        self.post("fleet/check-in", dict(self.check, ack=job["id"], failed=True, **fields), self.device)
+        job = self.fleet.snapshot()["jobs"][0]
+        self.assertEqual(job["status"], "Failed")
+        return job
+
+    def test_device_failure_details(self):
+        ticket = self.offer()
+        self.download(ticket, 200)
+        job = self.fail_ota(ota_error="OTA_INSTALL_FAILED", ota_native=-7)
+        self.assertEqual(
+            (job["ota_error"], job["ota_source"], job["ota_native"]),
+            ("OTA_INSTALL_FAILED", "Device", -7),
+        )
+        snapshot = self.fleet.snapshot()
+        self.assertIn("OTA_INSTALL_FAILED", json.dumps(snapshot["audit"]))
+        self.assertNotIn(ticket, json.dumps(snapshot))
+
+    def test_untrusted_stage_is_not_logged(self):
+        ticket = self.offer()
+        job = self.fail_ota(ota_error=ticket, ota_native=2**42)
+        self.assertIsNone(job["ota_native"])
+        self.assertEqual(job["ota_error"], "OTA_DEVICE_FAILED")
+        self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))
+
+    def test_expired_ticket_legacy_ack(self):
+        ticket = self.offer()
+        with self.fleet.connect() as db:
+            db.execute("UPDATE grants SET expires=0")
+        self.download(ticket, 404)
+        self.assertEqual(self.fail_ota()["ota_error"], "OTA_TICKET_EXPIRED")
+
+    def test_storage_error_over_generic_download(self):
+        ticket = self.offer()
+        self.image.unlink()
+        self.download(ticket, 404)
+        job = self.fail_ota(ota_error="OTA_DOWNLOAD_FAILED")
+        self.assertEqual((job["ota_error"], job["ota_source"]), ("OTA_STORAGE_FAILED", "Server"))
+
+    def test_version_not_confirmed(self):
+        self.download(self.offer(), 200)
+        with self.fleet.connect() as db:
+            db.execute("UPDATE jobs SET updated=updated-1801")
+        self.post("fleet/check-in", self.check, self.device)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_VERSION_MISMATCH")
+
+    def test_duplicate_version_upload_and_queue(self):
+        device = self.enroll()
+        image = b"test-binary"
+        digest = hashlib.sha256(image).hexdigest()
+
+        def sign(target):
+            return self.key.sign(signed_message("node", "UNO R4 WiFi", target, digest))
+
+        self.upload(image, sign("2.0.1"))
+        with self.assertRaisesRegex(ValueError, "identical firmware"):
+            self.fleet.upload("node", "2.0.2", image, sign("2.0.2"))
+        path = Path(self.root, "node", "2.0.2.ota")
+        self.assertFalse(path.exists())
+        path.write_bytes(image)
+        Path(str(path) + ".sig").write_bytes(sign("2.0.2"))
+        self.post(
+            "fleet/check-in", dict(device="node", firmware="2.0.0", mode="Autonomous", ota=True), device
+        )
+        command = dict(action="update", kind="OTA", devices=["node"], target="2.0.2", confirm="INSTALL")
+        with self.assertRaisesRegex(ValueError, "identical firmware"):
+            self.fleet.admin(command)
+        with self.fleet.connect() as db:
+            db.execute("DELETE FROM audit")
+        with self.assertRaisesRegex(ValueError, "Identical firmware"):
+            self.fleet.admin(command)
+        self.assertFalse(self.fleet.snapshot()["jobs"])
+
     def test_signed_delivery(self):
         ticket = self.offer()
         self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))
@@ -362,6 +452,7 @@ class LiveTests(unittest.TestCase):
         original = self.image.read_bytes()
         self.image.write_bytes(b"changed")
         self.download(ticket, 404)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_VERIFY_FAILED")
         self.image.write_bytes(original)
         self.post("admin/fleet", dict(action="revoke", device="node", reason="manual"), self.admin)
         self.download(ticket, 404)
