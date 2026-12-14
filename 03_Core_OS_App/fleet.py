@@ -1,7 +1,7 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
 from firebase_ping.telemetry import identifier, text, number, measurement
-from releases import verified_release, version, stage_release, ota_configuration_error
+from releases import verified_release, version, stage_release, ota_configuration_error, ota_key_id
 import hashlib
 import json
 import os
@@ -406,6 +406,7 @@ class Fleet:
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,
                 ota_error=ota_error,
+                ota_key_id=ota_key_id(),
                 enrollment_storage=self.enrollment_storage(),
                 firebase_ping=bool(self.cloud and self.cloud.host),
                 sessions=many(

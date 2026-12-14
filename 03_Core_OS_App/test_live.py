@@ -264,6 +264,19 @@ class LiveTests(unittest.TestCase):
             os.environ["ASTRA_OTA_PUBLIC_KEY"] = ""
             self.assertIn("ASTRA_OTA_PUBLIC_KEY", self.fleet.snapshot()["ota_error"])
 
+    def test_signature_diagnostics(self):
+        self.enroll()
+        public = self.key.public_key().public_bytes_raw()
+        fingerprint = hashlib.sha256(public).hexdigest()[:16]
+        self.assertEqual(self.fleet.snapshot()["ota_key_id"], fingerprint)
+        image = b"firmware"
+        proof = self.upload(image, self.key.sign(public), 400)
+        self.assertIn("public key, not firmware", proof["error"])
+        error = self.upload(image, self.key.sign(b"not this release"), 400)["error"]
+        self.assertIn(fingerprint, error)
+        self.assertIn(hashlib.sha256(image).hexdigest(), error)
+        self.assertFalse(Path(self.root, "node").exists())
+
     def test_upload_then_confirm(self):
         device = self.enroll()
         image = b"\x00\xfftest firmware"

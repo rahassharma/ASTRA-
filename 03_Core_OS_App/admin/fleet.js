@@ -259,11 +259,12 @@ function uploadOTA(fleet, selected) {
       `${d.id} · ${d.model} · ${d.firmware || "Unknown version"}`,
     ]),
   )}
+  ${fleet.ota_key_id ? `<p>Server key ID: <code>${esc(fleet.ota_key_id)}</code> · Must match OTA Studio.</p>` : ""}
   <p id="ota-state" role="status"></p>
   ${inputField("target", "Version compiled into the image", 'maxlength="32" placeholder="2.0.1"')}
   ${inputField("image", "Firmware image · max 8 MiB", 'type="file" accept=".ota,.bin"')}
-  ${inputField("signature", "Detached Ed25519 signature", 'type="file" accept=".sig"')}
-  <p>Use the UNO R4 .ota package or ESP32 application .bin, not source code. Sign offline with releases.py. Never upload a signing key. Uploading alone does not restart the board.</p>`,
+  ${inputField("signature", "Firmware signature · .ota.sig or .bin.sig", 'type="file" accept=".sig"')}
+  <p>Use the UNO R4 .ota package or ESP32 application .bin, not source code. Save both files from the same Signed release in OTA Studio. Do not use public-key.sig. Never upload a signing key. Uploading alone does not restart the board.</p>`,
     "Upload & verify",
     async ({ device, target, image, signature }) => {
       if (!enabled) throw Error("OTA storage unavailable.");
@@ -280,6 +281,10 @@ function uploadOTA(fleet, selected) {
         !signature.name.toLowerCase().endsWith(".sig")
       )
         throw Error("Select the matching 64-byte .sig file.");
+      if (/^public-key(?: \(\d+\))?\.sig$/i.test(signature.name))
+        throw Error(
+          "public-key.sig is not a firmware signature. Select the .ota.sig or .bin.sig from Signed release.",
+        );
       const hex = Array.from(
         new Uint8Array(await signature.arrayBuffer()),
         (b) => b.toString(16).padStart(2, "0"),

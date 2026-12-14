@@ -234,6 +234,7 @@
               this file. Closing this tab clears the in-memory copy.</small
             >
             <hr />
+            <output id="keyId"></output>
             <label for="pub">ASTRA_OTA_PUBLIC_KEY</label
             ><textarea id="pub" readonly rows="3" spellcheck="false"></textarea
             ><button id="copy" class="alt">Copy public key</button
@@ -298,6 +299,29 @@
           ><output id="error" class="bad" role="alert"></output>
         </section>
       </div>
+      <section style="margin-top: 16px">
+        <h2>Check an existing signature</h2>
+        <p>
+          Use the exact upload image, board, device ID and version above. For
+          UNO, choose the final .ota, not the source .bin. No private key is
+          needed.
+        </p>
+        <label for="serverKey"
+          >Render · ASTRA_OTA_PUBLIC_KEY (64 hex characters)</label
+        >
+        <input
+          id="serverKey"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Public key only, not a token, PEM or key ID"
+        />
+        <label for="existing">Firmware signature from Signed release</label>
+        <input id="existing" type="file" accept=".sig" />
+        <button id="verify" style="margin-top: 12px">
+          Check signature locally
+        </button>
+        <output id="diagnosis" role="status"></output>
+      </section>
       <section id="result" hidden>
         <h2>Signed release</h2>
         <output id="summary"></output>
@@ -479,6 +503,7 @@
         fileRevision = 0;
       function reset() {
         revision++;
+        $("diagnosis").textContent = "";
         $("result").hidden = true;
         $("image").onclick = $("sig").onclick = null;
         $("error").textContent = "";
@@ -542,7 +567,9 @@
               ...bytes(await subtle.exportKey("pkcs8", pair.privateKey)),
             ),
           );
+          const id = await keyId(raw);
           key = pair;
+          $("keyId").textContent = "Signing key ID: " + id;
           $("pub").value = hex(raw);
           $("keys").hidden = false;
           $("saveKey").onclick = () =>
@@ -635,26 +662,99 @@
         }
       };
       $("device").oninput = $("version").oninput = reset;
-      $("sign").onclick = async () => {
-        reset();
+      const sha256 = async (data) =>
+        hex(bytes(await subtle.digest("SHA-256", data)));
+      const keyId = async (raw) => (await sha256(raw)).slice(0, 16);
+      async function releaseInfo() {
         const device = $("device").value,
           version = $("version").value,
           board = $("board").value,
-          img = firmware,
-          k = key,
+          img = firmware;
+        if (!img) fail("Select a valid firmware image above.");
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(device))
+          fail("Use the exact enrolled ID, with no spaces.");
+        if (!/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version))
+          fail("Enter the compiled version, for example 2.0.2.");
+
+        const digest = await sha256(img);
+        const message = encode(
+          `ASTRA/1\n${device}\n${board}\n${version}\n${digest}\n`,
+        );
+        return { device, version, board, img, digest, message };
+      }
+      $("serverKey").oninput = $("existing").onchange = () => {
+        revision++;
+        $("diagnosis").textContent = "";
+      };
+      $("verify").onclick = async () => {
+        const r = ++revision,
+          out = $("diagnosis");
+        out.className = "bad";
+        out.textContent = "";
+        try {
+          const file = $("existing").files[0],
+            pub = $("serverKey").value.trim().toLowerCase();
+          if (!/^[a-f0-9]{64}$/.test(pub))
+            fail("Paste the 64-character public key from Render.");
+          if (!file || file.size !== 64)
+            fail("Choose a 64-byte firmware signature.");
+          if (/^public-key(?: \(\d+\))?\.sig$/i.test(file.name))
+            fail(
+              "This is a public-key proof. Select the firmware .ota.sig or .bin.sig instead.",
+            );
+          if (
+            $("board").value === "UNO R4 WiFi" &&
+            !/\.ota$/i.test($("file").files[0]?.name || "")
+          )
+            fail("Select the exact .ota that you uploaded, not the .bin.");
+          const { message, digest } = await releaseInfo();
+          const raw = Uint8Array.from(pub.match(/../g), (v) => parseInt(v, 16)),
+            sig = bytes(await file.arrayBuffer());
+          const verifier = await subtle.importKey(
+            "raw",
+            raw,
+            "Ed25519",
+            false,
+            ["verify"],
+          );
+          const id = await keyId(raw);
+          if (await subtle.verify("Ed25519", verifier, sig, raw))
+            fail(
+              "This signs the public key, not firmware. Use the signature from Signed release.",
+            );
+          if (!(await subtle.verify("Ed25519", verifier, sig, message))) {
+            if (
+              key &&
+              $("pub").value !== pub &&
+              (await subtle.verify("Ed25519", key.publicKey, sig, message))
+            )
+              fail(
+                "Wrong key: this release verifies with the loaded signing key but not the Render key. Import the PEM matching Render and sign again.",
+              );
+            fail(
+              `Does not verify with key ID ${id}. Compare the device ID, board, version and image SHA-256 with the signed release: ${digest}`,
+            );
+          }
+          if (r === revision) {
+            out.className = "";
+            out.textContent = `Signature valid for the supplied key. Compare key ID ${id} with Admin. Image SHA-256: ${digest}`;
+          }
+        } catch (e) {
+          if (r === revision) out.textContent = e.message;
+        }
+      };
+      $("sign").onclick = async () => {
+        reset();
+        const k = key,
           r = revision;
         try {
-          if (!/^[A-Za-z0-9_-]{1,64}$/.test(device))
-            fail("Use the exact enrolled ID, with no spaces.");
-          if (!/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version))
-            fail("Enter the compiled version, for example 2.0.2.");
-          const digest = hex(bytes(await subtle.digest("SHA-256", img)));
-          const sig = await signature(
-            k,
-            encode(`ASTRA/1\n${device}\n${board}\n${version}\n${digest}\n`),
-          );
+          const { device, version, board, img, digest, message } =
+            await releaseInfo();
+          const sig = await signature(k, message);
           if (revision !== r) return;
-          const name = version + (board === "ESP32" ? ".bin" : ".ota");
+          const name =
+            `${device}-${version}-${digest.slice(0, 8)}` +
+            (board === "ESP32" ? ".bin" : ".ota");
           $("summary").textContent =
             `${device} · ${board} · ${version} · Ed25519 verified\nSHA-256: ${digest}`;
           for (const [id, filename, data] of [

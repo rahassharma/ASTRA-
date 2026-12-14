@@ -51,6 +51,13 @@ def ota_ready():
     return ota_configuration_error() is None
 
 
+def ota_key_id():
+    public = os.getenv("ASTRA_OTA_PUBLIC_KEY", "")
+    if re.fullmatch("[0-9a-fA-F]{64}", public):
+        return hashlib.sha256(bytes.fromhex(public)).hexdigest()[:16]
+    return None
+
+
 def verify_image(device, model, target, content, signature):
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -58,11 +65,24 @@ def verify_image(device, model, target, content, signature):
     if not 0 < len(content) <= MAX_IMAGE or len(signature) != 64:
         raise ValueError("Expected a firmware image up to 8 MiB and a 64-byte signature.")
     digest = hashlib.sha256(content).hexdigest()
+    public = bytes.fromhex(os.environ["ASTRA_OTA_PUBLIC_KEY"])
+    key = Ed25519PublicKey.from_public_bytes(public)
     try:
-        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(os.environ["ASTRA_OTA_PUBLIC_KEY"]))
         key.verify(signature, signed_message(device, model, target, digest))
-    except (InvalidSignature, ValueError) as exc:
-        raise ValueError("Signature mismatch. Check device, model, version and image.") from exc
+    except InvalidSignature as exc:
+        # Studio can also export a detached public-key proof. Never accept that
+        # proof as authorization for a firmware release, even if renamed.
+        try:
+            key.verify(signature, public)
+        except InvalidSignature:
+            raise ValueError(
+                f"Signature mismatch for {device} · {model} · {target}. "
+                f"Server key ID: {ota_key_id()}. Image SHA-256: {digest}. "
+                "Compare these with OTA Studio and select the matching firmware .sig."
+            ) from exc
+        raise ValueError(
+            "This signs the public key, not firmware. Use the .ota.sig or .bin.sig from Signed release."
+        ) from exc
     return digest
 
 
