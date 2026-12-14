@@ -228,6 +228,64 @@ class LiveTests(unittest.TestCase):
         self.post("admin/fleet", dict(action="revoke", device="node", reason="manual"), self.admin)
         self.download(ticket, 404)
 
+    def test_activity_does_not_authenticate(self):
+        self.fleet.member("alice", dict(action="sync", name="West"))
+        key = self.fleet.admin(dict(action="enroll", device="uno", farm="workflow-alice"))["credential"]
+        now = self.fleet.snapshot()["now"]
+        monitor = api.Connectivity("https://example.org")
+        self.enterContext(patch.object(api, "CONNECTIVITY", monitor))
+        read = self.enterContext(
+            patch(
+                "cloud_bridge.research_page",
+                return_value={
+                    "rows": [
+                        dict(node_id="uno", timestamp=now * 1000),
+                        dict(node_id="uno", timestamp=(now + 3600) * 1000),
+                        dict(node_id="other", timestamp=now * 1000),
+                    ]
+                },
+            )
+        )
+        report = dict(action="snapshot", connectivity=True)
+        body = dict(device="uno", firmware="2.0", mode="Autonomous")
+        self.post("fleet/check-in", body, {"X-Device-Token": "wrong"}, 403)
+        d = self.post("admin/fleet", report, self.admin)["devices"][0]
+        self.assertEqual(d["sensor_activity"], now)
+        self.assertEqual(d["checkin_error"], 403)
+        self.assertIsNone(d["seen"])
+        self.assertNotIn("sensor_activity", self.fleet.snapshot()["devices"][0])
+        headers = {"X-Device-Token": key}
+        self.post("fleet/check-in", dict(body, rssi=300), headers, 400)
+        data = self.post(
+            "admin/fleet", dict(action="analytics", sensor="moisture_pct", connectivity=True), self.admin
+        )
+        self.assertEqual(data["nodes"][0]["checkin_error"], 400)
+        self.assertEqual(data["nodes"][0]["sensor_activity"], now)
+        read.assert_called_once()
+        self.post("fleet/check-in", body, headers)
+        monitor.retry = 0
+        read.side_effect = ValueError("unavailable")
+        snapshot = self.post("admin/fleet", report, self.admin)
+        self.assertFalse(snapshot["archive_available"])
+        self.assertTrue(snapshot["devices"][0]["seen"])
+        self.assertNotIn("checkin_error", snapshot["devices"][0])
+        self.assertNotIn(key, json.dumps(snapshot))
+
+    def test_archive_match_ignores_stale_other_and_revoked(self):
+        monitor = api.Connectivity("https://example.org")
+        report = dict(
+            now=2000,
+            devices=[
+                dict(id=name, enrolled=100, seen=None, firebase=False, revoked=name == "retired")
+                for name in ("stale", "missing", "retired")
+            ],
+        )
+        with patch.object(
+            monitor, "readings", return_value={"other": 1999, "retired": 1999, "stale": 1279}
+        ):
+            monitor.annotate(report)
+        self.assertFalse(any("sensor_activity" in d for d in report["devices"]))
+
     def test_cloud_projection(self):
         with patch("cloud_bridge.firebase_headers", return_value={}), patch(
             "cloud_bridge.urllib.request.urlopen"

@@ -9,6 +9,32 @@ function deviceStatus(d, now) {
   if (!d.seen) return "Awaiting check-in";
   return now - d.seen <= 720 ? "Online" : "Offline";
 }
+function activitySummary(devices, available) {
+  if (available == null) return "";
+  if (!available)
+    return '<p class="notice notice--warning">Sensor archive unavailable. Check read access to the original Firebase readings database in Core connections. Admin check-ins are independent.</p>';
+  const count = devices.filter((d) => d.sensor_activity).length;
+  return `<p class="meta">Recent sensor uploads: <strong>${count} ${count === 1 ? "device" : "devices"}</strong> · Last 12 min, latest 500 archive records. IDs are unverified. Only authenticated check-ins count as online.</p>`;
+}
+function connectionDetail(d, available) {
+  const archive = d.sensor_activity
+    ? `Sensor upload · ${when(d.sensor_activity)} (unverified)`
+    : available === false
+      ? "Archive unavailable"
+      : "No recent upload found";
+  const failure =
+    d.checkin_error === 403
+      ? "403 · Credential rejected for this ID"
+      : d.checkin_error === 400
+        ? "400 · Invalid check-in data"
+        : "";
+  return (
+    `<div class="meta">${esc(archive)}</div>` +
+    (failure
+      ? `<div class="notice notice--warning">${failure} · ${when(d.rejected_at)}</div>`
+      : "")
+  );
+}
 function badge(state) {
   const good = [
     "Online",
@@ -442,7 +468,9 @@ async function loadPlatform() {
   const name = active,
     signal = request.signal;
   const [f, users, overview] = await Promise.all([
-    fleetCall("snapshot"),
+    fleetCall("snapshot", {
+      connectivity: ["overview", "devices"].includes(name),
+    }),
     directory().catch((e) => ({ error: e.message })),
     name === "overview" ? api("/api/admin/overview") : null,
   ]);
@@ -520,7 +548,7 @@ async function loadPlatform() {
     const online = f.devices.filter((d) => status(d) === "Online").length,
       enrolled = f.devices.filter((d) => !d.revoked).length;
     const responded = f.advice.filter((a) => a.response).length;
-    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Online devices", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
+    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Verified online", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
  <div class="grid-2"><article class="tile"><div class="label">01 / Connectivity</div><div class="line"><h2>Device fleet</h2><button class="link" data-tab="devices">Manage devices ↗</button></div>
  <div class="donut-layout"><div class="donut-wrap"><div class="donut" style="--pct:${enrolled ? (online / enrolled) * 100 : 0}%"></div><div class="donut-center"><strong>${online}</strong><small>ONLINE</small></div></div><div class="key">${["Online", "Offline", "Awaiting check-in"].map((s) => `<div class="key-row"><i></i>${s}<b>${f.devices.filter((d) => status(d) === s).length}</b></div>`).join("")}</div></div></article>
  <article class="tile"><div class="label">02 / User actions</div><div class="line"><h2>Crop advisories</h2><button class="link" data-tab="advisories">Review responses ↗</button></div><div class="horizontal">${[
@@ -697,7 +725,8 @@ async function loadPlatform() {
       render: (d) => [
         subtitle(d.id, `${d.model} · ${d.firebase ? "Firebase" : "Core"}`),
         subtitle(farmFor(d).name, owner(farmFor(d).owner)),
-        badge(status(d)),
+        badge(status(d)) +
+          (d.revoked ? "" : connectionDetail(d, f.archive_available)),
         subtitle(
           when(d.enrolled),
           d.backed_up ? "Firebase registered" : "Local registry",
@@ -919,6 +948,11 @@ async function loadPlatform() {
         );
       },
     });
+  if (["overview", "devices"].includes(name))
+    panel.insertAdjacentHTML(
+      "afterbegin",
+      activitySummary(f.devices, f.archive_available),
+    );
   if (f.firebase && ["devices", "overview", "telemetry"].includes(name))
     panel.insertAdjacentHTML("afterbegin", pingSummary(f.firebase));
   if (users.error)
@@ -1274,14 +1308,13 @@ async function loadResearch() {
   const sensor = $("#research-sensor")?.value || "moisture_pct",
     hours = Number($("#research-hours")?.value || 24),
     farm = $("#research-farm")?.value || "";
-  const { farms, nodes, series, step, now, firebase } = await fleetCall(
-    "analytics",
-    {
+  const { farms, nodes, series, step, now, firebase, archive_available } =
+    await fleetCall("analytics", {
+      connectivity: true,
       sensor,
       hours,
       farm,
-    },
-  );
+    });
   if (signal.aborted) return;
   const [, label, unit] = nodeChannels.find((c) => c[0] === sensor);
   const names = new Map(farms.map((r) => [r.id, r.name]));
@@ -1312,7 +1345,7 @@ async function loadResearch() {
       )
       .join("");
   const samples = series.reduce((s, p) => s + p.count, 0);
-  panel.innerHTML = `${pingSummary(firebase)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
+  panel.innerHTML = `${pingSummary(firebase)}${activitySummary(nodes, archive_available)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
     nodeChannels.map(([k, l]) => [k, l]),
     sensor,
   )}</select></label><label>Time window<select id="research-hours">${options(
@@ -1324,11 +1357,11 @@ async function loadResearch() {
     hours,
   )}</select></label><button class="button button--secondary" data-tab="telemetry">Node telemetry ↗</button></div>
  <div class="line research-note"><span>${preview ? "Simulated reports" : "Auto-refresh · 60 s"} · Wi-Fi snapshots every 5 min · Online within 12 min</span><button class="link" data-tab="connections">Firebase archive ↗</button></div>
- <div class="stats">${metric("Farms", selected.length)}${metric("Online devices", `${online.length} / ${nodes.length}`)}${metric("Current mean · " + unit, avg(current) ?? "—")}${metric("Valid samples", samples.toLocaleString())}</div>
+ <div class="stats">${metric("Farms", selected.length)}${metric("Verified online", `${online.length} / ${nodes.length}`)}${metric("Current mean · " + unit, avg(current) ?? "—")}${metric("Valid samples", samples.toLocaleString())}</div>
  <div class="research-grid"><article class="tile"><div class="line"><h2>${label}</h2><span class="meta">${unit}</span></div><p>Mean of valid reports · gaps indicate missing data</p>${fleetTrend(series, unit, step)}</article>
  <article class="tile"><h2>Device connectivity</h2><p>Last authenticated check-in</p><div class="research-pie" style="background:${nodes.length ? `conic-gradient(${colors[0]} 0 ${pct(counts[0])}%, ${colors[1]} 0 ${pct(counts[0] + counts[1])}%, ${colors[2]} 0)` : "var(--border)"}" role="img" aria-label="${counts[0]} online, ${counts[1]} offline, ${counts[2]} awaiting check-in"></div>${["Online", "Offline", "Not yet seen"].map((l, i) => `<div class="line pie-key"><span><i style="background:${colors[i]}"></i>${l}</span><strong>${counts[i]} · ${pct(counts[i]).toFixed(1)}%</strong></div>`).join("")}</article></div>
  <article class="tile"><div class="line"><h2>Compare farms</h2><span class="meta">${label} · ${unit}</span></div><p>Latest valid reading per online node, averaged by farm. Select a bar to inspect that farm.</p><div class="farm-bars">${byFarm.map((r) => `<button data-farm="${esc(r.id)}"><span>${esc(r.name)}</span><span class="farm-track"><i style="width:${(100 * Math.abs(r.mean || 0)) / max}%"></i></span><strong>${r.mean ?? "—"}</strong></button>`).join("") || "<p>No farms registered.</p>"}</div></article>
- <article class="tile"><div class="line"><h2>Sensor reports</h2><button id="research-csv" class="smallbtn" ${nodes.length ? "" : "disabled"}>Download reports ↓</button></div><p>Latest values, including offline nodes. Missing and fallback readings are shown as —.</p><div class="data-table-wrap research-rows"><table class="data-table"><thead><tr><th>Farm / node</th><th>Status</th>${nodeChannels.map(([, l, u]) => `<th>${l}<br>${u}</th>`).join("")}<th>Last seen</th></tr></thead><tbody>${nodes.map((n) => `<tr><td>${esc(names.get(n.farm))}<br><button class="link" data-node="${esc(n.id)}">${esc(n.id)} ↗</button></td><td>${badge(status(n))}</td>${nodeChannels.map(([k]) => `<td>${n[k] == null ? "—" : +n[k].toFixed(2)}</td>`).join("")}<td>${when(n.seen)}</td></tr>`).join("") || '<tr><td colspan="9">No enrolled devices.</td></tr>'}</tbody></table></div></article>`;
+ <article class="tile"><div class="line"><h2>Sensor reports</h2><button id="research-csv" class="smallbtn" ${nodes.length ? "" : "disabled"}>Download reports ↓</button></div><p>Latest values, including offline nodes. Missing and fallback readings are shown as —.</p><div class="data-table-wrap research-rows"><table class="data-table"><thead><tr><th>Farm / node</th><th>Status</th>${nodeChannels.map(([, l, u]) => `<th>${l}<br>${u}</th>`).join("")}<th>Last seen</th></tr></thead><tbody>${nodes.map((n) => `<tr><td>${esc(names.get(n.farm))}<br><button class="link" data-node="${esc(n.id)}">${esc(n.id)} ↗</button></td><td>${badge(status(n))}${connectionDetail(n, archive_available)}</td>${nodeChannels.map(([k]) => `<td>${n[k] == null ? "—" : +n[k].toFixed(2)}</td>`).join("")}<td>${when(n.seen)}</td></tr>`).join("") || '<tr><td colspan="9">No enrolled devices.</td></tr>'}</tbody></table></div></article>`;
   panel.querySelectorAll("select").forEach((s) => (s.onchange = refresh));
   panel.querySelectorAll("[data-farm]").forEach(
     (b) =>

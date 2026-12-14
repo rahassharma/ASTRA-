@@ -102,7 +102,8 @@ def research(db, p, now):
         raise ValueError("Unknown farm.")
     nodes = many(
         db,
-        """SELECT id,farm,seen,mode,vitals FROM devices WHERE revoked IS NULL
+        """SELECT id,farm,seen,mode,vitals,enrolled,
+                   id IN (SELECT device FROM firebase_links) AS firebase FROM devices WHERE revoked IS NULL
                    AND (?='' OR farm=?) ORDER BY seen DESC""",
         (farm, farm),
     )

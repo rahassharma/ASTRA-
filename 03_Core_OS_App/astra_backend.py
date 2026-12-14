@@ -30,7 +30,7 @@ import ml_engine
 import sqlite3
 import hashlib
 from fleet import Fleet
-from cloud_bridge import research_page
+from cloud_bridge import Connectivity, research_page
 from releases import MAX_IMAGE
 from firebase_fleet import configured_fleet, CloudUnavailable
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -2454,6 +2454,7 @@ def _supabase_admin_request(method, path, body=None):
 
 
 FLEET = Fleet(cloud=configured_fleet())
+CONNECTIVITY = Connectivity(FIREBASE_DECISIONS_URL.rsplit('/', 1)[0])
 
 
 # Signed-in Core clients share neither the legacy soil session nor its relay engine.
@@ -3166,7 +3167,14 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             elif path == '/api/fleet/check-in':
                 if FLEET.cloud and not FLEET.cloud.status.get('updated'):
                     FLEET.cloud.refresh(FLEET)
-                result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+                try:
+                    result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+                except PermissionError:
+                    CONNECTIVITY.reject(p.get('device'), 403)
+                    raise
+                except (ValueError, TypeError, OverflowError):
+                    CONNECTIVITY.reject(p.get('device'), 400)
+                    raise
             elif path == '/api/fleet/member':
                 owner = _fleet_owner(self.headers.get('Authorization', ''))
                 if FLEET.cloud and p.get('action') in ('sync', 'inbox'):
@@ -3182,6 +3190,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 if FLEET.cloud and p.get('action', 'snapshot') in ('snapshot', 'analytics', 'history'):
                     FLEET.cloud.refresh(FLEET)
                 result = FLEET.admin(p)
+                if p.get('connectivity') is True and p.get('action') in ('snapshot', 'analytics'):
+                    CONNECTIVITY.annotate(result)
         except CloudUnavailable as error:
             return self._send_json_error(503, str(error))
         except PermissionError as error:

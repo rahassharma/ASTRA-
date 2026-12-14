@@ -5,6 +5,7 @@ import math
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,7 +36,7 @@ def firebase_headers():
         return {"Authorization": "Bearer " + _credentials.token}
 
 
-def research_page(base, stream="readings", before="", size=100):
+def research_page(base, stream="readings", before="", size=100, *, timeout=8):
     if (
         stream not in ("readings", "decisions")
         or not isinstance(before, str)
@@ -48,7 +49,7 @@ def research_page(base, stream="readings", before="", size=100):
     url = f"{base}/{stream}.json?" + urllib.parse.urlencode(params)
     try:
         request = urllib.request.Request(url, headers=firebase_headers())
-        with urllib.request.urlopen(request, timeout=8) as resp:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
             data = json.loads(resp.read(2_000_000)) or {}
         if not isinstance(data, dict):
             raise ValueError()
@@ -80,3 +81,58 @@ def research_page(base, stream="readings", before="", size=100):
                 row[field] = val
         rows.append(row)
     return {"rows": rows, "before": keys[size - 1] if len(keys) > size else None}
+
+
+class Connectivity:
+    """Admin-only hints. Never update authenticated telemetry or retain request bodies."""
+
+    def __init__(self, base):
+        self.base = base
+        self.refresh_lock = threading.Lock()
+        self.retry = 0
+        self.recent = None
+        self.reject_lock = threading.Lock()
+        self.rejections = {}
+
+    def reject(self, device, code):
+        if not isinstance(device, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", device):
+            return
+        with self.reject_lock:
+            self.rejections.pop(device, None)
+            if len(self.rejections) >= 512:
+                self.rejections.pop(next(iter(self.rejections)))
+            self.rejections[device] = (int(time.time()), code)
+
+    def readings(self):
+        with self.refresh_lock:
+            if time.monotonic() >= self.retry:
+                try:
+                    rows = research_page(self.base, size=500, timeout=3)["rows"]
+                    latest = {}
+                    for row in rows:
+                        device, stamp = row.get("node_id"), row.get("timestamp")
+                        if device and stamp and 0 < stamp <= time.time() * 1000:
+                            latest[device] = max(latest.get(device, 0), int(stamp / 1000))
+                    self.recent = latest
+                except ValueError:
+                    self.recent = None
+                self.retry = time.monotonic() + 30
+            return self.recent
+
+    def annotate(self, report):
+        devices = [d for d in report.get("devices", report.get("nodes", [])) if not d.get("revoked")]
+        if not devices:
+            return
+        latest = self.readings()
+        report["archive_available"] = latest is not None
+        now = report["now"]
+        with self.reject_lock:
+            for d in devices:
+                start = max(now - 720, d["enrolled"])
+                stamp = (latest or {}).get(d["id"])
+                if stamp and start <= stamp <= now:
+                    d["sensor_activity"] = stamp
+                rejected, code = self.rejections.get(d["id"], (0, None))
+                if not d["firebase"] and start <= rejected <= now and rejected > (d["seen"] or 0):
+                    d["checkin_error"] = code
+                    d["rejected_at"] = rejected
