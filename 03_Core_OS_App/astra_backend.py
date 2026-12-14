@@ -32,6 +32,7 @@ import hashlib
 from fleet import Fleet
 from cloud_bridge import Connectivity, research_page
 from releases import MAX_IMAGE
+from supabase_storage import SUPABASE_PROJECT_URL
 from firebase_fleet import configured_fleet, CloudUnavailable
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
@@ -2367,7 +2368,7 @@ def _watering_engine_background_ticker(interval_seconds=25):
 
 ADMIN_SECRET = os.environ.get("ASTRA_ADMIN_SECRET", "")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-SUPABASE_PROJECT_URL = "https://bwempleyqjylhkcxjqfv.supabase.co"
+
 ADMIN_SESSION_TTL_SECONDS = 12 * 3600  # 12 hours
 
 

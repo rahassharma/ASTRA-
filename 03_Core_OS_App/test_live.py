@@ -174,6 +174,96 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(res.status, expected, data)
         return data
 
+    def test_private_bucket_signed_ota(self):
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                ASTRA_OTA_DIR="",
+                ASTRA_OTA_BUCKET="astra-ota",
+                SUPABASE_SERVICE_ROLE_KEY="private-test",
+            )
+        )
+        objects = {}
+        bucket = {"id": "astra-ota", "public": False}
+        name = "astra-ota/v1/node/2.0.1.ota"
+
+        def storage(method, url, headers, data, allow_redirects, **kwargs):
+            self.assertFalse(allow_redirects)
+            self.assertEqual(headers["apikey"], "private-test")
+            path = url.removeprefix(api.SUPABASE_PROJECT_URL + "/storage/v1/")
+            status = 200
+            if path == "bucket/astra-ota":
+                self.assertEqual(method, "GET")
+                body = json.dumps(bucket).encode()
+            elif method == "POST":
+                self.assertEqual(path, "object/" + name)
+                self.assertEqual(headers["x-upsert"], "false")
+                if name in objects:
+                    status = 409
+                else:
+                    objects[name] = data
+                body = b"{}"
+            else:
+                self.assertEqual(path, "object/authenticated/" + name)
+                body = objects[name]
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.status_code = status
+            response.iter_content.return_value = [body]
+            return response
+
+        calls = self.enterContext(patch("supabase_storage.requests.request", side_effect=storage))
+        device = self.enroll()
+        self.assertTrue(self.fleet.snapshot()["ota_ready"])
+
+        def sign(data):
+            return self.key.sign(
+                signed_message("node", "UNO R4 WiFi", "2.0.1", hashlib.sha256(data).hexdigest())
+            )
+
+        image = b"signed-test-package"
+        sig = sign(image)
+        self.upload(image + b"!", sig, 400)
+        calls.assert_not_called()
+        bucket["public"] = True
+        self.upload(image, sig, 400)
+        self.assertFalse(objects)
+        bucket["public"] = False
+        self.upload(image, sig)
+        self.upload(image, sig)
+        self.upload(b"different", sign(b"different"), 400)
+        self.assertEqual(objects[name], sig + image)
+        self.assertFalse(Path(self.root, "node").exists())
+        report = dict(
+            device="node",
+            firmware="2.0.0",
+            mode="Autonomous",
+            ota=True,
+            relay=False,
+            ble_connected=False,
+        )
+        self.post("fleet/check-in", report, device)
+        command = dict(action="update", kind="OTA", devices=["node"], target="2.0.1", confirm="INSTALL")
+        self.post("admin/fleet", command, self.admin)
+        ticket = self.post("fleet/check-in", report, device)["ticket"]
+        objects[name] = sig + b"tampered"
+        self.download(ticket, 404)
+        objects[name] = sig + image
+        self.assertEqual(self.download(ticket, 200), image)
+        self.download(ticket, 404)
+
+    def test_bucket_configuration(self):
+        with patch.dict(os.environ, ASTRA_OTA_BUCKET="astra-ota", SUPABASE_SERVICE_ROLE_KEY=""):
+            self.assertFalse(self.fleet.snapshot()["ota_ready"])
+            os.environ["ASTRA_OTA_DIR"] = ""
+            self.assertIn("SUPABASE_SERVICE_ROLE_KEY", self.fleet.snapshot()["ota_error"])
+            os.environ["SUPABASE_SERVICE_ROLE_KEY"] = "private-test"
+            os.environ["ASTRA_OTA_BUCKET"] = "../wrong"
+            self.assertFalse(self.fleet.snapshot()["ota_ready"])
+            os.environ["ASTRA_OTA_BUCKET"] = "astra-ota"
+            os.environ["ASTRA_OTA_PUBLIC_KEY"] = ""
+            self.assertIn("ASTRA_OTA_PUBLIC_KEY", self.fleet.snapshot()["ota_error"])
+
     def test_upload_then_confirm(self):
         device = self.enroll()
         image = b"\x00\xfftest firmware"

@@ -19,14 +19,12 @@ def validate():
         raise SystemExit(
             "No existing fleet DB on disk. Restore the volume or explicitly initialize with ASTRA_ALLOW_NEW_FLEET=1."
         )
-    if bool(os.environ.get("ASTRA_OTA_PUBLIC_KEY")) != bool(os.environ.get("ASTRA_OTA_DIR")):
-        raise SystemExit("Configure both OTA settings or neither.")
-    if os.environ.get("ASTRA_OTA_DIR"):
-        if (
-            not Path(os.environ["ASTRA_OTA_DIR"]).is_dir()
-            or len(bytes.fromhex(os.environ["ASTRA_OTA_PUBLIC_KEY"])) != 32
-        ):
-            raise SystemExit("Check the OTA directory and public key.")
+    if any(os.getenv(k) for k in ("ASTRA_OTA_DIR", "ASTRA_OTA_BUCKET", "ASTRA_OTA_PUBLIC_KEY")):
+        from releases import ota_configuration_error
+
+        error = ota_configuration_error()
+        if error:
+            raise SystemExit(error)
     os.environ["ASTRA_MANAGED_ONLY"] = "1"
 
 

@@ -1,7 +1,7 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
 from firebase_ping.telemetry import identifier, text, number, measurement
-from releases import verified_release, version, stage_release, ota_ready
+from releases import verified_release, version, stage_release, ota_configuration_error
 import hashlib
 import json
 import os
@@ -401,9 +401,11 @@ class Fleet:
             )
             for d in devices:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
+            ota_error = ota_configuration_error()
             return dict(
                 firebase=self.cloud.status if self.cloud else None,
-                ota_ready=ota_ready(),
+                ota_ready=not ota_error,
+                ota_error=ota_error,
                 enrollment_storage=self.enrollment_storage(),
                 firebase_ping=bool(self.cloud and self.cloud.host),
                 sessions=many(

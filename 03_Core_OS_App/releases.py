@@ -28,14 +28,27 @@ def signed_message(device, model, target, digest):
 MAX_IMAGE = 8 * 1024 * 1024
 
 
-def ota_ready():
+def ota_configuration_error():
     root = os.getenv("ASTRA_OTA_DIR")
-    return bool(
-        root
-        and os.path.isdir(root)
-        and os.access(root, os.W_OK)
-        and re.fullmatch("[0-9a-fA-F]{64}", os.getenv("ASTRA_OTA_PUBLIC_KEY", ""))
-    )
+    bucket = os.getenv("ASTRA_OTA_BUCKET")
+    if root and bucket:
+        return "Choose one OTA store: ASTRA_OTA_BUCKET or ASTRA_OTA_DIR, not both."
+    if not root and not bucket:
+        return "Set ASTRA_OTA_BUCKET to a private Supabase bucket (no Render disk needed) or configure ASTRA_OTA_DIR. Set ASTRA_OTA_PUBLIC_KEY to the signing public key."
+    if bucket:
+        if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,62}", bucket):
+            return "Set ASTRA_OTA_BUCKET to a bucket name such as astra-ota, not a URL."
+        if not os.getenv("SUPABASE_SERVICE_ROLE_KEY"):
+            return "Supabase Storage requires SUPABASE_SERVICE_ROLE_KEY on the backend."
+    elif not os.path.isdir(root) or not os.access(root, os.W_OK):
+        return "ASTRA_OTA_DIR must be an existing writable private directory."
+    if not re.fullmatch("[0-9a-fA-F]{64}", os.getenv("ASTRA_OTA_PUBLIC_KEY", "")):
+        return "Set ASTRA_OTA_PUBLIC_KEY to the 64-character public hex value from releases.py."
+    return None
+
+
+def ota_ready():
+    return ota_configuration_error() is None
 
 
 def verify_image(device, model, target, content, signature):
@@ -59,8 +72,16 @@ def stage_release(device, model, target, content, signature):
 
     if not ota_ready():
         raise ValueError("Configure private OTA storage and a verification key on the server.")
-    path = release_path(os.environ["ASTRA_OTA_DIR"], device, model, target)
     digest = verify_image(device, model, target, content, signature)
+    if os.getenv("ASTRA_OTA_BUCKET"):
+        from supabase_storage import publish
+
+        name = release_path("v1", device, model, target).as_posix()
+        if not publish(name, signature, content):
+            if verified_release(device, model, target)[0] != digest:
+                raise ValueError("Version already staged. Choose a new version.")
+        return digest
+    path = release_path(os.environ["ASTRA_OTA_DIR"], device, model, target)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     if path.parent.is_symlink():
         raise ValueError("Invalid release directory.")
@@ -82,6 +103,15 @@ def stage_release(device, model, target, content, signature):
 
 def verified_release(device, model, target):
     root = os.getenv("ASTRA_OTA_DIR")
+    if os.getenv("ASTRA_OTA_BUCKET"):
+        from supabase_storage import read
+
+        error = ota_configuration_error()
+        if error:
+            raise ValueError(error)
+        name = release_path("v1", device, model, target).as_posix()
+        signature, content = read(name, MAX_IMAGE)
+        return verify_image(device, model, target, content, signature), content
     if not root or not os.getenv("ASTRA_OTA_PUBLIC_KEY"):
         raise ValueError("Signed release storage is not configured.")
     path = release_path(root, device, model, target)

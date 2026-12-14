@@ -250,7 +250,7 @@ function uploadOTA(fleet, selected) {
   const enabled = !preview && fleet.ota_ready;
   fleetForm(
     "Upload signed OTA",
-    `${enabled ? "" : `<div class="notice notice--warning">${preview ? "Preview only. Uploads are disabled." : "Uploads disabled. Configure ASTRA_OTA_DIR on private persistent storage and ASTRA_OTA_PUBLIC_KEY on the server."}</div>`}
+    `${enabled ? "" : `<div class="notice notice--warning">${preview ? "Preview only. Uploads are disabled." : "Uploads disabled. " + esc(fleet.ota_error || "Configure private OTA storage and a verification key.")}</div>`}
   ${choices(
     "device",
     "Target device",
