@@ -4,24 +4,34 @@ const pendingStates = ["Queued", "Offered", "Received"];
 const fleetCall = (action, params = {}) =>
   api("/api/admin/fleet", { action, ...params });
 const when = (t) => (t ? fmtDate(iso(t)) : "—");
+// Presence is for display only. Firmware, commands and measurements use verified check-ins.
+const recent = (stamp, now) => !!stamp && stamp <= now && now - stamp <= 720;
+const lastActivity = (d) =>
+  Math.max(d.seen || 0, d.sensor_activity || d.previous_upload || 0);
 function deviceStatus(d, now) {
   if (d.revoked) return "De-enrolled";
-  if (!d.seen) return "Awaiting check-in";
-  return now - d.seen <= 720 ? "Online" : "Offline";
+  if (recent(d.seen, now) || recent(d.sensor_activity, now)) return "Online";
+  return lastActivity(d) ? "Offline" : "Awaiting check-in";
 }
-function activitySummary(devices, available) {
+function source(d, now) {
+  if (deviceStatus(d, now) !== "Online") return "";
+  return recent(d.seen, now) ? "Verified check-in" : "Sensor only · unverified";
+}
+function activitySummary(devices, available, now) {
   if (available == null) return "";
   if (!available)
-    return '<p class="notice notice--warning">Sensor archive unavailable. Check read access to the original Firebase readings database in Core connections. Admin check-ins are independent.</p>';
-  const count = devices.filter((d) => d.sensor_activity).length;
-  return `<p class="meta">Recent sensor uploads: <strong>${count} ${count === 1 ? "device" : "devices"}</strong> · Last 12 min, latest 500 archive records. IDs are unverified. Only authenticated check-ins count as online.</p>`;
+    return '<p class="notice notice--warning">Sensor archive unavailable. Online counts use verified check-ins only. Check Firebase readings access in Core connections.</p>';
+  const online = devices.filter((d) => deviceStatus(d, now) === "Online");
+  const verified = online.filter((d) => recent(d.seen, now)).length;
+  return `<p class="meta">Online in the last 12 min: <strong>${verified} verified · ${online.length - verified} sensor only</strong>. Sensor-only matches use unverified IDs from the latest 500 Firebase readings.</p>`;
 }
-function connectionDetail(d, available) {
-  const archive = d.sensor_activity
-    ? `Sensor upload · ${when(d.sensor_activity)} (unverified)`
-    : available === false
-      ? "Archive unavailable"
-      : "No recent upload found";
+function connectionDetail(d, available, now) {
+  const archive =
+    d.sensor_activity || d.previous_upload
+      ? `Sensor upload · ${when(d.sensor_activity || d.previous_upload)} (unverified)`
+      : available === false
+        ? "Archive unavailable"
+        : "No recent upload found";
   const failure =
     d.checkin_error === 403
       ? "403 · Credential rejected for this ID"
@@ -29,7 +39,7 @@ function connectionDetail(d, available) {
         ? "400 · Invalid check-in data"
         : "";
   return (
-    `<div class="meta">${esc(archive)}</div>` +
+    `<div class="meta">${source(d, now)}<br>${esc(archive)}</div>` +
     (failure
       ? `<div class="notice notice--warning">${failure} · ${when(d.rejected_at)}</div>`
       : "")
@@ -140,9 +150,10 @@ function deviceVitals(d, now) {
     ["Board", esc(d.model)],
     ["Firmware", esc(d.firmware)],
     ["Signed OTA", otaStatus(d)],
-    ["Last seen", when(d.seen)],
+    ["Online source", source(d, now) || "—"],
+    ["Last verified check-in", when(d.seen)],
     [
-      "Age at refresh",
+      "Check-in age",
       d.seen ? Math.max(0, Math.floor((now - d.seen) / 60)) + " min" : "—",
     ],
     ["Enrolled", when(d.enrolled)],
@@ -175,7 +186,7 @@ function deviceVitals(d, now) {
       v.light_ok === false ? "No sensor" : measure(v.light_lux, "lux"),
     ],
   ];
-  return `<p>Last reported values. Online means a check-in within 12 minutes.</p><div class="vitals">${fields.map(([label, val]) => `<div class="meta-line"><span>${label}</span><strong>${val}</strong></div>`).join("")}</div>`;
+  return `<p>Last reported values. Online includes recent sensor uploads. Vitals require authenticated check-ins.</p><div class="vitals">${fields.map(([label, val]) => `<div class="meta-line"><span>${label}</span><strong>${val}</strong></div>`).join("")}</div>`;
 }
 function fleetForm(title, fields, submit, run, danger = false) {
   openPanel(
@@ -469,7 +480,9 @@ async function loadPlatform() {
     signal = request.signal;
   const [f, users, overview] = await Promise.all([
     fleetCall("snapshot", {
-      connectivity: ["overview", "devices"].includes(name),
+      connectivity: ["overview", "devices", "farms", "telemetry"].includes(
+        name,
+      ),
     }),
     directory().catch((e) => ({ error: e.message })),
     name === "overview" ? api("/api/admin/overview") : null,
@@ -509,7 +522,7 @@ async function loadPlatform() {
           .filter((d) => d.farm === r.id)
           .map(
             (d) =>
-              `<div class="list-row">${esc(d.id)} ${badge(status(d))}</div>`,
+              `<div class="list-row">${esc(d.id)} ${badge(status(d))} ${source(d, f.now)}</div>`,
           )
           .join("") || "<p>No devices.</p>"
       }<h3>Advisories</h3>${
@@ -548,7 +561,7 @@ async function loadPlatform() {
     const online = f.devices.filter((d) => status(d) === "Online").length,
       enrolled = f.devices.filter((d) => !d.revoked).length;
     const responded = f.advice.filter((a) => a.response).length;
-    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Verified online", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
+    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Online devices", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
  <div class="grid-2"><article class="tile"><div class="label">01 / Connectivity</div><div class="line"><h2>Device fleet</h2><button class="link" data-tab="devices">Manage devices ↗</button></div>
  <div class="donut-layout"><div class="donut-wrap"><div class="donut" style="--pct:${enrolled ? (online / enrolled) * 100 : 0}%"></div><div class="donut-center"><strong>${online}</strong><small>ONLINE</small></div></div><div class="key">${["Online", "Offline", "Awaiting check-in"].map((s) => `<div class="key-row"><i></i>${s}<b>${f.devices.filter((d) => status(d) === s).length}</b></div>`).join("")}</div></div></article>
  <article class="tile"><div class="label">02 / User actions</div><div class="line"><h2>Crop advisories</h2><button class="link" data-tab="advisories">Review responses ↗</button></div><div class="horizontal">${[
@@ -726,14 +739,14 @@ async function loadPlatform() {
         subtitle(d.id, `${d.model} · ${d.firebase ? "Firebase" : "Core"}`),
         subtitle(farmFor(d).name, owner(farmFor(d).owner)),
         badge(status(d)) +
-          (d.revoked ? "" : connectionDetail(d, f.archive_available)),
+          (d.revoked ? "" : connectionDetail(d, f.archive_available, f.now)),
         subtitle(
           when(d.enrolled),
           d.backed_up ? "Firebase registered" : "Local registry",
         ),
         esc(d.mode),
         subtitle(d.firmware || "—", "OTA: " + otaStatus(d)),
-        when(d.seen),
+        when(lastActivity(d)),
         actionButton("vitals", "Vitals") +
           (!d.revoked
             ? (d.pending
@@ -951,7 +964,7 @@ async function loadPlatform() {
   if (["overview", "devices"].includes(name))
     panel.insertAdjacentHTML(
       "afterbegin",
-      activitySummary(f.devices, f.archive_available),
+      activitySummary(f.devices, f.archive_available, f.now),
     );
   if (f.firebase && ["devices", "overview", "telemetry"].includes(name))
     panel.insertAdjacentHTML("afterbegin", pingSummary(f.firebase));
@@ -1163,7 +1176,7 @@ function telemetry(panel, f, farmFor, owner) {
     selectedNode = d.id;
     const farm = farmFor(d),
       v = d.vitals;
-    output.innerHTML = `<div class="line"><h2>${esc(d.id)} ${badge(deviceStatus(d, f.now))}</h2><span class="meta">${esc(d.model)} · ${esc(d.firmware)} · ${esc(d.mode)}</span></div><p>${esc(farm.name)} · ${esc(owner(farm.owner))} · ${esc(farm.crop)}</p><p class="meta">${d.seen ? "Last report " + when(d.seen) : "No check-in yet"} · ${online(d) ? "Latest snapshot" : "Not live"}${faulty(d) ? " · Sensor fallback detected" : ""}</p><div class="sensor-deck">${sensorCards([], v)}</div>${firmwareDetails(v)}<p class="meta">${v.ec_adc != null ? "Node 09 uses a provisional EC conversion. Check the raw ADC and voltage before relying on conductivity. " : ""}Device reports only. BLE timing is local to the phone; the server receives Wi-Fi snapshots. Relay state is not proof of water flow.</p>`;
+    output.innerHTML = `<div class="line"><h2>${esc(d.id)} ${badge(deviceStatus(d, f.now))}</h2><span class="meta">${esc(d.model)} · ${esc(d.firmware)} · ${esc(d.mode)}</span></div><p>${esc(farm.name)} · ${esc(owner(farm.owner))} · ${esc(farm.crop)}</p><p class="meta">${d.seen ? "Last report " + when(d.seen) : "No check-in yet"} · ${source(d, f.now) || "Not live"}${faulty(d) ? " · Sensor fallback detected" : ""}</p><div class="sensor-deck">${sensorCards([], v)}</div>${firmwareDetails(v)}<p class="meta">${v.ec_adc != null ? "Node 09 uses a provisional EC conversion. Check the raw ADC and voltage before relying on conductivity. " : ""}Device reports only. BLE timing is local to the phone; the server receives Wi-Fi snapshots. Relay state is not proof of water flow.</p>`;
     if (!d.seen) return;
     try {
       const { samples } = await fleetCall("history", { device: d.id });
@@ -1197,7 +1210,7 @@ async function loadConnections() {
     `<div class="line board-row"><span>${title}</span>${pill(ok ? "success" : "warning", preview ? "Simulated" : ok ? "Reachable" : "Check configuration")}</div>`;
   panel.innerHTML = `<div class="grid-2"><article class="tile"><div class="label">01 / ${preview ? "Simulation only" : "Server checks"}</div><h2>Integration status</h2><p>Read checks only. Write access has not been tested.</p>${check("Supabase · accounts", c.directory)}${check("Supabase · workflows", c.workflow_access)}${check("Firebase · readings", c.readings)}${check("Firebase · decisions", c.decisions)}<p>${c.nodes} authenticated check-ins within 12 minutes (distinct active nodes).</p></article>
  <article class="tile"><div class="label">02 / Core OS &amp; Android</div><h2>Account synchronization</h2><p>${preview ? "Demo data. No connection to production." : c.persistent_path ? "Fleet database path configured. Verify a persistent volume is mounted." : "Local fleet database. Configure a persistent volume before deployment."}</p><p>Last import: ${when(c.workflows.last_success)}. New workflows import every 15 minutes when enabled. Signed-in clients sync directly.</p><p class="error">${esc(c.workflows.error || "")}</p><button class="button button--secondary" id="sync-now">Import missing farms</button></article></div>
- <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Archive records never mark a node online or trigger control actions.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
+ <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Recent matching uploads count toward online presence only, never control access.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
  <div class="card"><h2>Account analysis sessions</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Owner ID</th><th>Session</th><th>Started</th><th>Samples</th></tr></thead><tbody>${c.sessions.map((r) => `<tr><td>${esc(r.owner)}</td><td>${esc(r.id)}</td><td>${when(r.started)}</td><td>${r.collected} / ${25 * r.days}</td></tr>`).join("") || '<tr><td colspan="4">No signed-in analyses recorded yet.</td></tr>'}</tbody></table></div></div>`;
   $("#sync-now").onclick = () =>
     fleetForm(
@@ -1320,7 +1333,9 @@ async function loadResearch() {
   const names = new Map(farms.map((r) => [r.id, r.name]));
   const status = (n) => deviceStatus(n, now),
     online = nodes.filter((n) => status(n) === "Online");
-  const current = online.filter((n) => n[sensor] != null);
+  const current = online.filter(
+    (n) => recent(n.seen, now) && n[sensor] != null,
+  );
   const avg = (rows) =>
     rows.length
       ? +(rows.reduce((sum, n) => sum + n[sensor], 0) / rows.length).toFixed(2)
@@ -1333,7 +1348,7 @@ async function loadResearch() {
   const counts = [
     online.length,
     nodes.filter((n) => status(n) === "Offline").length,
-    nodes.filter((n) => !n.seen).length,
+    nodes.filter((n) => status(n) === "Awaiting check-in").length,
   ];
   const pct = (n) => (100 * n) / (nodes.length || 1),
     colors = ["var(--accent)", "#d6a65c", "#9a9990"];
@@ -1345,7 +1360,7 @@ async function loadResearch() {
       )
       .join("");
   const samples = series.reduce((s, p) => s + p.count, 0);
-  panel.innerHTML = `${pingSummary(firebase)}${activitySummary(nodes, archive_available)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
+  panel.innerHTML = `${pingSummary(firebase)}${activitySummary(nodes, archive_available, now)}<div class="line research-controls"><label>Farm<select id="research-farm">${options([["", "All farms"], ...farms.map((r) => [r.id, `${r.name} · ${r.district || r.id}`])], farm)}</select></label><label>Sensor<select id="research-sensor">${options(
     nodeChannels.map(([k, l]) => [k, l]),
     sensor,
   )}</select></label><label>Time window<select id="research-hours">${options(
@@ -1357,11 +1372,11 @@ async function loadResearch() {
     hours,
   )}</select></label><button class="button button--secondary" data-tab="telemetry">Node telemetry ↗</button></div>
  <div class="line research-note"><span>${preview ? "Simulated reports" : "Auto-refresh · 60 s"} · Wi-Fi snapshots every 5 min · Online within 12 min</span><button class="link" data-tab="connections">Firebase archive ↗</button></div>
- <div class="stats">${metric("Farms", selected.length)}${metric("Verified online", `${online.length} / ${nodes.length}`)}${metric("Current mean · " + unit, avg(current) ?? "—")}${metric("Valid samples", samples.toLocaleString())}</div>
+ <div class="stats">${metric("Farms", selected.length)}${metric("Online devices", `${online.length} / ${nodes.length}`)}${metric("Current mean · " + unit, avg(current) ?? "—")}${metric("Valid samples", samples.toLocaleString())}</div>
  <div class="research-grid"><article class="tile"><div class="line"><h2>${label}</h2><span class="meta">${unit}</span></div><p>Mean of valid reports · gaps indicate missing data</p>${fleetTrend(series, unit, step)}</article>
- <article class="tile"><h2>Device connectivity</h2><p>Last authenticated check-in</p><div class="research-pie" style="background:${nodes.length ? `conic-gradient(${colors[0]} 0 ${pct(counts[0])}%, ${colors[1]} 0 ${pct(counts[0] + counts[1])}%, ${colors[2]} 0)` : "var(--border)"}" role="img" aria-label="${counts[0]} online, ${counts[1]} offline, ${counts[2]} awaiting check-in"></div>${["Online", "Offline", "Not yet seen"].map((l, i) => `<div class="line pie-key"><span><i style="background:${colors[i]}"></i>${l}</span><strong>${counts[i]} · ${pct(counts[i]).toFixed(1)}%</strong></div>`).join("")}</article></div>
- <article class="tile"><div class="line"><h2>Compare farms</h2><span class="meta">${label} · ${unit}</span></div><p>Latest valid reading per online node, averaged by farm. Select a bar to inspect that farm.</p><div class="farm-bars">${byFarm.map((r) => `<button data-farm="${esc(r.id)}"><span>${esc(r.name)}</span><span class="farm-track"><i style="width:${(100 * Math.abs(r.mean || 0)) / max}%"></i></span><strong>${r.mean ?? "—"}</strong></button>`).join("") || "<p>No farms registered.</p>"}</div></article>
- <article class="tile"><div class="line"><h2>Sensor reports</h2><button id="research-csv" class="smallbtn" ${nodes.length ? "" : "disabled"}>Download reports ↓</button></div><p>Latest values, including offline nodes. Missing and fallback readings are shown as —.</p><div class="data-table-wrap research-rows"><table class="data-table"><thead><tr><th>Farm / node</th><th>Status</th>${nodeChannels.map(([, l, u]) => `<th>${l}<br>${u}</th>`).join("")}<th>Last seen</th></tr></thead><tbody>${nodes.map((n) => `<tr><td>${esc(names.get(n.farm))}<br><button class="link" data-node="${esc(n.id)}">${esc(n.id)} ↗</button></td><td>${badge(status(n))}${connectionDetail(n, archive_available)}</td>${nodeChannels.map(([k]) => `<td>${n[k] == null ? "—" : +n[k].toFixed(2)}</td>`).join("")}<td>${when(n.seen)}</td></tr>`).join("") || '<tr><td colspan="9">No enrolled devices.</td></tr>'}</tbody></table></div></article>`;
+ <article class="tile"><h2>Device connectivity</h2><p>Recent check-in or sensor upload</p><div class="research-pie" style="background:${nodes.length ? `conic-gradient(${colors[0]} 0 ${pct(counts[0])}%, ${colors[1]} 0 ${pct(counts[0] + counts[1])}%, ${colors[2]} 0)` : "var(--border)"}" role="img" aria-label="${counts[0]} online, ${counts[1]} offline, ${counts[2]} awaiting check-in"></div>${["Online", "Offline", "Not yet seen"].map((l, i) => `<div class="line pie-key"><span><i style="background:${colors[i]}"></i>${l}</span><strong>${counts[i]} · ${pct(counts[i]).toFixed(1)}%</strong></div>`).join("")}</article></div>
+ <article class="tile"><div class="line"><h2>Compare farms</h2><span class="meta">${label} · ${unit}</span></div><p>Latest valid reading per recently authenticated node, averaged by farm. Select a bar to inspect that farm.</p><div class="farm-bars">${byFarm.map((r) => `<button data-farm="${esc(r.id)}"><span>${esc(r.name)}</span><span class="farm-track"><i style="width:${(100 * Math.abs(r.mean || 0)) / max}%"></i></span><strong>${r.mean ?? "—"}</strong></button>`).join("") || "<p>No farms registered.</p>"}</div></article>
+ <article class="tile"><div class="line"><h2>Sensor reports</h2><button id="research-csv" class="smallbtn" ${nodes.length ? "" : "disabled"}>Download reports ↓</button></div><p>Latest values, including offline nodes. Missing and fallback readings are shown as —.</p><div class="data-table-wrap research-rows"><table class="data-table"><thead><tr><th>Farm / node</th><th>Status</th>${nodeChannels.map(([, l, u]) => `<th>${l}<br>${u}</th>`).join("")}<th>Last seen</th></tr></thead><tbody>${nodes.map((n) => `<tr><td>${esc(names.get(n.farm))}<br><button class="link" data-node="${esc(n.id)}">${esc(n.id)} ↗</button></td><td>${badge(status(n))}${connectionDetail(n, archive_available, now)}</td>${nodeChannels.map(([k]) => `<td>${n[k] == null ? "—" : +n[k].toFixed(2)}</td>`).join("")}<td>${when(lastActivity(n))}</td></tr>`).join("") || '<tr><td colspan="9">No enrolled devices.</td></tr>'}</tbody></table></div></article>`;
   panel.querySelectorAll("select").forEach((s) => (s.onchange = refresh));
   panel.querySelectorAll("[data-farm]").forEach(
     (b) =>
@@ -1381,12 +1396,20 @@ async function loadResearch() {
   $("#research-csv").onclick = () =>
     download(
       "research",
-      nodes.map((n) => ({ ...n, name: names.get(n.farm), status: status(n) })),
+      nodes.map((n) => ({
+        ...n,
+        name: names.get(n.farm),
+        status: status(n),
+        online_source: source(n, now),
+        last_activity: lastActivity(n) || null,
+      })),
       [
         "name",
         "farm",
         "id",
         "status",
+        "online_source",
+        "last_activity",
         "mode",
         "seen",
         ...nodeChannels.map((c) => c[0]),

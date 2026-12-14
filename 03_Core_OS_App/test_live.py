@@ -286,6 +286,9 @@ class LiveTests(unittest.TestCase):
             monitor.annotate(report)
         self.assertFalse(any("sensor_activity" in d for d in report["devices"]))
 
+        self.assertEqual(report["devices"][0]["previous_upload"], 1279)
+        self.assertNotIn("previous_upload", report["devices"][2])
+
     def test_cloud_projection(self):
         with patch("cloud_bridge.firebase_headers", return_value={}), patch(
             "cloud_bridge.urllib.request.urlopen"

@@ -130,8 +130,11 @@ class Connectivity:
             for d in devices:
                 start = max(now - 720, d["enrolled"])
                 stamp = (latest or {}).get(d["id"])
-                if stamp and start <= stamp <= now:
-                    d["sensor_activity"] = stamp
+                if stamp and d["enrolled"] <= stamp <= now:
+                    if stamp >= start:
+                        d["sensor_activity"] = stamp
+                    else:
+                        d["previous_upload"] = stamp
                 rejected, code = self.rejections.get(d["id"], (0, None))
                 if not d["firebase"] and start <= rejected <= now and rejected > (d["seen"] or 0):
                     d["checkin_error"] = code
