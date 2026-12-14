@@ -61,6 +61,12 @@ class LiveTests(unittest.TestCase):
         self.alice = {"Authorization": "Bearer alice"}
         self.bob = {"Authorization": "Bearer bob"}
 
+    def test_short_ota_route_uses_same_one_time_grant(self):
+        # The standard fixture creates an authorized release through its helper.
+        ticket = self.offer()
+        self.assertEqual(self.download(ticket, 200, short=True), self.image.read_bytes())
+        self.download(ticket, 404)
+
     def test_admin_studio_asset_is_same_origin_framed(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("GET", "/admin/ota-studio.html")
@@ -81,9 +87,9 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(res.status, expected, content)
         return json.loads(content)
 
-    def download(self, ticket, status):
+    def download(self, ticket, status, short=False):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.request("GET", "/api/fleet/release/" + ticket)
+        conn.request("GET", ("/r/" if short else "/api/fleet/release/") + ticket)
         res = conn.getresponse()
         content = res.read()
         conn.close()

@@ -28,8 +28,12 @@ class UnoRecoveryTests(unittest.TestCase):
 #include <cstdint>
 #include <cstdio>
 using String=std::string;
-#define BACKEND_HOST "test.invalid"
+#define BACKEND_HOST backendHost
+const char *backendHost="test.invalid";
 #define ASTRA_ROOT_CA "fixture"
+#define _OTA_DOWNLOAD_START "+OTADOWNLOADSTART"
+#define CMD_WRITE(x) "AT" x "="
+#define MAX_BUFF_SIZE 128
 uint32_t clockMs=UINT32_MAX-200;
 uint32_t millis(){return clockMs;}
 bool relayState=false,bleInitialized=true,connected=false,dns=true;
@@ -53,7 +57,7 @@ struct OTAUpdate {
         test = r"""
 void reset(){
   otaActive=otaLocked=relayState=connected=false;otaFailure=nullptr;dns=true;
-  calls=installs=receipts=latency=failure=0;
+  calls=installs=receipts=latency=failure=0;backendHost="test.invalid";
   otaExpected=length=bytes=500; strcpy(otaModem,"0.5.0");pendingTicket=String(64,'a');
 }
 void poll(int ms=500){clockMs+=ms;serviceOta(false);}
@@ -68,6 +72,10 @@ int main(){
   }
   reset();relayState=true;applyPendingRelease(false);failed("OTA_NOT_IDLE");assert(!calls);
   reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls);
+  reset();backendHost="abcdefghijklmnopqrstuvwxyzabc.invalid";applyPendingRelease(false);failed("OTA_URL_TOO_LONG");assert(!calls && !otaLocked);
+  // Full command including CRLF must fit in the 127 usable buffer bytes.
+  assert(strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + strlen("https://astra-1-uf7q.onrender.com/r/") + 64 + strlen(",/u\r\n") == 125);
+  assert(strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + strlen("https://astra-1-uf7q.onrender.com/api/fleet/release/") + 64 + strlen(",/update.bin\r\n") == 150);
   reset();strcpy(otaModem,"0.4.9");applyPendingRelease(false);failed("OTA_MODEM_UNSUPPORTED");
   reset();strcpy(otaModem,"99.99.99");applyPendingRelease(false);failed("OTA_MODEM_UNKNOWN");
   reset();length=501;applyPendingRelease(false);failed("OTA_SIZE_INVALID");

@@ -2909,14 +2909,16 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_request(self, code='-', size='-'):
-        if not getattr(self,'path','').startswith('/api/fleet/release/'):
+        if not getattr(self,'path','').startswith(('/api/fleet/release/', '/r/')):
             super().log_request(code,size)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith('/api/fleet/release/'):
+        if parsed.path.startswith(('/api/fleet/release/', '/r/')):
+            # Both routes share the same single-use grant. Never log either path.
+            prefix = '/r/' if parsed.path.startswith('/r/') else '/api/fleet/release/'
             try:
-                data = FLEET.download(parsed.path[len('/api/fleet/release/'):])
+                data = FLEET.download(parsed.path[len(prefix):])
             except (PermissionError,ValueError,sqlite3.Error):
                 return self._send_json_error(404,'Release unavailable.')
             self.send_response(200)

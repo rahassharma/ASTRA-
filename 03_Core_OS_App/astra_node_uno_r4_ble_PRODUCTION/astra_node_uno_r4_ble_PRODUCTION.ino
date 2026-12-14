@@ -665,7 +665,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.6"
+#define ASTRA_FIRMWARE_VERSION "2.0.8"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -720,8 +720,14 @@ void applyPendingRelease(bool phoneConnected) {
   IPAddress address(0, 0, 0, 0);
   if (WiFi.hostByName(BACKEND_HOST, address) != 1 || !address[0] || address[0] >= 224)
     return recordOtaFailure("OTA_DNS_FAILED", 0);
-  String url = String("https://") + BACKEND_HOST + "/api/fleet/release/" + ticket;
-  int result = updater.begin("/update.bin");
+  // WiFiS3 formats this complete command into a fixed MAX_BUFF_SIZE buffer.
+  // Check the exact wire command including prefix, comma, CRLF and terminator;
+  // vsnprintf silently truncates it otherwise, causing a 60s modem timeout.
+  String url = String("https://") + BACKEND_HOST + "/r/" + ticket;
+  const char *otaPath = "/u";
+  if (strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + url.length() + 1 + strlen(otaPath) + 2 >= MAX_BUFF_SIZE)
+    return recordOtaFailure("OTA_URL_TOO_LONG", 0);
+  int result = updater.begin(otaPath);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_INIT_FAILED", result);
   result = updater.setCACert(ASTRA_ROOT_CA);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_CA_FAILED", result);
@@ -730,7 +736,7 @@ void applyPendingRelease(bool phoneConnected) {
   // The bridge offers no safe per-transfer cancellation. Never overlap a
   // second transfer with a possibly live task, or reset the shared BLE radio.
   otaLocked = true;
-  result = updater.startDownload(url.c_str(), "/update.bin");
+  result = updater.startDownload(url.c_str(), otaPath);
   if (result <= 0) return recordOtaFailure("OTA_DOWNLOAD_FAILED", result);
   if (result != otaExpected) return recordOtaFailure("OTA_SIZE_INVALID", result);
   otaPhase = "progress";
@@ -771,7 +777,7 @@ void serviceOta(bool phoneConnected) {
   if (bleInitialized) BLE.poll();
   if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
   Serial.println("[OTA] Verified; requesting installation");
-  result = updater.update("/update.bin");
+  result = updater.update("/u");
   if (result != OTAUpdate::OTA_ERROR_NONE) recordOtaFailure("OTA_INSTALL_FAILED", result);
 }
 

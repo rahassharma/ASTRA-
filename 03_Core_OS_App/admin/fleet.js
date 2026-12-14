@@ -279,6 +279,7 @@ function otaDiagnostic(j) {
       "Asynchronous OTA requires UNO R4 WiFi connectivity firmware 0.5.0 or newer. Update via Arduino IDE over USB, then restore the sketch.",
     OTA_DNS_FAILED:
       "The board could not resolve the Core hostname. Check router DNS and internet connectivity.",
+    OTA_URL_TOO_LONG: "Core host is too long for the UNO WiFiS3 OTA command buffer. Use a shorter HTTPS host; no download was started.",
     OTA_SIZE_INVALID:
       "Package length or byte count was missing or inconsistent. Deploy the matching backend and check the signed release before retrying.",
     OTA_DOWNLOAD_TIMEOUT:
