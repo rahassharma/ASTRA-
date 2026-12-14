@@ -139,14 +139,33 @@ int main(){
     tick(wifiPollDelay);assert(wifiJoining);
     tick(20000);assert(!wifiJoining && !wifiLoggingReady);
   }
-  assert(wifiPollDelay==30000 && !fleetRetryDue(millis()));
+  assert(wifiPollDelay==30000 && !reportRetryDue(millis()));
   tick(30000);WiFi.state=WL_CONNECTED;WiFi.ip=IPAddress(10,0,0,7);
-  tick(1000);assert(wifiLoggingReady && fleetRetryDue(millis()) && wifiBackoff==5000);
+  tick(1000);assert(wifiLoggingReady && reportRetryDue(millis()) && wifiBackoff==5000);
   retryFleet=false;
   WiFi.state=0;
   tick(5000);assert(!wifiLoggingReady && retryFleet);
   tick(5000);WiFi.state=WL_CONNECTED;tick(1000);
-  assert(wifiLoggingReady && !fleetRetryDue(millis()));
-  tick(54000);assert(fleetRetryDue(millis()));
+  assert(wifiLoggingReady && !reportRetryDue(millis()));
+  tick(54000);assert(reportRetryDue(millis()));
+  // Archive connect failed, Core replied. Retry only Firebase.
+  finishReport(false,true,false,false);
+  assert(!retryFleet && retryArchive);
+  tick(59999);assert(!reportRetryDue(millis()));
+  tick(1);assert(reportRetryDue(millis()));
+  finishReport(true,true,false,false);
+  assert(!retryArchive && wifiLoggingReady);
+  // Lost Firebase response after sending must not cause duplicate writes.
+  finishReport(false,false,false,true);
+  assert(retryFleet && !retryArchive);
+  finishReport(false,true,true,true); // any HTTP status (including 403)
+  assert(!retryFleet && !retryArchive);
+  // Both HTTPS connects failed. Keep DHCP lease until one delayed retry.
+  int resets=WiFi.resets;
+  finishReport(false,false,false,false);
+  assert(retryFleet && retryArchive && WiFi.resets==resets);
+  tick(60000);assert(reportRetryDue(millis()));
+  finishReport(true,false,false,false);
+  assert(!retryFleet && !retryArchive && WiFi.resets==resets+1 && !wifiLoggingReady);
 }
 """

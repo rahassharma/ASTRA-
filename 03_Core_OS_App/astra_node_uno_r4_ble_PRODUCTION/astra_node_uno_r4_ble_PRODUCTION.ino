@@ -563,7 +563,7 @@ bool wifiJoining = false;
 uint32_t wifiAttemptAt = 0, wifiPollAt = 0, wifiPollDelay = 0;
 uint32_t wifiBackoff = 5000;
 bool deferredUpload = false;
-bool retryFleet = false;
+bool retryFleet = false, retryArchive = false;
 uint32_t retryFleetAt = 0;
 
 void releaseWiFiLink() {
@@ -607,7 +607,7 @@ void serviceWiFi() {
     Serial.print(status == WL_CONNECTED ? "[WIFI] No usable DHCP lease. Status: " : "[WIFI] Station unavailable. Status: ");
     Serial.println(status);
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
-    if (wifiLoggingReady && !retryFleet) {
+    if (wifiLoggingReady && !retryFleet && !retryArchive) {
       retryFleet = true;
       retryFleetAt = now;
     }
@@ -616,10 +616,34 @@ void serviceWiFi() {
   }
 }
 
-// One bounded extra fleet attempt after a transport timeout. Never repeat a
-// rejected credential or duplicate an archive POST just because Core slept.
-bool fleetRetryDue(uint32_t now) {
-  return wifiLoggingReady && retryFleet && uint32_t(now - retryFleetAt) >= 60000;
+// Retry each affected destination once, with a fresh reading. A Firebase
+// POST without a response may already have appended a row; never repeat it.
+bool reportRetryDue(uint32_t now) {
+  return wifiLoggingReady && (retryFleet || retryArchive) && uint32_t(now - retryFleetAt) >= 60000;
+}
+
+void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool archiveStarted) {
+  retryFleet = retryArchive = false;
+  if (retrying) {
+    // A skipped destination counts as reached. Only cycle a still-associated
+    // station after BOTH destinations failed twice, never on an HTTP rejection.
+    if (!fleetReached && !archiveReached) {
+      Serial.println("[WIFI] Both HTTPS paths still unavailable; restarting station");
+      releaseWiFiLink();
+    }
+    return;
+  }
+#if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
+  retryFleet = !fleetReached;
+#endif
+  retryArchive = !archiveStarted && !archiveReached;
+  if (retryFleet || retryArchive) {
+    retryFleetAt = millis();
+    Serial.print("[WIFI] One retry in 60s when idle:");
+    if (retryFleet) Serial.print(" fleet");
+    if (retryArchive) Serial.print(" Firebase");
+    Serial.println("");
+  }
 }
 
 // NOTE (verify on real hardware before relying on this at the exhibition): WiFiSSLClient
@@ -641,7 +665,7 @@ bool fleetRetryDue(uint32_t now) {
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.4"
+#define ASTRA_FIRMWARE_VERSION "2.0.5"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -726,6 +750,19 @@ void readFleetOffer(WiFiSSLClient &client) {
 #define ASTRA_LOG_ID "ASTRA-UNO-R4-01"
 #endif
 
+// Probe only after connect failed. DNS success here does not prove the
+// original lookup succeeded, nor distinguish TCP from TLS failure.
+void diagnoseHttps(const char *host, bool busy) {
+  Serial.print("[WIFI] HTTPS connect failed before POST: "); Serial.println(host);
+  if (busy || WiFi.status() != WL_CONNECTED) return;
+  IPAddress resolved(0, 0, 0, 0);
+  if (WiFi.hostByName(host, resolved) != 1 || !resolved[0] || resolved[0] >= 224) {
+    Serial.println("[WIFI] DNS probe failed; check router DNS and internet access");
+  } else {
+    Serial.println("[WIFI] DNS probe OK; TCP/TLS connection not established");
+  }
+}
+
 bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool soilOK, bool airOK, bool humidityOK, bool luxOK) {
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return false;
 
@@ -790,7 +827,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 #endif
   WiFiSSLClient client;
   if (!client.connect(pingHost, 443)) {
-    Serial.print("[WIFI] WARN: could not reach backend over HTTPS -- skipping this snapshot's push. ");
+    diagnoseHttps(pingHost, relayState || phoneConnected);
     Serial.print("(WiFi.status()=");
     Serial.print(WiFi.status());
     Serial.print(" RSSI=");
@@ -881,12 +918,10 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 // ============================================================================
 // FIREBASE RESEARCH LOG PUSH (OPTIONAL, ADDITIONAL -- see FIREBASE_HOST above)
 // ============================================================================
-// Same best-effort contract as pushReadingOverWiFi() above: never retries in a
-// tight loop, never blocks longer than a few seconds, a bad network just means this
-// one snapshot's Firebase copy is skipped. Posts to Firebase Realtime Database's
-// REST API, which auto-generates a unique key per POST -- exactly like appending
-// one line to an unbounded log, but it actually survives a backend restart.
-bool pushReadingToFirebase(const SoilReading &reading) {
+// Firebase generates a unique key per POST. Only pre-POST failures may
+// schedule a fresh recovery sample, never a missing or rejected response.
+bool pushReadingToFirebase(const SoilReading &reading, bool phoneConnected, bool &started) {
+  started = false;
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return false;
 
   StaticJsonDocument<384> doc;
@@ -908,10 +943,11 @@ bool pushReadingToFirebase(const SoilReading &reading) {
 
   WiFiSSLClient client;
   if (!client.connect(FIREBASE_HOST, FIREBASE_PORT)) {
-    Serial.println("[FIREBASE] WARN: could not reach Firebase over HTTPS -- skipping this snapshot's push.");
+    diagnoseHttps(FIREBASE_HOST, relayState || phoneConnected);
     return false;
   }
 
+  started = true;
   client.println("POST /readings.json HTTP/1.1");
   client.print("Host: ");
   client.println(FIREBASE_HOST);
@@ -929,7 +965,7 @@ bool pushReadingToFirebase(const SoilReading &reading) {
   String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
   client.stop();
 
-  Serial.print("[FIREBASE] Snapshot pushed -> ");
+  Serial.print("[FIREBASE] Snapshot response -> ");
   Serial.println(statusLine);
   return statusLine.startsWith("HTTP/");
 }
@@ -1393,8 +1429,8 @@ void loop() {
   currentMillis = millis();
   const bool scheduled = !firstSnapshotTaken || currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS;
   const bool catchUp = wifiLoggingReady && deferredUpload;
-  const bool fleetOnly = !scheduled && !catchUp && fleetRetryDue(currentMillis);
-  if (scheduled || catchUp || fleetOnly) {
+  const bool retrying = !scheduled && !catchUp && !relayState && !phoneConnected && reportRetryDue(currentMillis);
+  if (scheduled || catchUp || retrying) {
     if (scheduled) {
       lastSampleTime = currentMillis;
       firstSnapshotTaken = true;
@@ -1444,23 +1480,19 @@ void loop() {
     // reading with a new timestamp after a long outage.
     if (scheduled) addToBuffer(reading);
     deferredUpload = ENABLE_WIFI_LOGGING && !wifiLoggingReady;
-    retryFleet = false;
     if (wifiLoggingReady) {
-      const bool reachedServer = pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);
+      bool reachedServer = true, reachedArchive = true, archiveStarted = false;
+      if (!retrying || retryFleet) {
+        reachedServer = pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);
 #if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-      applyPendingRelease(phoneConnected);
-#endif
-      if (!fleetOnly) {
-        const bool reachedArchive = pushReadingToFirebase(reading);
-        queryBackendDecisionAndLog(reading);
-        if (!reachedServer && !reachedArchive) releaseWiFiLink();
-#ifdef ASTRA_FLEET_NODE
-        if (!reachedServer) {
-          retryFleet = true;
-          retryFleetAt = millis();
-        }
+        applyPendingRelease(phoneConnected);
 #endif
       }
+      if (!retrying || retryArchive) {
+        reachedArchive = pushReadingToFirebase(reading, phoneConnected, archiveStarted);
+      }
+      if (!retrying) queryBackendDecisionAndLog(reading);
+      finishReport(retrying, reachedServer, reachedArchive, archiveStarted);
     }
     if (scheduled) {
       // Build JSON for snapshot
