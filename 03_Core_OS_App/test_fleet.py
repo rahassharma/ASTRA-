@@ -1,6 +1,8 @@
 """Fleet isolation and lifecycle tests. No network or hardware required."""
 
 import json
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +34,16 @@ class FleetTests(unittest.TestCase):
 
     def job(self):
         return self.fleet.snapshot()["jobs"][0]
+
+    def test_no_temporary_render_enrollment(self):
+        with patch.dict(os.environ, RENDER="true", ASTRA_FLEET_DB=str(self.fleet.path)):
+            with patch("fleet.os.path.ismount", return_value=False):
+                with self.assertRaisesRegex(ValueError, "persistent disk"):
+                    self.enroll("temporary")
+                self.assertIsNone(self.fleet.snapshot()["enrollment_storage"])
+            with patch("fleet.os.path.ismount", return_value=True):
+                self.enroll("persistent")
+        self.assertEqual(len(self.fleet.snapshot()["devices"]), 2)
 
     def test_remove_farm(self):
         other = self.fleet.admin(dict(action="farm", owner="alice", name="East"))["id"]

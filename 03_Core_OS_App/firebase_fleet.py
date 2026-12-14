@@ -19,7 +19,7 @@ class FirebaseFleet:
             r"https://[a-z0-9-]+(?:\.[a-z0-9-]+\.firebasedatabase\.app|\.firebaseio\.com)", url
         ):
             raise ValueError("Invalid private Firebase Realtime Database URL")
-        if not re.fullmatch(r"asia-southeast1-[a-z0-9-]+\.cloudfunctions\.net", host):
+        if host and not re.fullmatch(r"asia-southeast1-[a-z0-9-]+\.cloudfunctions\.net", host):
             raise ValueError("Set ASTRA_FIREBASE_PING_HOST to the deployed Firebase Function host")
         self.host = host
         self.base = url + "/fleet_v1/"
@@ -54,15 +54,17 @@ class FirebaseFleet:
             raise ValueError("This device ID is already registered in Firebase.")
         return result or {}
 
-    def enroll(self, device, farm, model, digest, now):
-        self.request(
-            "PUT",
-            "nodes/d_" + device,
-            dict(farm=dict(farm), model=model, credential=digest, enrolled=now),
-        )
+    def enroll(self, device, farm, model, digest, now, *, core=False, last_seen=None):
+        record = dict(farm=dict(farm), model=model, enrolled=now)
+        if core:
+            # Do not use the Firebase collector's credential field for Core boards.
+            record.update(channel="core", core_hash=digest, last_seen=last_seen)
+        else:
+            record["credential"] = digest
+        self.request("PUT", "nodes/d_" + device, record)
 
     def revoke(self, device, now):
-        self.request("PATCH", "nodes/d_" + device, dict(revoked=now, credential=None))
+        self.request("PATCH", "nodes/d_" + device, dict(revoked=now, credential=None, core_hash=None))
 
     def remove_farm(self, farm, devices, now):
         # One atomic multi-location update: no partially revoked cloud fleet.
@@ -78,30 +80,74 @@ class FirebaseFleet:
         for device in devices:
             changes[f"d_{device}/revoked"] = now
             changes[f"d_{device}/credential"] = None
+            changes[f"d_{device}/core_hash"] = None
         self.request("PATCH", "nodes", changes)
 
     def refresh(self, fleet):
-        # One server per fleet. Only poll while a dashboard/member is active.
-        if time.monotonic() < self.next_sync or not self.lock.acquire(blocking=False):
+        # Serialize first recovery so a concurrent request never sees a half-restored registry.
+        if time.monotonic() < self.next_sync or not self.lock.acquire(
+            blocking=not self.status.get("updated")
+        ):
             return
         try:
+            if time.monotonic() < self.next_sync:
+                return
             nodes = self.request("GET", "nodes")
             fleet.restore_removals(
                 {key[8:]: ts for key, ts in nodes.items() if key.startswith("removed_")}
             )
             with fleet.connect(False) as db:
                 cursors = dict(db.execute("SELECT device,seq FROM firebase_links"))
+                recovered = {r[0] for r in db.execute("SELECT device FROM core_backups")}
+                core = dict(
+                    db.execute(
+                        "SELECT id,seen FROM devices WHERE credential IS NOT NULL AND revoked IS NULL"
+                    )
+                )
+            failed = False
+            timestamps = {}
+            for device in core:
+                if "d_" + device not in nodes:
+                    if device in recovered:
+                        failed = True
+                        continue
+                    try:
+                        fleet.backup_core(device)
+                    except Exception:
+                        failed = True
             for key, node in nodes.items():
                 if not re.fullmatch(r"d_[a-zA-Z0-9_-]{1,64}", key):
                     continue
                 device = key[2:]
-                previous = cursors.get(device, 0)
-                latest = node.get("latest") or {}
-                missed = []
-                if not node.get("revoked") and latest.get("seq", 0) > previous + 1:
-                    missed = self.request("GET", "history/" + key).values()
-                if device not in cursors or node.get("revoked") or latest.get("seq", 0) > previous:
-                    fleet.project(device, node, missed)
+                try:
+                    if node.get("channel") == "core":
+                        if device not in recovered or node.get("revoked"):
+                            fleet.project(device, node, [])
+                        seen = core.get(device)
+                        if not node.get("revoked") and seen and seen > (node.get("last_seen") or 0):
+                            timestamps[key + "/last_seen"] = seen
+                        continue
+                    previous = cursors.get(device, 0)
+                    latest = node.get("latest") or {}
+                    missed = []
+                    if not node.get("revoked") and latest.get("seq", 0) > previous + 1:
+                        try:
+                            missed = self.request("GET", "history/" + key).values()
+                        except CloudUnavailable:
+                            # Restore the identity even when historical sensor data is unavailable.
+                            failed = True
+                            if device not in cursors:
+                                fleet.project(device, dict(node, latest=None), [])
+                            continue
+                    if device not in cursors or node.get("revoked") or latest.get("seq", 0) > previous:
+                        fleet.project(device, node, missed)
+                except Exception:
+                    # A conflicting identity must not hide the rest of the registry.
+                    failed = True
+            if timestamps:
+                self.request("PATCH", "nodes", timestamps)
+            if failed:
+                raise CloudUnavailable()
             self.status = {"state": "Synced", "updated": int(time.time())}
         except Exception:
             self.status = {"state": "Sync failed · cached data", "updated": self.status.get("updated")}

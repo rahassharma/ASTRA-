@@ -66,6 +66,73 @@ class FirebaseTests(unittest.TestCase):
                 target.tree[target.key] = value
         return deepcopy(ref.tree.get(ref.key, {}))
 
+    def test_core_enrollment_survives_no_ping_long_offline_and_revocation(self):
+        result = self.fleet.admin(
+            dict(action="enroll", channel="core", device="core", farm="workflow-alice")
+        )
+        token = result["credential"]
+        self.assertIsNone(result["ping_host"])
+        self.assertNotIn(token, json.dumps(self.data))
+        payload = dict(self.payload, device="core")
+        with self.assertRaises(PermissionError):
+            accept(self.root, token, payload)
+
+        def restart(name):
+            fresh = Fleet(self.folder / name, self.cloud)
+            self.cloud.next_sync = 0
+            self.cloud.refresh(fresh)
+            self.assertEqual(self.cloud.status["state"], "Synced")
+            return fresh
+
+        first = restart("first-restart.db")
+        devices = {d["id"]: d for d in first.snapshot()["devices"]}
+        self.assertEqual(set(devices), {"uno", "core"})
+        self.assertTrue(all(d["backed_up"] and not d["seen"] for d in devices.values()))
+        self.assertFalse(devices["core"]["firebase"])
+        with patch("fleet.time.time", return_value=1000):
+            first.heartbeat(token, payload)
+        self.cloud.next_sync = 0
+        self.cloud.refresh(first)
+        later = restart("long-offline.db")
+        report = later.admin(dict(action="analytics", sensor="moisture_pct"))
+        self.assertEqual(len(report["nodes"]), 2)
+        self.assertEqual(report["nodes"][0]["seen"], 1000)
+        self.assertGreater(report["now"] - 1000, 720)
+        self.assertEqual(len(later.member("alice", dict(action="inbox"))["devices"]), 2)
+        self.assertEqual(later.member("bob", dict(action="inbox"))["devices"], [])
+        later.heartbeat(token, payload)
+        later.admin(dict(action="revoke", device="core", reason="Retired"))
+        retired = restart("retired.db")
+        with self.assertRaises(PermissionError):
+            retired.heartbeat(token, payload)
+        self.assertEqual(
+            [d["id"] for d in retired.member("alice", dict(action="inbox"))["devices"]], ["uno"]
+        )
+
+    def test_existing_core_registration_backup_without_changing_token(self):
+        legacy = Fleet(self.folder / "legacy.db")
+        legacy.member("bob", dict(action="sync", name="East"))
+        token = legacy.admin(dict(action="enroll", farm="workflow-bob", device="prior"))["credential"]
+        legacy.cloud = self.cloud
+        self.cloud.refresh(legacy)
+        self.assertTrue(self.data["nodes"]["d_prior"]["core_hash"])
+        self.assertNotIn(token, json.dumps(self.data))
+        fresh = Fleet(self.folder / "replacement.db", self.cloud)
+        self.cloud.next_sync = 0
+        self.cloud.refresh(fresh)
+        fresh.heartbeat(token, dict(self.payload, device="prior"))
+        fresh.admin(dict(action="remove_farm", farm="workflow-bob", confirm="East", count=1))
+        self.assertTrue(self.data["nodes"]["d_prior"]["revoked"])
+        self.assertFalse(self.data["nodes"]["d_prior"]["core_hash"])
+
+    def test_core_enrollment_requires_successful_cloud_write(self):
+        self.cloud.request.side_effect = CloudUnavailable("offline")
+        with self.assertRaises(CloudUnavailable):
+            self.fleet.admin(
+                dict(action="enroll", device="missing", farm="workflow-alice", channel="core")
+            )
+        self.assertEqual([d["id"] for d in self.fleet.snapshot()["devices"]], ["uno"])
+
     def test_remove_cloud_farm(self):
         remove = dict(action="remove_farm", farm="workflow-alice", confirm="Field 1", count=1)
         with patch.object(self.cloud, "remove_farm", side_effect=CloudUnavailable("offline")):

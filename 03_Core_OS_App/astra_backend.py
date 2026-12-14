@@ -3164,6 +3164,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             if path == '/api/fleet/ota':
                 result = FLEET.poll_ota(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/check-in':
+                if FLEET.cloud and not FLEET.cloud.status.get('updated'):
+                    FLEET.cloud.refresh(FLEET)
                 result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/member':
                 owner = _fleet_owner(self.headers.get('Authorization', ''))
@@ -4030,6 +4032,9 @@ def _scheduled_imd_refresh(interval_seconds=43200):
 def run_server(start_port=8000):
     # Recover any in-progress multi-day soil analysis session from disk (crash/restart survival)
     _resume_active_session_from_disk()
+    if FLEET.cloud:
+        # Rehydrate credentials before the first Core device check-in, even without an admin login.
+        FLEET.cloud.refresh(FLEET)
 
     if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
         threading.Thread(target=_workflow_loop, daemon=True).start()

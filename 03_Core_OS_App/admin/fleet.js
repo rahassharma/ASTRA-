@@ -170,6 +170,10 @@ function fleetForm(title, fields, submit, run, danger = false) {
       popup.close();
       if (result?.staged) return reviewOTA(result);
       if (result?.credential) {
+        const search = $("#tab-devices input[type=search]"),
+          status = $("#tab-devices select");
+        if (search) search.value = "";
+        if (status) status.value = "";
         openPanel(
           "Device credential",
           `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. This credential is shown once. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"${result.ping_host ? `\n#define ASTRA_FIREBASE_PING_HOST "${result.ping_host}"` : ""}`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
@@ -491,20 +495,25 @@ async function loadPlatform() {
       }`,
     );
   const enroll = (farm) =>
-    fleetForm(
-      "Enroll device",
-      `${f.firebase ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · telemetry + optional Core OTA</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : "<p>Core check-ins only. Firebase fleet is not configured.</p>"}${
-        farm
-          ? `<p>${esc(farm.name)}</p>`
-          : choices(
-              "farm",
-              "Farm",
-              f.farms.map((r) => [r.id, `${r.name} · ${owner(r.owner)}`]),
-            )
-      }${inputField("device", "Unique device ID", 'maxlength="64" pattern="[A-Za-z0-9_\\-]+" placeholder="ASTRA-R4-0128"')}<label>Board<select name="model"><option>UNO R4 WiFi</option><option>ESP32</option></select></label><p>Provision a unique token on this board after enrollment.</p>`,
-      "Enroll device",
-      (p) => fleetCall("enroll", { ...p, farm: farm?.id || p.farm }),
-    );
+    f.enrollment_storage === null
+      ? openPanel(
+          "Persistent storage required",
+          "<p>To keep devices after Render restarts, configure the private Firebase fleet database or mount a persistent disk and set ASTRA_FLEET_DB. No token was created.</p>",
+        )
+      : fleetForm(
+          "Enroll device",
+          `${f.firebase_ping ? '<label>Check-in channel<select name="channel"><option value="firebase">Firebase · telemetry + optional Core OTA</option><option value="core">Core · Render check-ins and remote updates</option></select></label>' : "<p>Core check-ins only.</p>"}${
+            farm
+              ? `<p>${esc(farm.name)}</p>`
+              : choices(
+                  "farm",
+                  "Farm",
+                  f.farms.map((r) => [r.id, `${r.name} · ${owner(r.owner)}`]),
+                )
+          }${inputField("device", "Unique device ID", 'maxlength="64" pattern="[A-Za-z0-9_\\-]+" placeholder="ASTRA-R4-0128"')}<label>Board<select name="model"><option>UNO R4 WiFi</option><option>ESP32</option></select></label><p>Registry: ${esc(f.enrollment_storage || "Preview")}. Enrollment starts immediately and does not expire when offline.</p>`,
+          "Enroll device",
+          (p) => fleetCall("enroll", { ...p, farm: farm?.id || p.farm }),
+        );
   if (name === "overview") {
     platformIntro(f);
     notifications(overview, f);
@@ -665,13 +674,15 @@ async function loadPlatform() {
     f.devices.forEach((d) => (d.pending = pending.has(d.id)));
     table({
       title: "Device fleet",
-      description:
-        "Online within 12 minutes of check-in. Mode and vitals show last reported values. Select up to 500 devices without pending updates.",
-      tools: actionButton("enroll", "Enroll device", "primary"),
+      description: `Registration lasts until de-enrollment or farm removal. After 12 minutes without a report, only the status changes to Offline. Registry: ${esc(f.enrollment_storage || (preview ? "Preview" : "Persistent storage required"))}.`,
+      tools:
+        actionButton("all-devices", "Show all") +
+        actionButton("enroll", "Enroll device", "primary"),
       columns: [
         "Device",
         "Farm / owner",
         "Connectivity",
+        "Enrolled",
         "Mode",
         "Firmware",
         "Last seen",
@@ -687,6 +698,10 @@ async function loadPlatform() {
         subtitle(d.id, `${d.model} · ${d.firebase ? "Firebase" : "Core"}`),
         subtitle(farmFor(d).name, owner(farmFor(d).owner)),
         badge(status(d)),
+        subtitle(
+          when(d.enrolled),
+          d.backed_up ? "Firebase registered" : "Local registry",
+        ),
         esc(d.mode),
         subtitle(d.firmware || "—", "OTA: " + otaStatus(d)),
         when(d.seen),
@@ -700,6 +715,12 @@ async function loadPlatform() {
             : ""),
       ],
       operate: (op, d) => {
+        if (op === "all-devices") {
+          const query = panel.querySelector("input[type=search]");
+          panel.querySelector("select").value = query.value = "";
+          query.oninput();
+          return;
+        }
         if (op === "enroll")
           return f.farms.length
             ? enroll()
@@ -898,7 +919,7 @@ async function loadPlatform() {
         );
       },
     });
-  if (f.firebase && name === "devices")
+  if (f.firebase && ["devices", "overview", "telemetry"].includes(name))
     panel.insertAdjacentHTML("afterbegin", pingSummary(f.firebase));
   if (users.error)
     panel.insertAdjacentHTML(

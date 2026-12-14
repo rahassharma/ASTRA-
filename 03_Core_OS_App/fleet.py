@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS devices(
  credential TEXT UNIQUE, enrolled INTEGER NOT NULL, revoked INTEGER,
  seen INTEGER, firmware TEXT, mode TEXT, vitals TEXT);
 CREATE TABLE IF NOT EXISTS firebase_links(device TEXT PRIMARY KEY REFERENCES devices(id),seq INTEGER);
+CREATE TABLE IF NOT EXISTS core_backups(device TEXT PRIMARY KEY REFERENCES devices(id));
+CREATE VIEW IF NOT EXISTS durable_devices AS SELECT device FROM firebase_links UNION SELECT device FROM core_backups;
 CREATE TABLE IF NOT EXISTS samples(
  device TEXT REFERENCES devices(id), seen INTEGER, mode TEXT, firmware TEXT, vitals TEXT);
 CREATE INDEX IF NOT EXISTS samples_by_device ON samples(device,seen);
@@ -265,6 +267,43 @@ class Fleet:
         finally:
             db.close()
 
+    def enrollment_storage(self):
+        if self.cloud:
+            return "Firebase"
+        if os.environ.get("RENDER"):
+            # A configured path alone does not imply a mounted persistent disk.
+            configured = os.environ.get("ASTRA_FLEET_DB", "")
+            if not configured or not Path(configured).is_absolute() or self.path != Path(configured):
+                return None
+            if not any(p != Path("/") and os.path.ismount(p) for p in self.path.resolve().parents):
+                return None
+            return "Mounted disk"
+        return "Local database"
+
+    def backup_core(self, device):
+        # Migrate a still-present Core enrollment once, without changing its token.
+        with self.connect() as db:
+            row = db.execute(
+                """SELECT * FROM devices WHERE id=? AND credential IS NOT NULL
+                  AND revoked IS NULL AND id NOT IN (SELECT device FROM durable_devices)""",
+                (device,),
+            ).fetchone()
+            if not row:
+                return
+            farm = db.execute("SELECT * FROM active_farms WHERE id=?", (row["farm"],)).fetchone()
+            if not farm:
+                return
+            self.cloud.enroll(
+                device,
+                farm,
+                row["model"],
+                row["credential"],
+                row["enrolled"],
+                core=True,
+                last_seen=row["seen"],
+            )
+            db.execute("INSERT INTO core_backups VALUES(?)", (device,))
+
     def restore_removals(self, removals):
         if removals:
             with self.connect() as db:
@@ -274,6 +313,13 @@ class Fleet:
     def project(self, device, node, missed):
         """Restore Firebase enrollments and import unseen samples, never replay jobs."""
         farm = node["farm"]
+        core = node.get("channel") == "core"
+        if (
+            core
+            and not node.get("revoked")
+            and not re.fullmatch("[a-f0-9]{64}", node.get("core_hash") or "")
+        ):
+            raise ValueError("Missing Core credential digest.")
         with self.connect() as db:
             db.execute(
                 "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
@@ -285,28 +331,51 @@ class Fleet:
             if not owner or owner["owner"] != farm["owner"]:
                 raise ValueError("Firebase farm ownership conflict.")
             row = db.execute(
-                """SELECT d.farm,d.revoked,l.seq FROM devices d
+                """SELECT d.farm,d.model,d.revoked,d.credential,d.seen,l.seq FROM devices d
                                 LEFT JOIN firebase_links l ON d.id=l.device WHERE d.id=?""",
                 (device,),
             ).fetchone()
-            if row and (row["seq"] is None or row["farm"] != farm["id"]):
+            if row and (
+                (row["seq"] is None) != core
+                or row["farm"] != farm["id"]
+                or row["model"] != node["model"]
+            ):
                 raise ValueError("Firebase device identity conflict.")
             if not row:
                 db.execute(
                     "INSERT INTO devices(id,farm,model,enrolled) VALUES(?,?,?,?)",
                     (device, farm["id"], node["model"], node["enrolled"]),
                 )
+            if core:
+                if (
+                    row
+                    and not node.get("revoked")
+                    and not row["revoked"]
+                    and row["credential"] != node["core_hash"]
+                ):
+                    raise ValueError("Core credential conflict.")
+                db.execute("INSERT OR IGNORE INTO core_backups VALUES(?)", (device,))
+            elif not row:
                 db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
             if row and row["revoked"]:
                 return
             if db.execute("SELECT 1 FROM removed_farms WHERE id=?", (farm["id"],)).fetchone():
                 db.execute(
-                    "UPDATE devices SET revoked=? WHERE id=?",
+                    "UPDATE devices SET revoked=?, credential=NULL WHERE id=?",
                     (node.get("revoked") or int(time.time()), device),
                 )
                 return
             if node.get("revoked"):
-                db.execute("UPDATE devices SET revoked=? WHERE id=?", (node["revoked"], device))
+                db.execute(
+                    "UPDATE devices SET revoked=?, credential=NULL WHERE id=?", (node["revoked"], device)
+                )
+                return
+            if core:
+                if not row:
+                    db.execute(
+                        "UPDATE devices SET credential=?,seen=? WHERE id=?",
+                        (node["core_hash"], node.get("last_seen"), device),
+                    )
                 return
             previous = row["seq"] if row else 0
             latest = node.get("latest")
@@ -325,7 +394,8 @@ class Fleet:
             devices = many(
                 db,
                 """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals,
-                                  id IN (SELECT device FROM firebase_links) AS firebase
+                                  id IN (SELECT device FROM firebase_links) AS firebase,
+                                  id IN (SELECT device FROM durable_devices) AS backed_up
                                   FROM devices WHERE farm IN (SELECT id FROM active_farms) ORDER BY enrolled DESC""",
             )
             for d in devices:
@@ -333,6 +403,8 @@ class Fleet:
             return dict(
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=ota_ready(),
+                enrollment_storage=self.enrollment_storage(),
+                firebase_ping=bool(self.cloud and self.cloud.host),
                 sessions=many(
                     db, "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC"
                 ),
@@ -384,7 +456,7 @@ class Fleet:
                 linked = [
                     r[0]
                     for r in db.execute(
-                        """SELECT d.id FROM devices d JOIN firebase_links l ON d.id=l.device WHERE d.farm=? AND d.revoked IS NULL""",
+                        """SELECT d.id FROM devices d JOIN durable_devices l ON d.id=l.device WHERE d.farm=? AND d.revoked IS NULL""",
                         (farm,),
                     )
                 ]
@@ -420,7 +492,13 @@ class Fleet:
                 model = p.get("model", "UNO R4 WiFi")
                 if model not in ("UNO R4 WiFi", "ESP32"):
                     raise ValueError("Unsupported device model.")
-                cloud = self.cloud if p.get("channel") != "core" else None
+                if not self.enrollment_storage():
+                    raise ValueError(
+                        "Enrollment blocked: configure private Firebase storage or mount a persistent disk for ASTRA_FLEET_DB."
+                    )
+                cloud = (
+                    self.cloud if self.cloud and self.cloud.host and p.get("channel") != "core" else None
+                )
                 if p.get("channel") == "firebase" and not cloud:
                     raise ValueError("Configure Firebase before enrollment.")
                 token = secrets.token_urlsafe(32)
@@ -432,6 +510,9 @@ class Fleet:
                 if cloud:
                     db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
                     cloud.enroll(device, assignment, model, digest, now)
+                elif self.cloud:
+                    self.cloud.enroll(device, assignment, model, digest, now, core=True)
+                    db.execute("INSERT INTO core_backups VALUES(?)", (device,))
                 audit(db, "Device enrolled", device, farm)
                 return {"credential": token, "ping_host": cloud.host if cloud else None}
             if action == "revoke":
@@ -446,7 +527,7 @@ class Fleet:
                     (now, device),
                 )
                 audit(db, "Device de-enrolled", device, text(p, "reason", 240))
-                if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
+                if db.execute("SELECT 1 FROM durable_devices WHERE device=?", (device,)).fetchone():
                     if not self.cloud:
                         raise ValueError("Restore Firebase connectivity before revoking this device.")
                     self.cloud.revoke(device, now)
