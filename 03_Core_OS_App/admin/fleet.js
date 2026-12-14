@@ -475,6 +475,97 @@ function fleetTable(
   };
   paint();
 }
+// The header, Wi-Fi password and token never leave the browser. Fetch the
+// enrollment fingerprint before allowing the operator to select a local file.
+async function checkSetup(d) {
+  openPanel(`Check setup · ${esc(d.id)}`, `<p>Reading enrollment…</p>`);
+  const pending = popup.querySelector("p");
+  try {
+    const info = await fleetCall("setup_check", { device: d.id });
+    if (!pending.isConnected || !popup.open) return;
+    if (!crypto.subtle)
+      throw Error("Open Admin over HTTPS to compare your header locally.");
+    pending.textContent =
+      "Select the arduino_secrets.h beside the sketch you flashed. This comparison runs locally. No file, password or device token is uploaded. It cannot read the board itself.";
+    pending.insertAdjacentHTML(
+      "afterend",
+      '<label>Arduino header<input type="file" accept=".h" id="setup-header"></label><p role="status" id="setup-result"></p>',
+    );
+    const input = popup.querySelector("#setup-header"),
+      result = popup.querySelector("#setup-result");
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      input.disabled = true;
+      result.textContent = "Checking…";
+      try {
+        if (file.size > 65536)
+          throw Error("Select a header smaller than 64 KiB.");
+        const header = await file.text();
+        const defs = new Map();
+        for (const line of header.split(/\r?\n/)) {
+          const m = line.match(
+            /^\s*#\s*define\s+(ASTRA_DEVICE_ID|ASTRA_DEVICE_TOKEN|ASTRA_FIREBASE_PING_HOST)\b(.*)$/,
+          );
+          if (!m) continue;
+          const value = m[2].match(/^\s*"([^"\\]*)"\s*(?:\/\/.*)?$/);
+          if (!value || defs.has(m[1]))
+            throw Error(`Use one quoted definition of ${m[1]} in the header.`);
+          defs.set(m[1], value[1]);
+        }
+        if (defs.get("ASTRA_DEVICE_ID") !== d.id)
+          throw Error(
+            `Device ID mismatch. Set ASTRA_DEVICE_ID to ${d.id} and use its own enrollment token.`,
+          );
+        const token = defs.get("ASTRA_DEVICE_TOKEN") || "";
+        if (/^[a-f0-9]{64}$/i.test(token))
+          throw Error(
+            "This looks like a database hash. Use the original one-time token instead.",
+          );
+        if (!/^[A-Za-z0-9_-]{43}$/.test(token))
+          throw Error(
+            "Missing or malformed token. Use the original 43-character token without spaces.",
+          );
+        const sha = async (text) =>
+          Array.from(
+            new Uint8Array(
+              await crypto.subtle.digest(
+                "SHA-256",
+                new TextEncoder().encode(text),
+              ),
+            ),
+            (b) => b.toString(16).padStart(2, "0"),
+          ).join("");
+        if (
+          (await sha(`astra-setup-v1:${d.id}:${await sha(token)}`)) !==
+          info.fingerprint
+        )
+          throw Error(
+            "Token mismatch. Use the token issued for this exact ID, not another enrollment.",
+          );
+        if ((defs.get("ASTRA_FIREBASE_PING_HOST") ?? null) !== info.ping_host)
+          throw Error(
+            info.ping_host
+              ? `Token matches. Set ASTRA_FIREBASE_PING_HOST to ${info.ping_host}.`
+              : "Token matches. Remove ASTRA_FIREBASE_PING_HOST entirely for this Core enrollment.",
+          );
+        result.textContent =
+          "ID, token and channel match. If the board still cannot check in, check the flashed sketch and Serial Monitor for " +
+          (info.ping_host
+            ? "[FIREBASE] Fleet ping"
+            : "[WIFI] Snapshot response") +
+          ".";
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        input.value = "";
+        input.disabled = false;
+      }
+    };
+  } catch (error) {
+    pending.textContent = error.message;
+  }
+}
 async function loadPlatform() {
   const name = active,
     signal = request.signal;
@@ -748,6 +839,9 @@ async function loadPlatform() {
         subtitle(d.firmware || "—", "OTA: " + otaStatus(d)),
         when(lastActivity(d)),
         actionButton("vitals", "Vitals") +
+          (!preview && !d.revoked
+            ? actionButton("setup-check", "Check setup")
+            : "") +
           (!d.revoked
             ? (d.pending
                 ? actionButton("pending", "Pending")
@@ -770,6 +864,7 @@ async function loadPlatform() {
                 "Register a farm first",
                 '<button class="link" data-tab="farms" onclick="this.closest(\'dialog\').close()">Open farm directory ↗</button>',
               );
+        if (op === "setup-check") return checkSetup(d);
         if (op === "vitals") {
           openPanel(
             esc(d.id),

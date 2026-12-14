@@ -424,8 +424,37 @@ class Fleet:
                 now=int(time.time()),
             )
 
+    def setup_check(self, device):
+        """Return a non-login fingerprint for a browser-local header comparison."""
+        with self.connect(False) as db:
+            row = db.execute(
+                """SELECT credential, id IN (SELECT device FROM firebase_links) AS firebase
+                   FROM devices WHERE id=? AND revoked IS NULL
+                   AND farm IN (SELECT id FROM active_farms)""",
+                (device,),
+            ).fetchone()
+        if not row:
+            raise ValueError("Choose an active enrollment.")
+        digest = row["credential"]
+        host = None
+        if row["firebase"]:
+            if not self.cloud or not self.cloud.host:
+                raise ValueError("Restore the Firebase fleet and ping host configuration first.")
+            remote = self.cloud.request("GET", "nodes/d_" + device)
+            if remote.get("revoked") or remote.get("channel") == "core":
+                raise ValueError("Firebase registration is inactive or uses another channel.")
+            digest = remote.get("credential")
+            host = self.cloud.host
+        if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError("Missing enrollment credential. Check registry synchronization.")
+        # Never return the database digest. This value cannot authenticate a heartbeat.
+        fingerprint = hashlib.sha256(f"astra-setup-v1:{device}:{digest}".encode()).hexdigest()
+        return dict(fingerprint=fingerprint, ping_host=host)
+
     def admin(self, p):
         action = p.get("action", "snapshot")
+        if action == "setup_check":
+            return self.setup_check(identifier(p, "device"))
         if action == "analytics":
             with self.connect(False) as db:
                 return dict(

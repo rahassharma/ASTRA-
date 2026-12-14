@@ -60,7 +60,7 @@ jobs:
           arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 WebSockets
           for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
             cat > "$board/arduino_secrets.h" <<'HEADER'
-          #define ASTRA_DEVICE_TOKEN "build-test-only"
+          #define ASTRA_DEVICE_TOKEN "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           #define ASTRA_DEVICE_ID "CI-01"
           #define ASTRA_BACKEND_HOST "test.invalid"
           #define SECRET_SSID "build-test-only"

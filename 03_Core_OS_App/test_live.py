@@ -289,6 +289,87 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(report["devices"][0]["previous_upload"], 1279)
         self.assertNotIn("previous_upload", report["devices"][2])
 
+    def test_uno_http_token_after_firebase_recovery(self):
+        from firebase_fleet import FirebaseFleet
+
+        cloud = FirebaseFleet("https://private.firebaseio.com", "")
+        self.fleet.cloud = cloud
+        nodes = {}
+
+        def rest(method, path, data=None):
+            if method == "PUT":
+                nodes[path.split("/")[-1]] = data
+            elif method == "GET":
+                self.assertEqual(path, "nodes")
+                return json.loads(json.dumps(nodes))
+
+        self.enterContext(patch.object(cloud, "request", side_effect=rest))
+        self.fleet.member("alice", dict(action="sync", name="Field"))
+        device = "fixture-003"
+        reg = self.post(
+            "admin/fleet",
+            dict(action="enroll", channel="core", farm="workflow-alice", device=device),
+            self.admin,
+        )
+        token = reg["credential"]
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        self.assertEqual(len(token), 43)
+        self.assertEqual(nodes["d_" + device]["core_hash"], digest)
+        check = dict(action="setup_check", device=device)
+        self.post("admin/fleet", check, expected=401)
+        info = self.post("admin/fleet", check, self.admin)
+        self.assertNotIn(digest, json.dumps(info))
+        self.assertEqual(
+            info["fingerprint"], hashlib.sha256(f"astra-setup-v1:{device}:{digest}".encode()).hexdigest()
+        )
+        api.FLEET = Fleet(Path(self.root) / "new.db", cloud)
+        body = dict(
+            device=device,
+            firmware="2.0.1",
+            mode="Autonomous",
+            rssi=-62,
+            soil_ok=True,
+            soil_temp_c=15.5,
+            moisture_pct=0.97,
+            humidity_pct=76.3,
+            air_temp_c=15.6,
+            ec_uscm=107.9,
+            light_lux=13,
+            adc_dry=16288,
+            adc_wet=7680,
+            snapshot_ms=300000,
+            diagnostics="Standard",
+        )
+
+        def send(value, payload):
+            # Same HTTP version, header and endpoint as WiFiSSLClient on UNO R4.
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn._http_vsn = 10
+            conn._http_vsn_str = "HTTP/1.0"
+            conn.request(
+                "POST",
+                "/api/fleet/check-in",
+                json.dumps(payload),
+                {
+                    "X-Device-Token": value,
+                    "Host": "localhost",
+                    "Content-Type": "application/json",
+                    "Connection": "close",
+                },
+            )
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            return response.status
+
+        self.assertEqual(send(token, dict(body, device="fixture-001")), 403)
+        self.assertEqual(send(digest, body), 403)
+        self.assertEqual(send(info["fingerprint"], body), 403)
+        self.assertIsNone(api.FLEET.snapshot()["devices"][0]["seen"])
+        self.assertEqual(send(token, body), 200)
+        self.assertTrue(api.FLEET.snapshot()["devices"][0]["seen"])
+        self.assertEqual(self.post("admin/fleet", check, self.admin), info)
+
     def test_cloud_projection(self):
         with patch("cloud_bridge.firebase_headers", return_value={}), patch(
             "cloud_bridge.urllib.request.urlopen"

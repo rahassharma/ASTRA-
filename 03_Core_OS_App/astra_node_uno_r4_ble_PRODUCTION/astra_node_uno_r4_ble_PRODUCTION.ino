@@ -623,6 +623,9 @@ void connectWiFiIfEnabled() {
 // thing to test after flashing is whether client.connect() below actually succeeds.
 // Enrolled boards use the isolated fleet endpoint, never the shared analysis session.
 // Diagnostic updates affect reporting only, not sampling or relay behaviour.
+#if defined(ASTRA_DEVICE_ID) != defined(ASTRA_DEVICE_TOKEN)
+#error "Core enrollment needs both ASTRA_DEVICE_ID and ASTRA_DEVICE_TOKEN"
+#endif
 #ifdef ASTRA_FIREBASE_PING_HOST
 #if !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN)
 #error "Firebase ping requires a unique device ID and enrollment token"
@@ -630,6 +633,7 @@ void connectWiFiIfEnabled() {
 #endif
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
 #define ASTRA_FLEET_NODE
+static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
 #define ASTRA_FIRMWARE_VERSION "2.0.0-09"
@@ -818,6 +822,11 @@ void pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   Serial.print("[WIFI] Snapshot response -> ");
 #endif
   Serial.println(statusLine);
+#ifdef ASTRA_FLEET_NODE
+  if (statusLine.indexOf(" 403 ") >= 0) Serial.println("[FLEET] Rejected. Compare this sketch's header using Admin > Devices > Check setup.");
+  if (statusLine.indexOf(" 400 ") >= 0) Serial.println("[FLEET] Check-in data rejected. Check report format and sensor ranges.");
+  if (statusLine == "(no response)") Serial.println("[FLEET] No response within 5s. Check backend availability and logs; this does not prove token rejection.");
+#endif
 #if defined(ASTRA_FIREBASE_PING_HOST) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   // Separate command-only poll. A Core outage cannot lose the Firebase snapshot.
   if (relayState || phoneConnected || (bleInitialized && BLE.central())) return;
@@ -1237,6 +1246,16 @@ void setup() {
   connectWiFiIfEnabled();  // optional -- never blocks longer than WIFI_CONNECT_TIMEOUT_MS
 
   Serial.println("\nOK SYSTEM READY");
+#ifdef ASTRA_FLEET_NODE
+  Serial.print("[FLEET] Device: "); Serial.println(ASTRA_DEVICE_ID);
+#ifdef ASTRA_FIREBASE_PING_HOST
+  Serial.print("[FLEET] Firebase check-in: "); Serial.println(ASTRA_FIREBASE_PING_HOST);
+#else
+  Serial.print("[FLEET] Core check-in: "); Serial.println(BACKEND_HOST);
+#endif
+#else
+  Serial.println("[FLEET] No enrollment configured. Sensor uploads are not authenticated check-ins.");
+#endif
   Serial.println("   BLE: Live streaming mode (every 1-2 seconds)");
   Serial.println("   Snapshots: Every 5 minutes (first one immediately at boot)");
   Serial.println("   Target: 25 readings for analysis");
