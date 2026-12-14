@@ -189,6 +189,19 @@ class FirebaseTests(unittest.TestCase):
             self.assertEqual(self.fleet.poll_ota(self.token, dict(report, relay=True)), {})
             offer = self.fleet.poll_ota(self.token, report)
             self.assertEqual(self.fleet.download(offer["ticket"]), b"fixture")
+            self.fleet.poll_ota(
+                self.token,
+                dict(
+                    report,
+                    ack=offer["id"],
+                    ota_verified=True,
+                    ota_phase="install",
+                    ota_bytes=7,
+                    ota_ms=5000,
+                ),
+            )
+            job = self.fleet.snapshot()["jobs"][0]
+            self.assertEqual((job["status"], job["ota_ms"]), ("Received", 5000))
             self.fleet.poll_ota(self.token, dict(report, firmware="2.0.1"))
             self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
             self.assertEqual(len(self.fleet.admin(dict(action="history", device="uno"))["samples"]), 1)

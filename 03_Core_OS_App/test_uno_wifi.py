@@ -25,35 +25,62 @@ class UnoRecoveryTests(unittest.TestCase):
 #include <cctype>
 #include <string>
 #include <cstring>
+#include <cstdint>
+#include <cstdio>
 using String=std::string;
 #define BACKEND_HOST "test.invalid"
 #define ASTRA_ROOT_CA "fixture"
-bool relayState=false,bleInitialized=true;
-struct {bool central(){return false;}} BLE;
+uint32_t clockMs=UINT32_MAX-200;
+uint32_t millis(){return clockMs;}
+bool relayState=false,bleInitialized=true,connected=false,dns=true;
+struct {bool central(){return connected;} void poll(){}} BLE;
+struct IPAddress {IPAddress(int,int,int,int){} int operator[](int){return 20;}};
+struct {int hostByName(const char*,IPAddress&){return dns;}} WiFi;
 struct {template<class T> void print(T){} template<class T> void println(T){}} Serial;
-int failure, calls;
+int failure, calls, bytes, length, installs, receipts, latency;
+void reportVerifiedTransfer(){receipts++;if(failure==6)connected=true;}
 struct OTAUpdate {
   enum {OTA_ERROR_NONE=0};
-  int result(){return ++calls==failure ? -calls : 0;}
-  int begin(const char*){return result();}
-  int setCACert(const char*){return result();}
-  int download(const char*,const char*){int rc=result();return rc ? rc : 500;}
-  int verify(){return result();}
-  int update(const char*){return result();}
+  int result(int n){calls++;return n==failure ? -26 : 0;}
+  int begin(const char*){return result(1);}
+  int setCACert(const char*){return result(2);}
+  int startDownload(const char*,const char*){return result(3) ? -26 : length;}
+  int downloadProgress(){clockMs+=latency;return bytes;}
+  int verify(){return result(4);}
+  int update(const char*){installs++;return result(5);}
 };
 """
         test = r"""
+void reset(){
+  otaActive=otaLocked=relayState=connected=false;otaFailure=nullptr;dns=true;
+  calls=installs=receipts=latency=failure=0;
+  otaExpected=length=bytes=500; strcpy(otaModem,"0.5.0");pendingTicket=String(64,'a');
+}
+void poll(int ms=500){clockMs+=ms;serviceOta(false);}
+void failed(const char *code){assert(!otaActive && otaFailure && !strcmp(code,otaFailure) && !installs);}
 int main(){
   const char *codes[]={nullptr,"OTA_INIT_FAILED","OTA_CA_FAILED","OTA_DOWNLOAD_FAILED","OTA_VERIFY_FAILED","OTA_INSTALL_FAILED"};
-  for(failure=0;failure<=5;++failure){
-    pendingTicket=String(64,'a'); calls=0; otaFailure=nullptr;
-    applyPendingRelease(false);
-    assert(pendingTicket.empty());
-    if(failure) assert(calls==failure && otaNative==-failure && !strcmp(otaFailure,codes[failure]));
-    else assert(!otaFailure && calls==5);
+  for(int n=0;n<=5;++n){
+    reset();failure=n;applyPendingRelease(false);assert(pendingTicket.empty());
+    bytes=200;poll();assert(!installs);bytes=500;poll();poll();
+    if(n) assert(calls==n && otaNative==-26 && !strcmp(otaFailure,codes[n]));
+    else assert(!otaFailure && calls==5 && installs==1 && receipts==1 && otaElapsed==1000);
   }
-  pendingTicket=String(64,'a'); calls=0; relayState=true;
-  applyPendingRelease(false); assert(!calls);
+  reset();relayState=true;applyPendingRelease(false);failed("OTA_NOT_IDLE");assert(!calls);
+  reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls);
+  reset();strcpy(otaModem,"0.4.9");applyPendingRelease(false);failed("OTA_MODEM_UNSUPPORTED");
+  reset();strcpy(otaModem,"99.99.99");applyPendingRelease(false);failed("OTA_MODEM_UNKNOWN");
+  reset();length=501;applyPendingRelease(false);failed("OTA_SIZE_INVALID");
+  reset();applyPendingRelease(false);bytes=-26;poll();failed("OTA_DOWNLOAD_FAILED");
+  reset();applyPendingRelease(false);bytes=250;poll();bytes=249;poll();failed("OTA_SIZE_INVALID");
+  reset();applyPendingRelease(false);bytes=501;poll();failed("OTA_SIZE_INVALID");
+  reset();applyPendingRelease(false);latency=30000;poll();failed("OTA_DOWNLOAD_TIMEOUT");
+  reset();applyPendingRelease(false);bytes=200;poll();poll(30000);failed("OTA_DOWNLOAD_TIMEOUT");
+  assert(otaBytes==200 && otaElapsed==30500);bytes=500;poll();assert(!installs);
+  pendingTicket=String(64,'b');applyPendingRelease(false);failed("OTA_RESTART_REQUIRED");
+  reset();applyPendingRelease(false);for(bytes=1;bytes<=6;bytes++)poll(20000);failed("OTA_DOWNLOAD_TIMEOUT");
+  reset();applyPendingRelease(false);relayState=true;poll(1);relayState=false;poll();failed("OTA_NOT_IDLE");
+  reset();failure=6;applyPendingRelease(false);poll();failed("OTA_NOT_IDLE");
 }
 """
         with tempfile.TemporaryDirectory() as folder:

@@ -371,6 +371,62 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(job["status"], "Failed")
         return job
 
+    def test_ota_verified_receipt_is_not_application_or_telemetry(self):
+        ticket = self.offer()
+        job = self.fleet.snapshot()["jobs"][0]
+        size = len(self.image.read_bytes())
+        self.assertEqual(job["ota_size"], size)
+        receipt = dict(
+            self.check,
+            ack=job["id"],
+            ota_verified=True,
+            ota_phase="install",
+            ota_ms=4789,
+            ota_bytes=size,
+            firmware="2.0.1",
+        )
+        before = self.fleet.admin(dict(action="history", device="node"))["samples"]
+        self.post("fleet/check-in", receipt, self.device)
+        self.assertIsNone(self.fleet.snapshot()["jobs"][0]["ota_bytes"])
+        self.download(ticket, 200)
+        for extra in [
+            dict(ack="stale"),
+            dict(ota_bytes=size - 1),
+            dict(ota_bytes=size + 1),
+            dict(ota_ms=True),
+            dict(ota_phase=ticket),
+        ]:
+            self.post("fleet/check-in", {**receipt, **extra}, self.device)
+            self.assertIsNone(self.fleet.snapshot()["jobs"][0]["ota_bytes"])
+        for _ in range(2):
+            self.assertEqual(self.post("fleet/check-in", receipt, self.device), {})
+        snapshot = self.fleet.snapshot()
+        self.assertEqual(self.fleet.admin(dict(action="history", device="node"))["samples"], before)
+        self.assertNotIn(ticket, json.dumps(snapshot))
+        self.assertEqual(
+            sum(row["event"] == "OTA package verified by device" for row in snapshot["audit"]), 1
+        )
+        job = snapshot["jobs"][0]
+        self.assertEqual((job["status"], job["ota_bytes"], job["ota_ms"]), ("Received", size, 4789))
+        self.post("fleet/check-in", dict(self.check, firmware="2.0.1"), self.device)
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
+
+    def test_failed_partial_transfer(self):
+        ticket = self.offer()
+        self.check["ota_modem"] = "0.5.2"
+        offer = self.post("fleet/check-in", self.check, self.device)
+        self.assertEqual(offer["size"], len(self.image.read_bytes()))
+        self.download(ticket, 404)
+        self.download(offer["ticket"], 200)
+        job = self.fail_ota(
+            ota_error="OTA_DOWNLOAD_TIMEOUT", ota_phase="progress", ota_bytes=10, ota_ms=30500
+        )
+        self.assertEqual(
+            (job["ota_modem"], job["ota_error"], job["ota_phase"], job["ota_bytes"], job["ota_ms"]),
+            ("0.5.2", "OTA_DOWNLOAD_TIMEOUT", "progress", 10, 30500),
+        )
+        self.assertEqual(self.fleet.snapshot()["devices"][0]["vitals"]["ota_modem"], "0.5.2")
+
     def test_device_failure_details(self):
         ticket = self.offer()
         self.download(ticket, 200)

@@ -78,6 +78,13 @@ def measurement(p):
         if type(p.get(k)) is bool:
             vitals[k] = p[k]
     level = text(p, "diagnostics", 20, True)
+    modem = p.get("ota_modem")
+    if (
+        isinstance(modem, str)
+        and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", modem)
+        and modem != "99.99.99"
+    ):
+        vitals["ota_modem"] = modem
     vitals["diagnostics"] = level
     return firmware, mode, vitals
 

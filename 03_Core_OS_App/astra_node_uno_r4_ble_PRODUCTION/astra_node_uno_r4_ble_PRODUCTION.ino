@@ -665,52 +665,163 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.5"
+#define ASTRA_FIRMWARE_VERSION "2.0.6"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
 // .ota file. Do not accept URLs from manifests, or update during irrigation.
 #include <OTAUpdate.h>
+void reportVerifiedTransfer();
 String pendingTicket;
-// Retain only a fixed stage and the library result until the next authenticated
-// check-in/poll. Never put the ticket, URL or certificate in telemetry.
-const char *otaFailure = nullptr;
-int otaNative = 0;
+OTAUpdate updater;
+char otaModem[12] = {};
+const char *otaFailure = nullptr, *otaPhase = "preflight";
+int otaNative = 0, otaExpected = 0, otaBytes = 0;
+uint32_t otaStarted, otaLastByte, otaLastPoll, otaElapsed;
+bool otaActive = false, otaBusy = false, otaLocked = false;
+const uint32_t OTA_STALL_MS = 30000, OTA_TOTAL_MS = 120000;
 
 void recordOtaFailure(const char *stage, int result) {
+  otaActive = false;
   otaFailure = stage;
   otaNative = result;
+  otaElapsed = millis() - otaStarted;
   Serial.print("[OTA] "); Serial.print(stage);
-  Serial.print(" result="); Serial.println(result);
+  Serial.print(" result="); Serial.print(result);
+  Serial.print(" elapsed_ms="); Serial.println(otaElapsed);
+}
+
+bool otaNotIdle(bool phoneConnected) {
+  return relayState || phoneConnected || (bleInitialized && BLE.central());
 }
 
 void applyPendingRelease(bool phoneConnected) {
-  if (!pendingTicket.length()) return;
+  if (!pendingTicket.length() || otaActive) return;
   String ticket = pendingTicket;
   pendingTicket = "";
-  if (relayState || phoneConnected || (bleInitialized && BLE.central()) || ticket.length() != 64) return;
+  otaStarted = millis();
+  otaPhase = "preflight";
+  otaBytes = 0;
+  otaBusy = false;
+  if (otaNotIdle(phoneConnected)) return recordOtaFailure("OTA_NOT_IDLE", 0);
+  if (otaLocked) return recordOtaFailure("OTA_RESTART_REQUIRED", 0);
+  if (ticket.length() != 64) return recordOtaFailure("OTA_INIT_FAILED", 0);
   for (size_t i = 0; i < ticket.length(); ++i) {
-    if (!isxdigit(ticket[i])) return;
+    if (!isxdigit(ticket[i])) return recordOtaFailure("OTA_INIT_FAILED", 0);
   }
+  // Only accept a length from the authenticated offer. The server checks
+  // the same immutable package digest again before releasing any bytes.
+  if (otaExpected <= 20 || otaExpected > 8388608) return recordOtaFailure("OTA_SIZE_INVALID", 0);
+  int majorVer, minorVer, patchVer;
+  char extra;
+  if (strspn(otaModem, "0123456789.") != strlen(otaModem) || !strcmp(otaModem, "99.99.99") || sscanf(otaModem, "%3d.%3d.%3d%c", &majorVer, &minorVer, &patchVer, &extra) != 3)
+    return recordOtaFailure("OTA_MODEM_UNKNOWN", 0);
+  if (majorVer == 0 && minorVer < 5) return recordOtaFailure("OTA_MODEM_UNSUPPORTED", 0);
+  IPAddress address(0, 0, 0, 0);
+  if (WiFi.hostByName(BACKEND_HOST, address) != 1 || !address[0] || address[0] >= 224)
+    return recordOtaFailure("OTA_DNS_FAILED", 0);
   String url = String("https://") + BACKEND_HOST + "/api/fleet/release/" + ticket;
-  OTAUpdate ota;
-  Serial.println("[OTA] Fetching signed release from Core");
-  int result = ota.begin("/update.bin");
+  int result = updater.begin("/update.bin");
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_INIT_FAILED", result);
-  result = ota.setCACert(ASTRA_ROOT_CA);
+  result = updater.setCACert(ASTRA_ROOT_CA);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_CA_FAILED", result);
-  result = ota.download(url.c_str(), "/update.bin");
+  if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
+  otaPhase = "start";
+  // The bridge offers no safe per-transfer cancellation. Never overlap a
+  // second transfer with a possibly live task, or reset the shared BLE radio.
+  otaLocked = true;
+  result = updater.startDownload(url.c_str(), "/update.bin");
   if (result <= 0) return recordOtaFailure("OTA_DOWNLOAD_FAILED", result);
-  result = ota.verify();
+  if (result != otaExpected) return recordOtaFailure("OTA_SIZE_INVALID", result);
+  otaPhase = "progress";
+  otaLastByte = otaLastPoll = millis();
+  otaActive = true;
+}
+
+// No wait loops. The normal loop still services BLE, local control and
+// the relay failsafe. Individual WiFiS3 modem calls can themselves block.
+void serviceOta(bool phoneConnected) {
+  if (!otaActive) return;
+  otaBusy |= relayState || phoneConnected;
+  uint32_t now = millis();
+  if (now - otaStarted >= OTA_TOTAL_MS || now - otaLastByte >= OTA_STALL_MS)
+    return recordOtaFailure("OTA_DOWNLOAD_TIMEOUT", 0);
+  if (now - otaLastPoll < 500) return;
+  otaLastPoll = now;
+  int progress = updater.downloadProgress();
+  now = millis();
+  if (progress < 0) return recordOtaFailure("OTA_DOWNLOAD_FAILED", progress);
+  if (now - otaStarted >= OTA_TOTAL_MS || now - otaLastByte >= OTA_STALL_MS)
+    return recordOtaFailure("OTA_DOWNLOAD_TIMEOUT", 0);
+  if (progress < otaBytes || progress > otaExpected) return recordOtaFailure("OTA_SIZE_INVALID", progress);
+  if (progress == otaBytes) return;
+  otaBytes = progress;
+  otaLastByte = now;
+  Serial.print("[OTA] bytes "); Serial.print(progress); Serial.print("/"); Serial.println(otaExpected);
+  if (progress != otaExpected) return;
+  otaActive = false;
+  otaElapsed = now - otaStarted;
+  if (otaBusy || otaNotIdle(phoneConnected)) return recordOtaFailure("OTA_NOT_IDLE", 0);
+  otaPhase = "verify";
+  int result = updater.verify();
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_VERIFY_FAILED", result);
-  if (relayState || (bleInitialized && BLE.central())) return recordOtaFailure("OTA_NOT_IDLE", 0);
-  Serial.println("[OTA] Package verified; requesting installation");
-  result = ota.update("/update.bin");
+  if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
+  otaPhase = "install";
+  reportVerifiedTransfer();
+  if (bleInitialized) BLE.poll();
+  if (otaNotIdle(false)) return recordOtaFailure("OTA_NOT_IDLE", 0);
+  Serial.println("[OTA] Verified; requesting installation");
+  result = updater.update("/update.bin");
   if (result != OTAUpdate::OTA_ERROR_NONE) recordOtaFailure("OTA_INSTALL_FAILED", result);
 }
+
 #endif
 bool extendedDiagnostics = false;
 String lastFleetOffer;
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+void addOtaTelemetry(JsonDocument &doc, bool verified) {
+  doc["ota_modem"] = otaModem;
+  if (otaFailure) {
+    doc["failed"] = true;
+    doc["ota_error"] = otaFailure;
+    doc["ota_native"] = otaNative;
+  }
+  if (verified || otaFailure) {
+    doc["ota_phase"] = otaPhase;
+    doc["ota_bytes"] = otaBytes;
+    doc["ota_ms"] = otaElapsed;
+  }
+}
+
+// Best effort only, after the download socket has closed. The receipt
+// cannot complete a job; only a subsequent matching firmware report can.
+void reportVerifiedTransfer() {
+  StaticJsonDocument<512> doc;
+  doc["device"] = ASTRA_DEVICE_ID;
+  doc["firmware"] = ASTRA_FIRMWARE_VERSION;
+  doc["mode"] = "OTA receipt";
+  doc["ack"] = lastFleetOffer;
+  doc["ota_verified"] = true;
+  addOtaTelemetry(doc, true);
+  if (doc.overflowed()) return;
+  WiFiSSLClient receipt;
+  if (!receipt.connect(BACKEND_HOST, BACKEND_PORT)) return;
+#ifdef ASTRA_FIREBASE_PING_HOST
+  receipt.println("POST /api/fleet/ota HTTP/1.0");
+#else
+  receipt.println("POST /api/fleet/check-in HTTP/1.0");
+#endif
+  receipt.print("Host: "); receipt.println(BACKEND_HOST);
+  receipt.print("X-Device-Token: "); receipt.println(ASTRA_DEVICE_TOKEN);
+  receipt.println("Content-Type: application/json");
+  receipt.print("Content-Length: "); receipt.println(measureJson(doc));
+  receipt.println("Connection: close"); receipt.println();
+  String body;
+  serializeJson(doc, body);
+  receipt.print(body);
+  receipt.stop();
+}
+#endif
 
 void readFleetOffer(WiFiSSLClient &client) {
   client.setTimeout(1500);
@@ -733,6 +844,7 @@ void readFleetOffer(WiFiSSLClient &client) {
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   } else if (strcmp(kind, "OTA") == 0) {
     pendingTicket = offer["ticket"] | "";
+    otaExpected = offer["size"] | 0;
     otaFailure = nullptr;
 #endif
   } else if (strcmp(kind, "Firmware") == 0) {
@@ -766,15 +878,13 @@ void diagnoseHttps(const char *host, bool busy) {
 bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool soilOK, bool airOK, bool humidityOK, bool luxOK) {
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return false;
 
-  StaticJsonDocument<1280> doc;
+  StaticJsonDocument<1536> doc;
 #ifdef ASTRA_FLEET_NODE
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   doc["ota"] = true;
-  if (otaFailure) {
-    doc["failed"] = true;
-    doc["ota_error"] = otaFailure;
-    doc["ota_native"] = otaNative;
-  }
+  const char *bridge = WiFi.firmwareVersion();
+  snprintf(otaModem, sizeof(otaModem), "%s", bridge ? bridge : "");
+  addOtaTelemetry(doc, false);
 #endif
   doc["device"] = ASTRA_DEVICE_ID;
   doc["firmware"] = ASTRA_FIRMWARE_VERSION;
@@ -890,11 +1000,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   doc["relay"] = false;
   doc["ble_connected"] = false;
   if (lastFleetOffer.length()) doc["ack"] = lastFleetOffer;
-  if (otaFailure) {
-    doc["failed"] = true;
-    doc["ota_error"] = otaFailure;
-    doc["ota_native"] = otaNative;
-  }
+  addOtaTelemetry(doc, false);
   body = "";
   serializeJson(doc, body);
   if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return responseReceived;
@@ -983,6 +1089,9 @@ bool pushReadingToFirebase(const SoilReading &reading, bool phoneConnected, bool
 // seconds, a bad network just means this one decision's log entry is skipped -- the relay
 // itself has already physically acted by the time this runs (see setRelay()).
 void pushDecisionToFirebase(bool pumpOn, const char* reason) {
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  if (otaActive) return;
+#endif
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
 
   StaticJsonDocument<256> doc;
@@ -1056,6 +1165,9 @@ void pushDecisionToFirebase(bool pumpOn, const char* reason) {
 // line is skipped -- whatever action it describes has already happened by the time
 // this runs.
 void pushSerialLogToFirebase(const String &line, const char* tag) {
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  if (otaActive) return;
+#endif
   if (!wifiLoggingReady || WiFi.status() != WL_CONNECTED) return;
 
   StaticJsonDocument<384> doc;
@@ -1425,6 +1537,10 @@ void loop() {
   }
 
   // ======== FULL SNAPSHOT (every 5 minutes, first one immediately at boot) ========
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+  serviceOta(phoneConnected);
+  if (otaActive) return; // reserve the modem for this bounded transfer
+#endif
   serviceWiFi();
   currentMillis = millis();
   const bool scheduled = !firstSnapshotTaken || currentMillis - lastSampleTime >= SAMPLE_INTERVAL_MS;
@@ -1484,15 +1600,15 @@ void loop() {
       bool reachedServer = true, reachedArchive = true, archiveStarted = false;
       if (!retrying || retryFleet) {
         reachedServer = pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);
-#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
-        applyPendingRelease(phoneConnected);
-#endif
       }
       if (!retrying || retryArchive) {
         reachedArchive = pushReadingToFirebase(reading, phoneConnected, archiveStarted);
       }
       if (!retrying) queryBackendDecisionAndLog(reading);
       finishReport(retrying, reachedServer, reachedArchive, archiveStarted);
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+      applyPendingRelease(phoneConnected);
+#endif
     }
     if (scheduled) {
       // Build JSON for snapshot

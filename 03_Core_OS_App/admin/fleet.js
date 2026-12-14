@@ -152,6 +152,7 @@ function deviceVitals(d, now) {
     ["Board", esc(d.model)],
     ["Firmware", esc(d.firmware)],
     ["Signed OTA", otaStatus(d)],
+    ["Connectivity firmware", esc(v.ota_modem || "Not reported")],
     ["Online source", source(d, now) || "—"],
     ["Last verified check-in", when(d.seen)],
     [
@@ -232,12 +233,58 @@ function fleetForm(title, fields, submit, run, danger = false) {
     }
   };
 }
+function otaTransfer(j) {
+  if (j.kind !== "OTA") return "";
+  const lines = [];
+  if (j.ota_modem) lines.push(`Connectivity firmware: ${esc(j.ota_modem)}`);
+  if (Number.isInteger(j.ota_bytes) && j.ota_size > 0) {
+    const percent = Math.floor((100 * j.ota_bytes) / j.ota_size);
+    lines.push(
+      `Last device report: ${esc(j.ota_phase)} · ${(j.ota_ms / 1000).toFixed(2)} s`,
+    );
+    lines.push(
+      `<progress aria-label="Last reported download" max="100" value="${percent}"></progress> ${percent}% · ${j.ota_bytes.toLocaleString()} / ${Number(j.ota_size).toLocaleString()} bytes`,
+    );
+    if (j.ota_phase === "install" && j.status === "Received")
+      lines.push(
+        "Package verified by device. Waiting for firmware version confirmation.",
+      );
+    if (
+      j.ota_phase !== "preflight" &&
+      j.status === "Failed" &&
+      j.ota_source === "Device"
+    )
+      lines.push(
+        "Before another attempt, confirm installation is inactive and restart the board under supervision.",
+      );
+  } else if (j.ota_size) {
+    lines.push(`Signed package: ${Number(j.ota_size).toLocaleString()} bytes`);
+    if (j.status === "Received")
+      lines.push(
+        "Download authorized. Waiting for a device report; this is not a live byte counter.",
+      );
+  }
+  return lines.map((line) => `<p>${line}</p>`).join("");
+}
+
 function otaDiagnostic(j) {
   if (!j.ota_error)
     return j.kind === "OTA" && j.status === "Failed"
       ? "<p>No failure stage was recorded for this delivery.</p>"
       : "";
   const hints = {
+    OTA_MODEM_UNKNOWN:
+      "Could not read the connectivity firmware version. Check the UNO R4 WiFi bridge using Arduino IDE.",
+    OTA_MODEM_UNSUPPORTED:
+      "Asynchronous OTA requires UNO R4 WiFi connectivity firmware 0.5.0 or newer. Update via Arduino IDE over USB, then restore the sketch.",
+    OTA_DNS_FAILED:
+      "The board could not resolve the Core hostname. Check router DNS and internet connectivity.",
+    OTA_SIZE_INVALID:
+      "Package length or byte count was missing or inconsistent. Deploy the matching backend and check the signed release before retrying.",
+    OTA_DOWNLOAD_TIMEOUT:
+      "No new bytes for 30 seconds or the 120-second download limit was reached. The sketch did not request installation.",
+    OTA_RESTART_REQUIRED:
+      "The previous transfer may still be active on the bridge. Confirm it is safe, then restart the board before authorizing another attempt.",
     OTA_INIT_FAILED:
       "The updater could not start. Check the board’s OTA support and available update space.",
     OTA_CA_FAILED:
@@ -261,10 +308,16 @@ function otaDiagnostic(j) {
     OTA_DEVICE_FAILED:
       "The board reported failure without a recognized stage. Install diagnostic firmware to see future stages.",
   };
+  const modem =
+    j.model === "UNO R4 WiFi" &&
+    j.ota_source === "Device" &&
+    j.ota_native === -26
+      ? "UNO R4 modem command failed (−26). Check bridge firmware and compare the audit log for a download request. This is not proof of a TLS or signing error."
+      : "";
   const result = Number.isInteger(j.ota_native)
     ? ` · result ${j.ota_native}`
     : "";
-  return `<div class="notice notice--warning"><strong>${esc(j.ota_error)}</strong> · ${esc(j.ota_source)}${result}<p>${esc(hints[j.ota_error] || "Check the fleet audit log.")}</p></div>`;
+  return `<div class="notice notice--warning"><strong>${esc(j.ota_error)}</strong> · ${esc(j.ota_source)}${result}<p>${esc(modem || hints[j.ota_error] || "Check the fleet audit log.")}</p></div>`;
 }
 
 function otaStatus(d) {
@@ -1009,7 +1062,7 @@ async function loadPlatform() {
         if (op === "detail")
           return openPanel(
             "Delivery details",
-            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${otaDiagnostic(j)}${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
+            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${otaDiagnostic(j)}${otaTransfer(j)}${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
           );
         fleetForm(
           "Cancel update",

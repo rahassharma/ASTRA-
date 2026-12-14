@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS jobs(
  id TEXT PRIMARY KEY, batch TEXT, device TEXT REFERENCES devices(id), kind TEXT,
  target TEXT, url TEXT, digest TEXT, status TEXT, created INTEGER, updated INTEGER);
 CREATE INDEX IF NOT EXISTS by_device ON jobs(device,status);
+CREATE TABLE IF NOT EXISTS ota_transfer(
+ job TEXT PRIMARY KEY REFERENCES jobs(id),size INTEGER,modem TEXT,bytes INTEGER,elapsed INTEGER,phase TEXT);
 CREATE TABLE IF NOT EXISTS ota_diagnostics(
  job TEXT PRIMARY KEY REFERENCES jobs(id),code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
 CREATE INDEX IF NOT EXISTS release_history ON jobs(device,digest);
@@ -81,10 +83,51 @@ BOARD_OTA_ERRORS = {
     "OTA_INIT_FAILED",
     "OTA_CA_FAILED",
     "OTA_DOWNLOAD_FAILED",
+    "OTA_DNS_FAILED",
+    "OTA_MODEM_UNSUPPORTED",
+    "OTA_MODEM_UNKNOWN",
+    "OTA_DOWNLOAD_TIMEOUT",
+    "OTA_SIZE_INVALID",
+    "OTA_RESTART_REQUIRED",
     "OTA_VERIFY_FAILED",
     "OTA_INSTALL_FAILED",
     "OTA_NOT_IDLE",
 }
+
+
+def save_transfer(db, job, p, verified=False):
+    # Reported counters are evidence, never authorization or proof of install.
+    phase = p.get("ota_phase")
+    if phase not in ("preflight", "start", "progress", "verify", "install"):
+        return False
+    count, elapsed = p.get("ota_bytes"), p.get("ota_ms")
+    if type(count) is not int or type(elapsed) is not int or not 0 <= elapsed <= 3600000:
+        return False
+    row = db.execute("SELECT size,phase FROM ota_transfer WHERE job=?", (job["id"],)).fetchone()
+    if not row or not 0 <= count <= row["size"]:
+        return False
+    if verified and (phase != "install" or count != row["size"] or row["phase"] is not None):
+        return False
+    db.execute(
+        "UPDATE ota_transfer SET bytes=?,elapsed=?,phase=? WHERE job=?",
+        (count, elapsed, phase, job["id"]),
+    )
+    audit(
+        db,
+        "OTA package verified by device" if verified else "OTA transfer report",
+        job["device"],
+        f"{job['id']} · {phase} · {count}/{row['size']} bytes · {elapsed} ms",
+    )
+    return True
+
+
+def verified_receipt(db, device, p):
+    job = db.execute(
+        "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status='Received'", (device,)
+    ).fetchone()
+    if job and job["id"] == p.get("ack") and not p.get("failed"):
+        save_transfer(db, job, p, verified=True)
+    return {}
 
 
 def ota_diagnostic(db, job, code, source, native=None):
@@ -465,8 +508,9 @@ class Fleet:
                 devices=devices,
                 jobs=many(
                     db,
-                    """SELECT j.*,d.code AS ota_error,d.source AS ota_source,d.native AS ota_native
-                    FROM jobs j LEFT JOIN ota_diagnostics d ON d.job=j.id
+                    """SELECT j.*,node.model,d.code AS ota_error,d.source AS ota_source,d.native AS ota_native,
+                    t.size AS ota_size,t.modem AS ota_modem,t.bytes AS ota_bytes,t.elapsed AS ota_ms,t.phase AS ota_phase
+                    FROM jobs j JOIN devices node ON node.id=j.device LEFT JOIN ota_diagnostics d ON d.job=j.id LEFT JOIN ota_transfer t ON t.job=j.id
                     WHERE j.device IN (SELECT id FROM devices WHERE farm IN (SELECT id FROM active_farms)) ORDER BY j.created DESC""",
                 ),
                 advice=many(
@@ -688,6 +732,8 @@ class Fleet:
             ).fetchone()
             if not node or remote["farm"]["id"] != node["farm"] or remote["model"] != node["model"]:
                 raise PermissionError("Device enrollment invalid.")
+            if p.get("ota_verified") is True:
+                return verified_receipt(db, device, p)
             job = db.execute(
                 "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",
                 (device,),
@@ -748,17 +794,20 @@ class Fleet:
                     raise ValueError(f"{device} has not reported OTA support.")
                 if version(target) <= version(node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
-                digest, _ = verified_release(device, node["model"], target)
+                digest, image = verified_release(device, node["model"], target)
                 check_release_history(db, device, target, digest)
                 if "digest" in p and p["digest"] != digest:
                     raise ValueError("Release changed. Review the signed image again.")
                 bind_queued_release(device, node["model"], target, digest)
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
+            job_id = uid()
             db.execute(
                 "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,'Queued',?,?)",
-                (uid(), batch, device, kind, target, url, digest, now, now),
+                (job_id, batch, device, kind, target, url, digest, now, now),
             )
+            if kind == "OTA":
+                db.execute("INSERT INTO ota_transfer(job,size) VALUES(?,?)", (job_id, len(image)))
             audit(db, "Update queued", device, f"{kind} → {target} · {batch}")
         return {"batch": batch}
 
@@ -771,6 +820,7 @@ class Fleet:
             db.execute("DELETE FROM ota_diagnostics WHERE job=?", (job["id"],))
         elif status in ("Offered", "Received") and p.get("ack") == job["id"] and p.get("failed") is True:
             status = "Failed"
+            save_transfer(db, job, p)
             # The board sees only a generic HTTP error when a ticket or storage
             # check fails. Preserve the more specific server finding.
             if not db.execute("SELECT 1 FROM ota_diagnostics WHERE job=?", (job["id"],)).fetchone():
@@ -802,7 +852,16 @@ class Fleet:
             "INSERT INTO grants VALUES(?,?,?)",
             (hashlib.sha256(ticket.encode()).hexdigest(), job["id"], now + 90),
         )
-        return dict(id=job["id"], kind="OTA", target=job["target"], ticket=ticket, digest=job["digest"])
+        db.execute("UPDATE ota_transfer SET modem=? WHERE job=?", (vitals.get("ota_modem"), job["id"]))
+        transfer = db.execute("SELECT size FROM ota_transfer WHERE job=?", (job["id"],)).fetchone()
+        return dict(
+            id=job["id"],
+            kind="OTA",
+            target=job["target"],
+            ticket=ticket,
+            digest=job["digest"],
+            size=transfer["size"] if transfer else 0,
+        )
 
     def download(self, ticket):
         if not re.fullmatch("[0-9a-f]{64}", ticket):
@@ -866,6 +925,8 @@ class Fleet:
             if not node:
                 raise PermissionError("Device enrollment invalid.")
             firmware, mode, vitals = measurement(p)
+            if p.get("ota_verified") is True:
+                return verified_receipt(db, device, p)
             level = vitals["diagnostics"]
             store_sample(db, device, now, firmware, mode, vitals)
             job = db.execute(
