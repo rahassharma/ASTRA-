@@ -760,12 +760,25 @@ class Fleet:
     def heartbeat(self, token, p):
         if not isinstance(token, str) or not token:
             raise PermissionError("Device credential required.")
+        device = identifier(p, "device")
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        if (
+            self.cloud
+            and self.cloud.status["state"] != "Synced"
+            and re.fullmatch(r"[a-zA-Z0-9_-]{43}", token)
+        ):
+            # Never use a token mismatch to replace an existing or retired identity.
+            # Release SQLite before doing any network I/O; authenticate again in the
+            # write transaction so a concurrent revocation always wins.
+            with self.connect(False) as db:
+                known = db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone()
+            if not known:
+                self.cloud.recover_core(self, device, digest)
         now = int(time.time())
         with self.connect() as db:
-            device = identifier(p, "device")
             node = db.execute(
                 "SELECT * FROM devices WHERE id=? AND credential=? AND revoked IS NULL",
-                (device, hashlib.sha256(token.encode()).hexdigest()),
+                (device, digest),
             ).fetchone()
             if not node:
                 raise PermissionError("Device enrollment invalid.")

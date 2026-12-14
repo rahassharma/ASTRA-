@@ -289,6 +289,50 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(report["devices"][0]["previous_upload"], 1279)
         self.assertNotIn("previous_upload", report["devices"][2])
 
+    def test_core_auth_when_full_registry_sync_fails(self):
+        from firebase_fleet import FirebaseFleet, CloudUnavailable
+
+        cloud = FirebaseFleet("https://private.firebaseio.com", "")
+        self.fleet.cloud = cloud
+        nodes = {}
+
+        def rest(method, path, data=None):
+            if method == "PUT":
+                nodes[path] = data
+            elif path == "nodes":
+                raise CloudUnavailable("Registry unavailable")
+            else:
+                return nodes.get(path, {})
+
+        request = self.enterContext(patch.object(cloud, "request", side_effect=rest))
+        self.fleet.member("alice", dict(action="sync", name="Field"))
+        reg = self.post(
+            "admin/fleet",
+            dict(action="enroll", channel="core", farm="workflow-alice", device="fixture"),
+            self.admin,
+        )
+        headers = {"X-Device-Token": reg["credential"]}
+        body = dict(device="fixture", firmware="2.0.1", mode="Autonomous")
+        api.FLEET = Fleet(Path(self.root) / "fresh.db", cloud)
+        cloud.refresh(api.FLEET)
+        request.reset_mock()
+        request.side_effect = CloudUnavailable("Registry unavailable")
+        self.post("fleet/check-in", body, headers, 503)
+        self.assertEqual(api.FLEET.snapshot()["devices"], [])
+        request.side_effect = rest
+        request.reset_mock()
+        self.post("fleet/check-in", body, headers)
+        request.assert_called_once_with("GET", "nodes/d_fixture")
+        self.assertTrue(api.FLEET.snapshot()["devices"][0]["seen"])
+        request.reset_mock()
+        self.post("fleet/check-in", body, headers)
+        self.post("fleet/check-in", body, {"X-Device-Token": "x" * 43}, 403)
+        request.assert_not_called()
+        api.FLEET = Fleet(Path(self.root) / "another.db", cloud)
+        nodes["nodes/d_fixture"]["revoked"] = 1
+        self.post("fleet/check-in", body, headers, 403)
+        self.assertEqual(api.FLEET.snapshot()["devices"], [])
+
     def test_uno_http_token_after_firebase_recovery(self):
         from firebase_fleet import FirebaseFleet
 
@@ -323,6 +367,7 @@ class LiveTests(unittest.TestCase):
             info["fingerprint"], hashlib.sha256(f"astra-setup-v1:{device}:{digest}".encode()).hexdigest()
         )
         api.FLEET = Fleet(Path(self.root) / "new.db", cloud)
+        cloud.refresh(api.FLEET)
         body = dict(
             device=device,
             firmware="2.0.1",

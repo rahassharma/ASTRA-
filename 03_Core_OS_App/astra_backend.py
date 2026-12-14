@@ -3165,10 +3165,11 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             if path == '/api/fleet/ota':
                 result = FLEET.poll_ota(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/check-in':
-                if FLEET.cloud and not FLEET.cloud.status.get('updated'):
-                    FLEET.cloud.refresh(FLEET)
                 try:
                     result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+                except (CloudUnavailable, sqlite3.Error):
+                    CONNECTIVITY.reject(p.get('device'), 503)
+                    raise
                 except PermissionError:
                     CONNECTIVITY.reject(p.get('device'), 403)
                     raise

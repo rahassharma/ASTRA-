@@ -33,11 +33,13 @@ function connectionDetail(d, available, now) {
         ? "Archive unavailable"
         : "No recent upload found";
   const failure =
-    d.checkin_error === 403
-      ? "403 · Credential rejected for this ID"
-      : d.checkin_error === 400
-        ? "400 · Invalid check-in data"
-        : "";
+    d.checkin_error === 503
+      ? "503 · Enrollment registry or storage unavailable"
+      : d.checkin_error === 403
+        ? "403 · Credential rejected for this ID"
+        : d.checkin_error === 400
+          ? "400 · Invalid check-in data"
+          : "";
   return (
     `<div class="meta">${source(d, now)}<br>${esc(archive)}</div>` +
     (failure

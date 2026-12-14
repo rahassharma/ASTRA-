@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import threading
 import time
 
@@ -25,6 +26,8 @@ class FirebaseFleet:
         self.base = url + "/fleet_v1/"
         self.lock = threading.Lock()
         self.next_sync = 0
+        self.recovery_lock = threading.Lock()
+        self.recovery_reset = 0
         self.status = {"state": "Waiting for first sync"}
 
     def request(self, method, path, data=None):
@@ -90,6 +93,36 @@ class FirebaseFleet:
             changes[f"d_{device}/credential"] = None
             changes[f"d_{device}/core_hash"] = None
         self.request("PATCH", "nodes", changes)
+
+    def recover_core(self, fleet, device, digest):
+        """Restore one missing Core identity without waiting for global sync or history."""
+        # Bound outbound calls on the public check-in route, including nonexistent IDs.
+        with self.recovery_lock:
+            now = time.monotonic()
+            if now >= self.recovery_reset:
+                self.recovery_reset = now + 30
+                self.recovery_count = 0
+            if self.recovery_count >= 30:
+                raise CloudUnavailable("Enrollment lookup busy. Retry shortly.")
+            self.recovery_count += 1
+        node = self.request("GET", "nodes/d_" + device)
+        if not isinstance(node, dict):
+            raise CloudUnavailable("Malformed enrollment record.")
+        if not node or node.get("revoked") or node.get("channel") != "core":
+            raise PermissionError("Device enrollment invalid.")
+        expected = node.get("core_hash")
+        if not isinstance(expected, str) or not re.fullmatch("[a-f0-9]{64}", expected):
+            raise CloudUnavailable("Core credential is unavailable in the registry.")
+        if not secrets.compare_digest(expected, digest):
+            raise PermissionError("Device enrollment invalid.")
+        # Only a verified credential can trigger projection. Farm removals atomically
+        # revoke the remote node; project also checks local removals and ownership.
+        try:
+            fleet.project(device, node, [])
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise CloudUnavailable(
+                "Cannot restore device registration. Check fleet synchronization."
+            ) from None
 
     def refresh(self, fleet):
         # Serialize first recovery so a concurrent request never sees a half-restored registry.

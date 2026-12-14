@@ -206,6 +206,16 @@ class FirebaseTests(unittest.TestCase):
         self.cloud.refresh(fresh)
         self.assertTrue(fresh.snapshot()["devices"][0]["revoked"])
 
+    def test_cold_auth_does_not_import_unverified_or_wrong_channel(self):
+        fresh = Fleet(self.folder / "cold.db", self.cloud)
+        with self.assertRaises(PermissionError):
+            fresh.heartbeat(self.token, self.payload)
+        self.fleet.admin(dict(action="enroll", device="board", farm="workflow-alice", channel="core"))
+        with self.assertRaises(PermissionError):
+            fresh.heartbeat("x" * 43, dict(self.payload, device="board"))
+        self.assertEqual(fresh.snapshot()["devices"], [])
+        self.assertEqual(fresh.snapshot()["farms"], [])
+
     def test_no_local_only_enrollment_or_revocation_on_outage(self):
         self.cloud.request.side_effect = CloudUnavailable("offline")
         for command in [
