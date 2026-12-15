@@ -1,6 +1,7 @@
 """ASTRA fleet registry. Separate from the legacy shared analysis session."""
 
 from firebase_ping.telemetry import identifier, text, number, measurement
+import ota_reports
 from releases import (
     bind_queued_release,
     ReleaseVerificationError,
@@ -47,11 +48,22 @@ CREATE TABLE IF NOT EXISTS jobs(
  id TEXT PRIMARY KEY, batch TEXT, device TEXT REFERENCES devices(id), kind TEXT,
  target TEXT, url TEXT, digest TEXT, status TEXT, created INTEGER, updated INTEGER);
 CREATE INDEX IF NOT EXISTS by_device ON jobs(device,status);
+CREATE INDEX IF NOT EXISTS jobs_by_batch ON jobs(batch,status);
 CREATE TABLE IF NOT EXISTS ota_transfer(
  job TEXT PRIMARY KEY REFERENCES jobs(id),size INTEGER,modem TEXT,bytes INTEGER,elapsed INTEGER,phase TEXT);
 CREATE TABLE IF NOT EXISTS ota_shared_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS ota_report_batches(
+ batch TEXT PRIMARY KEY,target TEXT NOT NULL,created INTEGER NOT NULL,deadline INTEGER NOT NULL,report TEXT);
+CREATE TABLE IF NOT EXISTS ota_report_nodes(
+ job TEXT PRIMARY KEY REFERENCES jobs(id),before TEXT NOT NULL,farm TEXT,owner TEXT,district TEXT);
+CREATE TABLE IF NOT EXISTS ota_report_notices(
+ batch TEXT NOT NULL,owner TEXT NOT NULL,ticket TEXT NOT NULL,PRIMARY KEY(batch,owner));
 CREATE TABLE IF NOT EXISTS ota_diagnostics(
  job TEXT PRIMARY KEY REFERENCES jobs(id),code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
+CREATE TABLE IF NOT EXISTS ota_diagnostic_events(
+ seq INTEGER PRIMARY KEY,job TEXT NOT NULL REFERENCES jobs(id),ts INTEGER NOT NULL,
+ code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
+CREATE INDEX IF NOT EXISTS ota_diagnostic_events_by_job ON ota_diagnostic_events(job,seq);
 CREATE INDEX IF NOT EXISTS release_history ON jobs(device,digest);
 CREATE TABLE IF NOT EXISTS advice(
  id TEXT PRIMARY KEY, farm TEXT REFERENCES farms(id), crop TEXT, message TEXT,
@@ -154,6 +166,8 @@ def ota_diagnostic(db, job, code, source, native=None):
         "INSERT OR REPLACE INTO ota_diagnostics VALUES(?,?,?,?)",
         (job["id"], code, source, native),
     )
+    db.execute("INSERT INTO ota_diagnostic_events(job,ts,code,source,native) VALUES(?,?,?,?,?)",
+               (job["id"], int(time.time()), code, source, native))
     detail = f"{job['id']} · {code} · {source}"
     if native is not None:
         detail += f" ({native})"
@@ -424,7 +438,12 @@ class Fleet:
             db.executescript(SCHEMA)
             with db:
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                started_at = int(time.time()) if write else None
+                if write:
+                    ota_reports.freeze_due(db, started_at)
                 yield db
+                if write:
+                    ota_reports.freeze_due(db, int(time.time()), started_at)
         finally:
             db.close()
 
@@ -645,6 +664,51 @@ class Fleet:
             return self.snapshot()
         now = int(time.time())
         with self.connect() as db:
+            if action == "ota_report_notify":
+                batch = identifier(p, "batch")
+                if p.get("confirm") != "SEND":
+                    raise ValueError("Type SEND to notify affected accounts.")
+                row = db.execute("SELECT report FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
+                if not row or row["report"] is None:
+                    raise ValueError("Notifications require a completed rollout report.")
+                report = json.loads(row["report"])
+                grouped = {}
+                for item in report["devices"]:
+                    if item["status"] != "Failed" or not item["owner"]:
+                        continue
+                    # Never notify a different owner if a board was reassigned or retired.
+                    node = db.execute("""SELECT f.owner FROM devices d JOIN active_farms f ON f.id=d.farm
+                                         WHERE d.id=? AND d.revoked IS NULL""", (item["device"],)).fetchone()
+                    if node and node["owner"] == item["owner"]:
+                        grouped.setdefault(item["owner"], []).append(item["device"])
+                sent = already = 0
+                for owner, devices in grouped.items():
+                    if db.execute("SELECT 1 FROM ota_report_notices WHERE batch=? AND owner=?", (batch, owner)).fetchone():
+                        already += 1
+                        continue
+                    ticket = uid()
+                    names = ", ".join(devices[:8])
+                    if len(devices) > 8:
+                        names += f" and {len(devices)-8} more"
+                    message = (f"An ASTRA firmware update reported a problem for {names}. "
+                               "Please check the device in Core or contact ASTRA support. "
+                               "This describes a completed update report; the current device state may have changed.")
+                    db.execute("INSERT INTO support VALUES(?,?,?, ?,?,'Sent',?)",
+                               (ticket, owner, "Priority: device update issue", message, now, now))
+                    db.execute("INSERT INTO ticket_meta VALUES(?,?,?,?,0)", (ticket, "Update issue", "", ""))
+                    ticket_event(db, ticket, "Admin", message, "Sent", now)
+                    db.execute("INSERT INTO ota_report_notices VALUES(?,?,?)", (batch, owner, ticket))
+                    sent += 1
+                audit(db, "OTA in-app notices", batch, f"{sent} new · {already} already sent")
+                return dict(sent=sent, already_sent=already, channel="in-app", push_sent=False)
+            if action == "ota_report":
+                batch = identifier(p, "batch")
+                row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
+                if not row:
+                    raise ValueError("No report is available for this batch. Older batches are not tracked.")
+                if row["report"] is None:
+                    return dict(ready=False, batch=batch, deadline=row["deadline"])
+                return dict(ready=True, report=json.loads(row["report"]))
             if action == "history":
                 rows = many(
                     db,
@@ -894,6 +958,11 @@ class Fleet:
         elif kind != "Diagnostics" or target not in ("Standard", "Extended"):
             raise ValueError("Unknown update type or value.")
         batch = uid()
+        if kind == "OTA":
+            seconds = p.get("report_after_seconds", 86400)
+            if type(seconds) is not int or not 3600 <= seconds <= 604800:
+                raise ValueError("Report deadline must be between one hour and seven days.")
+            ota_reports.start_batch(db, batch, target, now, seconds)
         models = set()
         shared = p.get("shared") is True
         verified_common = set()
@@ -941,6 +1010,7 @@ class Fleet:
                 (job_id, batch, device, kind, target, url, digest, now, now),
             )
             if kind == "OTA":
+                ota_reports.add_device(db, job_id, node, now)
                 db.execute(
                     "INSERT INTO ota_transfer(job,size) VALUES(?,?)",
                     (job_id, len(image)),

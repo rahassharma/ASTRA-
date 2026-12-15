@@ -647,6 +647,36 @@ function prepareSharedOTA(fleet, devices) {
       } catch(error) { throw Error(`${error.message} ${staged}/${devices.length} confirmed staged; the last outcome may be unknown. Nothing was queued.`); }
     });
 }
+const reportDeadlineField = `<label>Generate report after all devices finish or after
+  <select name="report_after_seconds"><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400" selected>24 hours</option><option value="259200">3 days</option><option value="604800">7 days</option></select>, whichever comes first.</label>`;
+async function showOtaReport(batch) {
+  openPanel("OTA batch report", "<p>Loading report…</p>");
+  try {
+    const result=await fleetCall("ota_report", {batch});
+    if(!result.ready) return openPanel("Report pending", `<p>Available when all devices reach a final state, or after ${esc(when(result.deadline))}, whichever comes first.</p>`);
+    const r=result.report, counts={};
+    for(const d of r.devices) counts[d.status]=(counts[d.status]||0)+1;
+    const online=stage=>r.devices.filter(d=>d[stage].presence==="Online").length;
+    openPanel("OTA batch report", `<p>Batch ${esc(r.batch)} · ${esc(r.target)} · snapshot ${esc(when(r.finished))} (${esc(r.reason)})</p>
+      <p>Verified online: ${online("before")} before → ${online("after")} after, out of ${r.devices.length}. ${esc(Object.entries(counts).map(([s,n])=>`${s}: ${n}`).join(" · "))}</p>
+      <p>Report history currently uses the server fleet database; on Render Free it can be lost on restart. Separate queue chunks produce separate reports.</p>
+      <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
+      <button id="notify-ota-report" type="button" class="button button--secondary">Notify affected accounts</button><p id="report-error" role="alert"></p>`);
+    $("#notify-ota-report").onclick=()=>fleetForm("Notify affected accounts?", `<p>Send a priority in-app support message to accounts whose devices were marked Failed in this report. Retired or reassigned devices are excluded. Repeating this action will not send duplicates.</p><p><strong>Push delivery is not configured:</strong> this sends in-app messages only.</p>${inputField("confirm","Type SEND to confirm",'pattern="SEND"')}`, "Send in-app messages", async ({confirm})=>{
+      const result=await fleetCall("ota_report_notify",{batch,confirm});
+      setTimeout(()=>openPanel("In-app notifications", `<p>${result.sent} account(s) notified; ${result.already_sent} already notified. Push notifications were not sent.</p>`),0);
+      return {};
+    });
+    $("#download-ota-report").onclick=async()=>{
+      try {
+        const response=await fetch('/api/admin/ota-report-pdf',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Admin-Token':session.getItem(TOKEN_KEY)},body:JSON.stringify({batch})});
+        if(!response.ok) throw Error((await response.json().catch(()=>({}))).error || 'Report download failed.');
+        const url=URL.createObjectURL(await response.blob()), a=document.createElement('a');
+        a.href=url;a.download=`astra-ota-${batch}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      } catch(error) {const el=$("#report-error");if(el)el.textContent=error.message;}
+    };
+  } catch(error) {openPanel("Report unavailable", `<p>${esc(error.message)}</p>`);}
+}
 function reviewSharedOTA({devices,target,digest}) {
   return reviewBatchOTA({devices,target,digest,shared:true});
 }
@@ -657,7 +687,7 @@ function reviewBatchOTA({devices,target,digest,shared}) {
     <p>${devices.length} targets, ${chunks.length} separate batch transaction(s), version ${esc(target)}.</p>
     ${shared ? `<pre>SHA-256\n${esc(digest)}</pre>` : ""}
     <p>Each batch is atomic, but batches are not atomic together. A failure can leave earlier batches queued or the last batch outcome unknown. Inspect update history before retrying.</p>
-    ${inputField("confirm","Type INSTALL to authorize",'pattern="INSTALL"')}
+    ${reportDeadlineField}${inputField("confirm","Type INSTALL to authorize",'pattern="INSTALL"')}
     <p id="shared-queue-state" role="status" aria-live="polite"></p><p class="error" role="alert"></p>
     <button type="button" id="cancel-shared" class="button button--secondary">Cancel</button><button type="submit" class="button button--danger">Queue batches</button></form>`);
   const form=$("#shared-queue-form");
@@ -670,7 +700,7 @@ function reviewBatchOTA({devices,target,digest,shared}) {
       for(const chunk of chunks) {
         if(!form.isConnected || !popup.open) return;
         $("#shared-queue-state").textContent=`Queuing batch ${done+1}/${chunks.length}…`;
-        await fleetCall("update",{kind:"OTA",...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target,confirm:"INSTALL"});
+        await fleetCall("update",{kind:"OTA",...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target,confirm:"INSTALL",report_after_seconds:Number(new FormData(form).get("report_after_seconds"))});
         done++;
       }
       if(form.isConnected && popup.open) openPanel(shared ? "Common rollout queued" : "Rollout queued", `<p>${done} batches queued for ${devices.length} devices. Monitor individual results in Update history.</p>`);
@@ -694,15 +724,16 @@ function reviewOTA({ staged, board }) {
   fleetForm(
     "Queue Wi-Fi installation?",
     info +
-      `<p>The board will download the image on its next eligible poll and restart. Only proceed after bench testing with equipment safely isolated.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
+      `<p>The board will download the image on its next eligible poll and restart. Only proceed after bench testing with equipment safely isolated.</p>${reportDeadlineField}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
     "Queue installation",
-    ({ confirm }) =>
+    ({ confirm, report_after_seconds }) =>
       fleetCall("update", {
         devices: [board.id],
         target: staged.target,
         kind: "OTA",
         confirm,
         digest: staged.digest,
+        report_after_seconds:Number(report_after_seconds),
       }),
     true,
   );
@@ -1353,6 +1384,7 @@ async function loadPlatform() {
           (j.ota_error ? `<br><small>${esc(j.ota_error)}</small>` : ""),
         when(j.updated),
         actionButton("detail", "Details") +
+          (j.kind === "OTA" ? actionButton("ota-report", "Report") : "") +
           (j.kind === "OTA" && j.status === "Failed"
             ? actionButton("retry-ota", "Reattempt")
             : "") +
@@ -1366,6 +1398,7 @@ async function loadPlatform() {
         if (op === "studio") return openOTAStudio(f);
         if (op === "upload-ota") return uploadOTA(f);
         if (op === "devices") return go("devices");
+        if (op === "ota-report") return showOtaReport(j.batch);
         if (op === "retry-ota")
           return fleetForm(
             "Reattempt OTA?",

@@ -3362,6 +3362,25 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"ok": False, "error": "admin session invalid or expired"}).encode('utf-8'))
                 return
 
+            if parsed_path == '/api/admin/ota-report-pdf':
+                try:
+                    result = FLEET.admin({'action': 'ota_report', 'batch': payload.get('batch')})
+                    if not result['ready']:
+                        return self._send_json_error(409, 'Report not ready; waiting for final states or the deadline.')
+                    from ota_report_pdf import render
+                    data = render(result['report'])
+                except (ValueError, TypeError, OverflowError) as error:
+                    return self._send_json_error(400, str(error))
+                except sqlite3.Error:
+                    return self._send_json_error(503, 'Rollout report storage unavailable.')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Disposition', 'attachment; filename="astra-ota-report.pdf"')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if parsed_path == '/api/admin/fleet':
                 return self._fleet_request(parsed_path, payload)
 
