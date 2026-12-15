@@ -10,6 +10,7 @@ from releases import (
     version,
     verify_shared_uno,
     inspect_shared_uno,
+    inspect_wifi_uno,
     stage_release,
     ota_configuration_error,
     ota_key_id,
@@ -28,6 +29,7 @@ from urllib.parse import urlsplit
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wifi_credential_vault(
  device TEXT PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision > 0),nonce BLOB NOT NULL,ciphertext BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS wifi_store_required(device TEXT PRIMARY KEY REFERENCES devices(id));
 CREATE TABLE IF NOT EXISTS device_token_vault(
  device TEXT PRIMARY KEY,nonce BLOB NOT NULL,ciphertext BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS core_sessions(
@@ -939,6 +941,8 @@ class Fleet:
             ).fetchone()
             if not node:
                 raise ValueError("Select an enrolled device.")
+            if db.execute("SELECT 1 FROM wifi_store_required WHERE device=?",(device,)).fetchone() and not inspect_wifi_uno(image):
+                raise ValueError("This board requires firmware supporting its saved Wi-Fi store.")
             is_common = node["model"] == "UNO R4 WiFi" and inspect_shared_uno(image)
             if is_common and not shared:
                 raise ValueError("Common image requires the guarded shared rollout path.")
@@ -1120,6 +1124,8 @@ class Fleet:
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, image = verified_release(device, node["model"], target)
                 check_release_history(db, device, target, digest)
+                if db.execute("SELECT 1 FROM wifi_store_required WHERE device=?",(device,)).fetchone() and not inspect_wifi_uno(image):
+                    raise ValueError(f"{device}: firmware does not support its saved Wi-Fi store.")
                 if "digest" in p and p["digest"] != digest:
                     raise ValueError("Release changed. Review the signed image again.")
                 if node["model"] == "UNO R4 WiFi" and inspect_shared_uno(image) and not shared:
@@ -1403,8 +1409,11 @@ class Fleet:
                 not isinstance(remote.get('credential'),str) or not secrets.compare_digest(remote['credential'],digest) or
                 not isinstance(remote.get('farm'),dict) or remote['farm'].get('id')!=farm or remote.get('model')!='UNO R4 WiFi'):
                 raise ValueError('Device registry is unavailable or assignment changed.')
-        # Recheck local assignment after any network call; never log the settings.
-        with self.connect(False) as db:
+        # Serialize against OTA queueing. A previously offered/received release may
+        # already be on the board, so fail closed until it reaches a terminal state.
+        # Set a conservative permanent compatibility latch before returning bytes:
+        # the board may save them even if the phone loses the response.
+        with self.connect() as db:
             current=db.execute("""SELECT d.credential,d.farm,d.id IN (SELECT device FROM firebase_links) AS firebase
                 FROM devices d JOIN active_farms f ON f.id=d.farm
                 WHERE d.id=? AND d.revoked IS NULL AND d.model='UNO R4 WiFi' AND f.owner=?""",(device,owner)).fetchone()
@@ -1412,7 +1421,11 @@ class Fleet:
                 raise ValueError('Device assignment changed.')
             if not linked and (not current['credential'] or not secrets.compare_digest(current['credential'],digest)):
                 raise ValueError('Device credential is unavailable.')
-            return wifi_provisioning.packet(device,token,p['revision'],p['challenge'],p['ssid'],p['password'])
+            result=wifi_provisioning.packet(device,token,p['revision'],p['challenge'],p['ssid'],p['password'])
+            if db.execute("SELECT 1 FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",(device,)).fetchone():
+                raise ValueError('Wait for the pending firmware update to finish or be safely resolved before changing Wi-Fi.')
+            db.execute("INSERT OR IGNORE INTO wifi_store_required(device) VALUES(?)",(device,))
+            return result
 
     def member(self, owner, p):
         """Owner comes exclusively from the verified Supabase identity, never the payload."""

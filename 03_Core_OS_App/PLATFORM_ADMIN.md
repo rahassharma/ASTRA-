@@ -345,8 +345,10 @@ and the relay is idle it reconnects, then retries credential sync after check-in
 **Do not enable this candidate for a rollout yet.** Automated host tests cannot
 prove the board's hardware RNG, BLE MTU/timing, data-flash write behavior,
 power-loss recovery or data-flash survival across the installed OTA bootloader.
-There is not yet an OTA compatibility gate to stop an older image from ignoring
-these stored settings. The managed builder does not enable the flag by default.
+The server latches a conservative compatibility requirement when it issues a
+Wi-Fi packet and rejects images without the Wi-Fi-store format marker; it also
+refuses to issue a packet while an OTA is pending. The marker is not a code
+attestation and does not prove that OTA preserves flash. The managed builder does not enable the flag by default.
 A successful synthetic compile or simulated torn write is not hardware proof.
 Core reports a missing provisioning characteristic on older firmware. Use only
 synthetic credentials and do not full-flash or deploy based on this candidate.

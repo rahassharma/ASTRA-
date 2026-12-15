@@ -36,6 +36,7 @@ MAX_IMAGE = 8 * 1024 * 1024
 # This marker identifies our experimental format, not firmware attestation.
 # Shared rollout is separately disabled by default and requires live readiness.
 COMMON_UNO_MARKER = b"ASTRA-COMMON-IDENTITY-V1:CORE\0"
+WIFI_UNO_MARKER = b"ASTRA-WIFI-STORE-V1\0"
 UNO_LIMIT = 0x40000 - 0x4000
 # Store only hashes of confirmed common images, never device-specific binaries
 # which may contain credentials. This cache is an optimization, not authority.
@@ -60,7 +61,7 @@ def inspect_shared_uno(content):
         _common_digests.add(digest)
     return result
 
-def _inspect_shared_uno(content):
+def _inspect_shared_uno(content, marker=COMMON_UNO_MARKER):
     if (int.from_bytes(content[:4], 'little') != len(content)-8 or
         int.from_bytes(content[8:12], 'little') != 0x23411002 or
         content[12:19] != bytes(7) or content[19] != 64 or
@@ -88,9 +89,18 @@ def _inspect_shared_uno(content):
     sp=int.from_bytes(raw[:4],'little'); entry=int.from_bytes(raw[4:8],'little')
     if not (0x20000000 < sp <= 0x20008000 and not sp%4 and entry&1 and 0x4001 <= entry < 0x4000+len(raw)):
         raise ValueError("Invalid UNO application vector table.")
-    count=raw.count(COMMON_UNO_MARKER)
-    if count>1: raise ValueError("Invalid repeated common-identity marker.")
+    count=raw.count(marker)
+    if count>1: raise ValueError("Invalid repeated UNO compatibility marker.")
     return count==1
+
+def inspect_wifi_uno(content):
+    """Format hint only; a marker is not proof of firmware behavior."""
+    if not isinstance(content,bytes) or not 20<len(content)<=300000:
+        return False
+    if content[8:12]!=b'\x02\x10\x41\x23':
+        return False
+    return _inspect_shared_uno(content,WIFI_UNO_MARKER)
+
 
 def verify_shared_uno(content):
     if not inspect_shared_uno(content):

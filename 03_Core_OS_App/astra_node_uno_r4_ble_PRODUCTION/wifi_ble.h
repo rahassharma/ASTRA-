@@ -27,6 +27,8 @@ struct EEPROMStorage {
     Record r;memcpy(r.bytes,in,n);EEPROM.put((int)at,r);return true;
   }
 };
+// A compatibility format hint, not proof of behavior or flash survival.
+__attribute__((used)) static const volatile char wifiCompatibilityTag[] = "ASTRA-WIFI-STORE-V1";
 static Record current;
 static uint8_t challenge[12], packet[130], nextChunk=0;
 static size_t used=0;
@@ -39,6 +41,7 @@ static void publish(uint8_t state){
   statusCharacteristic.writeValue(out,sizeof out);
 }
 static bool begin(const char *ssid,const char *pass){
+  if(wifiCompatibilityTag[0]!='A')return false;
   static_assert(FLASH_BLOCK_SIZE==BLOCK,"Unexpected UNO data flash block size");
   EEPROMStorage store;int slot=-1;Result state=load(store,current,slot);
   if(state==Result::EMPTY){
