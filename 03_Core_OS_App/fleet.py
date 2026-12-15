@@ -637,6 +637,7 @@ class Fleet:
             return dict(
                 wifi_sync_enabled=wifi_sync_enabled,
                 managed_builder=builder_enabled,
+                managed_builder_mode='durable' if os.getenv('ASTRA_MANAGED_BUILDER_MODE')=='durable' else 'local',
                 managed_source_digest=MANAGED_BUILDS.source_digest() if builder_enabled else None,
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,
@@ -706,7 +707,6 @@ class Fleet:
             job = identifier(p,"job")
             if action == "build_status": return MANAGED_BUILDS.status(job)
             if action == "build_discard": return MANAGED_BUILDS.discard(job)
-            if not MANAGED_BUILDS.configured(): raise ValueError("Experimental build worker is not configured.")
             return MANAGED_BUILDS.stage(self,job,p.get("signature"))
         if action == "setup_check":
             return self.setup_check(identifier(p, "device"))

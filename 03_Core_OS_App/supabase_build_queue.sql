@@ -1,0 +1,23 @@
+-- Native, private queue for isolated UNO workers. No credentials in queue rows;
+-- completed device-specific images are encrypted before writing to PostgreSQL.
+CREATE SCHEMA IF NOT EXISTS astra_private;
+REVOKE ALL ON SCHEMA astra_private FROM PUBLIC, anon, authenticated, service_role;
+CREATE TABLE IF NOT EXISTS astra_private.uno_build_jobs (
+  id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{32}$'),
+  device text NOT NULL CHECK (device ~ '^[A-Za-z0-9_-]{1,64}$'),
+  target text NOT NULL, source_digest text NOT NULL, revision bigint NOT NULL CHECK (revision > 0),
+  ping_host text, ca_fingerprint text NOT NULL,
+  state text NOT NULL CHECK (state IN ('queued','building','ready','failed','staged','discarded')),
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  attempts integer NOT NULL DEFAULT 0, lease_id text, lease_until timestamptz,
+  digest text, size integer, nonce bytea, image bytea, error text
+);
+CREATE INDEX IF NOT EXISTS uno_build_due ON astra_private.uno_build_jobs(state,created_at);
+CREATE TABLE IF NOT EXISTS astra_private.uno_build_workers (
+  id text PRIMARY KEY, source_digest text NOT NULL, ca_fingerprint text NOT NULL,
+  last_seen timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE astra_private.uno_build_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE astra_private.uno_build_workers ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON astra_private.uno_build_jobs FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON astra_private.uno_build_workers FROM PUBLIC, anon, authenticated, service_role;

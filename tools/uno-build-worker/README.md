@@ -69,3 +69,37 @@ Free generally cannot be assumed to provide Docker. Browser signing and separate
 `INSTALL` remain required. The image must be built again after an approved sketch
 change; the source digest is checked in both backend and container. No hardware
 safety claim follows from compilation.
+
+## Durable worker mode (independently hosted)
+
+This mode provides a native PostgreSQL queue with concurrent `SKIP LOCKED`
+claims, expiring fenced leases and encrypted build output. It does **not**
+provision a cloud host, replace the serialized fleet database, or provide a
+server-side signing key. The Admin browser must still sign each completed digest
+and separately confirm INSTALL. A deployment must first be security-reviewed
+and tested with synthetic identities, including crash/restart and actual board
+OTA/flash retention; do not use an unverified build on a field device.
+
+1. Apply `03_Core_OS_App/supabase_build_queue.sql` on the private fleet database.
+   It creates private tables with RLS and revokes API roles. Use TLS-verified,
+   least-privileged private database connections; do not put credentials in code.
+2. The web process needs `ASTRA_MANAGED_BUILDER=1`,
+   `ASTRA_MANAGED_BUILDER_MODE=durable`, `ASTRA_BUILD_DATABASE_URL`,
+   `ASTRA_FLEET_POSTGRES_URL`, `ASTRA_CREDENTIAL_VAULT_KEY` and
+   `ASTRA_OTA_CA_PEM`, plus the existing signed-release storage and public key.
+   An online compatible worker is required before it advertises build readiness.
+3. A separately hosted always-on Linux machine needs the same repository revision,
+   PostgreSQL URLs, vault key, OTA CA and Firebase configuration (for Firebase
+   devices). Install dependencies, build the network-isolated worker container
+   described above and set `ASTRA_WORKER_IMAGE` to its immutable local image ID.
+   Start `python tools/uno-build-worker/run_durable_worker.py` under a supervisor.
+   Do not put the Docker socket in the web app. Keep credentials in a secret
+   manager and worker access restricted; Docker is not a VM isolation boundary.
+4. More workers can claim different jobs concurrently. They fence stale results
+   after a lease timeout; a killed worker's job may be retried after 20 minutes,
+   up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL
+   until signed/staged or discarded; staging removes its encrypted bytes. The
+   queue contains no plaintext device token, Wi-Fi settings or header.
+5. Back up the vault key securely: losing or changing it makes the encrypted
+   credentials and pending build images unreadable. Database access and backups
+   remain sensitive. Rotate keys only with a verified migration procedure.

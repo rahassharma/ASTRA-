@@ -140,3 +140,6 @@ class ManagedBuilds:
         return result
 
 MANAGED_BUILDS=ManagedBuilds()
+if os.getenv('ASTRA_MANAGED_BUILDER_MODE') == 'durable':
+    from durable_build import DurableBuilds
+    MANAGED_BUILDS=DurableBuilds(MANAGED_BUILDS)
