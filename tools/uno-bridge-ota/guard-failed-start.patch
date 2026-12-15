@@ -1,0 +1,12 @@
+--- a/UNOR4USBBridge/cmds_ota.h
++++ b/UNOR4USBBridge/cmds_ota.h
+@@ -153 +153,3 @@
+-               this->addTask(std::bind(&otaDownloadProgress, this));
++               if (ota_error >= 0) {
++                  this->addTask(std::bind(&otaDownloadProgress, this));
++               }
+@@ -169 +171,3 @@
+-               this->addTask(std::bind(&otaDownloadProgress, this));
++               if (ota_error >= 0) {
++                  this->addTask(std::bind(&otaDownloadProgress, this));
++               }
