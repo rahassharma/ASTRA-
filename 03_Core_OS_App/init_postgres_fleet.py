@@ -1,8 +1,10 @@
 """One-time offline migration into the experimental PostgreSQL fleet store."""
 import argparse
 import os
+import sqlite3
 from pathlib import Path
 from fleet import SCHEMA
+from fleet_migration_preflight import inspect_backup
 from postgres_fleet import initialize
 
 
@@ -21,6 +23,12 @@ def main():
         path = Path(args.import_sqlite).resolve()
         if not path.is_file():
             parser.error('The SQLite fleet file does not exist.')
+        try:
+            result = inspect_backup(path)
+        except (ValueError, OSError, sqlite3.Error):
+            parser.error('Backup preflight failed. Use a verified self-contained offline fleet backup.')
+        if not result['within_image_limit'] or result['foreign_key_errors']:
+            parser.error('Backup preflight found a size or foreign-key blocker. Do not migrate.')
     initialize(url, SCHEMA, path)
     print('Fleet image initialized. No existing PostgreSQL image was overwritten.')
 

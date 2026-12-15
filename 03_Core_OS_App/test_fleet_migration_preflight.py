@@ -1,5 +1,9 @@
 """Offline migration inspection must fail closed and never reveal row contents."""
+import contextlib
+import io
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -35,6 +39,25 @@ class FleetMigrationPreflightTests(unittest.TestCase):
             db.execute('CREATE TABLE unrelated(id INTEGER)')
         with self.assertRaisesRegex(ValueError, 'essential'):
             inspect_backup(other)
+
+    def test_import_cli_refuses_bad_backup_before_database_write(self):
+        import init_postgres_fleet
+        Path(str(self.path) + '-wal').touch()
+        args=['init_postgres_fleet.py','--import-sqlite',str(self.path),'--confirm','STOPPED-ALL-OLD-WRITERS']
+        with patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':'not-used'}), \
+             patch('sys.argv',args), patch.object(init_postgres_fleet,'initialize') as initialize, \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):init_postgres_fleet.main()
+            initialize.assert_not_called()
+
+    def test_import_cli_uses_only_preflighted_backup(self):
+        import init_postgres_fleet
+        args=['init_postgres_fleet.py','--import-sqlite',str(self.path),'--confirm','STOPPED-ALL-OLD-WRITERS']
+        with patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':'not-used'}), \
+             patch('sys.argv',args), patch.object(init_postgres_fleet,'initialize') as initialize, \
+             contextlib.redirect_stdout(io.StringIO()):
+            init_postgres_fleet.main()
+            initialize.assert_called_once_with('not-used',init_postgres_fleet.SCHEMA,self.path)
 
     def test_reports_foreign_key_errors(self):
         with sqlite3.connect(self.path) as db:

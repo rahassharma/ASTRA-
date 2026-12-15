@@ -40,7 +40,10 @@ and may stop without warning; use synthetic credentials until a security review.
    SQLite integrity, selected counts, FK errors and the current image size limit;
    it outputs counts only. It cannot prove completeness, decryptability, WAL
    inclusion, business consistency, scalability or restore success. Keep even
-   aggregate output private if fleet counts are sensitive.
+   aggregate output private if fleet counts are sensitive. The import CLI also
+   invokes this preflight and refuses backups with sidecars, foreign-key errors,
+   a failed integrity check, or a size beyond the limit. This check is not a
+   substitute for stopping writers or verifying backup completeness.
 5. Verify the target image is uninitialized and back up the target database.
    Import is insert-only, but don't use a production target for rehearsal. Check
    the database role is least privileged and uses verified TLS. Server and
