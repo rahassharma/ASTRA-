@@ -13,7 +13,12 @@ SKETCH = next(ROOT.glob("astra_node_uno*/*.ino"))
 class UnoRecoveryTests(unittest.TestCase):
     def test_kit_matches_source(self):
         with zipfile.ZipFile(ROOT.parent / "ASTRA-UNO-R4-Setup.zip") as kit:
-            self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), SKETCH.read_bytes())
+            sketch = SKETCH.read_bytes()
+            self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), sketch)
+            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.0"', sketch)
+            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.0"', kit.read(
+                'astra_node_uno_r4_ble_PRODUCTION/arduino_secrets.h'))
+            self.assertIn(b'value="3.0.0"', kit.read('Setup.html'))
 
     def test_firebase_ping_does_not_hide_a_failed_core_poll(self):
         sketch = SKETCH.read_text()

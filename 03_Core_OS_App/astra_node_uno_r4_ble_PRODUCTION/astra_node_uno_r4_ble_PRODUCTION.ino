@@ -1,6 +1,6 @@
 /*
  * =================================================================================
- * ASTRA Node v2.0 — Arduino UNO R4 Wi-Fi + BLE (PRODUCTION - LIVE FEED)
+ * ASTRA Node v3.0 — Arduino UNO R4 Wi-Fi + BLE (PRODUCTION - LIVE FEED)
  * =================================================================================
  * LIVE BLE STREAMING VERSION
  *
@@ -670,7 +670,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.13"
+#define ASTRA_FIRMWARE_VERSION "3.0.0"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific

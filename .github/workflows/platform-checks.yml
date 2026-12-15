@@ -79,3 +79,6 @@ jobs:
           sed -i '/#define ASTRA_ENABLE_OTA/d' astra_node*/arduino_secrets.h
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
           build --fqbn esp32:esp32:esp32 astra_node
+          sed -i '/#define ASTRA_FIREBASE_PING_HOST/d' astra_node*/arduino_secrets.h
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn esp32:esp32:esp32 astra_node

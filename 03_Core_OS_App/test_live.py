@@ -57,6 +57,45 @@ class LiveTests(unittest.TestCase):
         self.alice = {"Authorization": "Bearer alice"}
         self.bob = {"Authorization": "Bearer bob"}
 
+    def test_parallel_downloads_consume_ticket_at_most_once(self):
+        ticket = self.offer()
+        barrier = threading.Barrier(8)
+        results = []
+        errors = []
+
+        def request():
+            try:
+                conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+                barrier.wait(timeout=5)
+                conn.request('GET', '/r/' + ticket)
+                response = conn.getresponse()
+                results.append((response.status, response.read()))
+                conn.close()
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=request) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        self.assertFalse(errors, errors)
+        self.assertEqual(len(results), 8)
+        self.assertEqual(sorted(status for status, body in results), [200] + [404] * 7)
+        self.assertEqual(next(body for status, body in results if status == 200), self.image.read_bytes())
+        self.assertEqual(self.fleet.snapshot()['jobs'][0]['status'], 'Received')
+
+    def test_existing_database_restart_does_not_reoffer(self):
+        ticket = self.offer()
+        old_job = self.fleet.snapshot()['jobs'][0]['id']
+        restarted = Fleet(Path(self.root) / 'fleet.db')
+        with patch.object(api, 'FLEET', restarted):
+            self.assertEqual(self.post('fleet/check-in', self.check, self.device), {})
+            self.assertEqual(self.download(ticket, 200), self.image.read_bytes())
+            self.assertEqual(self.post('fleet/check-in', self.check, self.device), {})
+            self.assertEqual(restarted.snapshot()['jobs'][0]['id'], old_job)
+            self.assertEqual(restarted.snapshot()['jobs'][0]['status'], 'Received')
+
     def test_short_ota_route_uses_same_one_time_grant(self):
         # The standard fixture creates an authorized release through its helper.
         ticket = self.offer()
