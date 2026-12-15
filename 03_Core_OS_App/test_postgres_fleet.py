@@ -79,6 +79,28 @@ class PostgresFleetTests(unittest.TestCase):
         with self.fleet.connect(False) as db:
             self.assertEqual(db.execute("SELECT updated FROM farms WHERE owner='alice'").fetchone()[0],before+32)
 
+    def test_reader_does_not_wait_for_inflight_writer_and_sees_committed_data(self):
+        self.fleet.member('alice', {'action':'sync','name':'Before'})
+        entered=threading.Event();release=threading.Event();errors=[]
+        def writer():
+            try:
+                with Fleet().connect() as db:
+                    db.execute("UPDATE farms SET name='After' WHERE owner='alice'")
+                    entered.set()
+                    if not release.wait(10):raise AssertionError('writer timed out')
+            except Exception as exc:errors.append(exc)
+        t=threading.Thread(target=writer);t.start()
+        try:
+            self.assertTrue(entered.wait(10))
+            # PostgreSQL MVCC returns the last committed image, not uncommitted data.
+            with Fleet().connect(False) as db:
+                self.assertEqual(db.execute("SELECT name FROM farms WHERE owner='alice'").fetchone()[0],'Before')
+        finally:
+            release.set();t.join(15)
+        self.assertFalse(t.is_alive());self.assertFalse(errors)
+        with Fleet().connect(False) as db:
+            self.assertEqual(db.execute("SELECT name FROM farms WHERE owner='alice'").fetchone()[0],'After')
+
     def test_empty_or_unavailable_never_falls_back_to_local(self):
         with self.connect(TEST_URL) as pg:
             pg.execute('DELETE FROM astra_private.fleet_image')

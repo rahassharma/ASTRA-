@@ -21,7 +21,7 @@ def open_postgres(url):
 
 @contextmanager
 def transaction(url, schema, freeze_due, write=True, connector=open_postgres):
-    """Lock the authoritative image until both SQLite and PostgreSQL commit.
+    """Serialize writers; readers use the latest committed image without a lock.
 
     Failed/unavailable PostgreSQL transactions never fall back to local storage.
     Application exceptions remain intact; database connection errors are exposed
@@ -37,7 +37,8 @@ def transaction(url, schema, freeze_due, write=True, connector=open_postgres):
             cursor = pg.cursor()
             cursor.execute("SET LOCAL lock_timeout = '20s'")
             cursor.execute("SET LOCAL statement_timeout = '60s'")
-            cursor.execute("SELECT image FROM astra_private.fleet_image WHERE singleton = true FOR UPDATE")
+            query = "SELECT image FROM astra_private.fleet_image WHERE singleton = true"
+            cursor.execute(query + (" FOR UPDATE" if write else ""))
             row = cursor.fetchone()
         except Exception:
             raise sqlite3.OperationalError('Fleet database unavailable.') from None

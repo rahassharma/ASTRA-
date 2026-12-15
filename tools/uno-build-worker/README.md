@@ -22,7 +22,7 @@ can execute code at build time; an internet-facing build service needs a separat
 sandbox, limited resources, pinned toolchain/libraries, no ambient cloud keys or
 network access, authenticated jobs and secure artifact transfer. The primitive alone provides none of those controls; the optional container
 adapter below adds some isolation. The Admin flow integrates this primitive with
-the vault, browser signing and staging, but it is not a durable job queue. It does not
+the vault, browser signing and staging. Durable queue mode is described below. It does not
 recover original tokens from hashes, persist credentials, or prove BLE changes
 survive OTA. Builds still hard-code the supplied Wi-Fi credentials, and require
 an explicit reconciliation strategy before any real use.
@@ -63,8 +63,8 @@ logs are suppressed. The BIN still contains credentials and must be protected.
 Docker isolation is **not** equivalent to a VM, and the host, daemon, backend,
 image and toolchain remain trusted. Rootless/user-namespaced Docker, a dedicated
 host, encrypted swap, patched kernel and restricted daemon access are strongly
-recommended. This prototype launches a local Docker daemon; it is not a
-separate hosted queue, multi-worker scheduler, or durable job service. Render
+recommended. This container mode uses a local Docker daemon; the independently hosted durable
+queue mode below is separate and must be configured explicitly. Render
 Free generally cannot be assumed to provide Docker. Browser signing and separate
 `INSTALL` remain required. The image must be built again after an approved sketch
 change; the source digest is checked in both backend and container. No hardware

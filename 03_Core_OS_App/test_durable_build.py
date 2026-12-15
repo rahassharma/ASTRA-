@@ -85,21 +85,23 @@ class DurableQueueTests(unittest.TestCase):
         self.assertEqual(len(self.q.recent()),5)
 
     def test_batch_review_rechecks_before_all_or_nothing_enqueue(self):
-        import test_managed_build
-        fixture=test_managed_build.ManagedBuildTests(methodName='runTest')
-        fixture.setUp();self.addCleanup(fixture.doCleanups)
-        manager=durable.DurableBuilds(fixture.manager,self.q)
-        manager.configured=lambda: True
-        source=manager.source_digest()
-        review=manager.preview(fixture.fx.fleet,['node'],'3.0.5',source)['devices'][0]
-        entry=dict(device='node',revision=review['revision'],ping_host=review['ping_host'],ca_fingerprint=review['ca_fingerprint'])
+        from contextlib import contextmanager
+        class Fleet:
+            @contextmanager
+            def managed_build_reader(self,target):
+                yield lambda device: {'revision':1,'ping_host':None}
+        fleet=Fleet()
+        manager=durable.DurableBuilds(None,self.q)
+        manager.validate_request=lambda target,source: (None,self.ca)
+        source=self.source
+        entry=dict(device='node',revision=1,ping_host=None,ca_fingerprint=self.ca)
         with self.assertRaisesRegex(ValueError,'distinct'):
-            manager.start_batch(fixture.fx.fleet,'3.0.5',source,[entry,entry])
+            manager.start_batch(fleet,'3.0.5',source,[entry,entry])
         self.assertEqual(self.q.recent(),[])
         with self.assertRaisesRegex(ValueError,'changed'):
-            manager.start_batch(fixture.fx.fleet,'3.0.5',source,[dict(entry,revision=999)])
+            manager.start_batch(fleet,'3.0.5',source,[dict(entry,revision=999)])
         self.assertEqual(self.q.recent(),[])
-        result=manager.start_batch(fixture.fx.fleet,'3.0.5',source,[entry])
+        result=manager.start_batch(fleet,'3.0.5',source,[entry])
         self.assertEqual(result['jobs'][0]['device'],'node')
         self.assertEqual(len(self.q.recent()),1)
 
