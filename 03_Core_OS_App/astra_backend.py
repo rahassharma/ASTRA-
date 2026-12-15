@@ -2941,6 +2941,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/admin/panel.css': 'text/css', '/admin/panel.js': 'text/javascript',
             '/admin/tokens.css': 'text/css',
             '/admin/components.css': 'text/css', '/admin/fleet.js': 'text/javascript',
+            '/admin/ota.js': 'text/javascript',
             '/admin/ota-studio.html': 'text/html; charset=utf-8',
         }
         if path in admin_assets:

@@ -209,6 +209,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       if (!form.isConnected || !popup.open) return;
       popup.close();
       if (result?.staged) return reviewOTA(result);
+      if (result?.bulkStaged) return reviewBulkOTA(result);
       if (result?.credential) {
         const search = $("#tab-devices input[type=search]"),
           status = $("#tab-devices select");
@@ -420,88 +421,118 @@ function openOTAStudio(fleet) {
 
 function uploadOTA(fleet, selected) {
   const devices = fleet.devices.filter((d) => !d.revoked);
-  if (!devices.length)
-    return openPanel(
-      "Upload signed OTA",
-      "<p>Enroll a device first. Each release is signed for one device.</p>",
-    );
+  if (!devices.length) return openPanel("Prepare OTA", "<p>Enroll a device first.</p>");
   const enabled = !preview && fleet.ota_ready;
-  fleetForm(
-    "Upload signed OTA",
-    `${enabled ? "" : `<div class="notice notice--warning">${preview ? "Preview only. Uploads are disabled." : "Uploads disabled. " + esc(fleet.ota_error || "Configure private OTA storage and a verification key.")}</div>`}
-  ${choices(
-    "device",
-    "Target device",
-    devices.map((d) => [
-      d.id,
-      `${d.id} · ${d.model} · ${d.firmware || "Unknown version"}`,
-    ]),
-  )}
-  ${fleet.ota_key_id ? `<p>Server key ID: <code>${esc(fleet.ota_key_id)}</code> · Must match OTA Studio.</p>` : ""}
-  <p id="ota-state" role="status"></p>
-  ${inputField("target", "Version compiled into the image", 'maxlength="32" placeholder="2.0.1"')}
-  ${inputField("image", "Firmware image · max 8 MiB", 'type="file" accept=".ota,.bin"')}
-  ${inputField("signature", "Firmware signature · .ota.sig or .bin.sig", 'type="file" accept=".sig"')}
-  <p>Use the UNO R4 .ota package or ESP32 application .bin, not source code. Save both files from the same Signed release in OTA Studio. Do not use public-key.sig. Never upload a signing key. Uploading alone does not restart the board.</p>`,
-    "Upload & verify",
-    async ({ device, target, image, signature }) => {
+  fleetForm("Prepare OTA update", `
+    ${enabled ? "" : `<div class="notice notice--warning">${esc(fleet.ota_error || "OTA storage unavailable.")}</div>`}
+    ${choices("device", "Target device", devices.map(d => [d.id, `${d.id} · ${d.model} · ${d.firmware || "Unknown version"}`]))}
+    ${inputField("target", "Version compiled into this image", 'maxlength="32" placeholder="3.0.5" required')}
+    ${inputField("image", "Firmware application (.bin or .ota)", 'type="file" accept=".bin,.ota" required')}
+    <label>Signing key PEM (required once on this browser)<input name="pem" type="file" accept=".pem"></label>
+    <button type="button" id="forget-ota-key" class="button button--secondary">Forget saved key</button>
+    <p>Signing key ID: <code>${esc(fleet.ota_key_id || "not configured")}</code>. The key is stored as a non-extractable browser key on this browser and origin. Keep a secure backup; clearing browser data removes it. Any script running in this Admin origin could use it.</p>
+    <label><input name="identity" type="checkbox" required> I confirm this image was built with the selected device’s own ID and token. A signature cannot verify this.</label>
+    <p>Admin converts, signs and stages locally and shows installation review. No board is updated until INSTALL is confirmed. Common-image bulk updates are not yet safe for existing device-specific builds.</p>
+    <p id="ota-state" role="status" aria-live="polite"></p>`,
+    "Prepare &amp; upload", async ({device, target, image, pem, identity}) => {
       if (!enabled) throw Error("OTA storage unavailable.");
-      const board = devices.find((d) => d.id === device);
-      const ext = board.model === "ESP32" ? ".bin" : ".ota";
-      if (
-        !image.name.toLowerCase().endsWith(ext) ||
-        !image.size ||
-        image.size > 8388608
-      )
-        throw Error(`Select a ${ext} image up to 8 MiB.`);
-      if (
-        signature.size !== 64 ||
-        !signature.name.toLowerCase().endsWith(".sig")
-      )
-        throw Error("Select the matching 64-byte .sig file.");
-      if (/^public-key(?: \(\d+\))?\.sig$/i.test(signature.name))
-        throw Error(
-          "public-key.sig is not a firmware signature. Select the .ota.sig or .bin.sig from Signed release.",
-        );
-      const hex = Array.from(
-        new Uint8Array(await signature.arrayBuffer()),
-        (b) => b.toString(16).padStart(2, "0"),
-      ).join("");
+      const board = devices.find(d => d.id === device);
+      if (!board || !identity) throw Error("Choose a device and confirm its embedded identity.");
+      if (!image || !image.size || image.size > 8388608) throw Error("Select a valid application image up to 8 MiB.");
+      const status = $("#ota-state"), activeForm = $("#fleet-form");
+      const show = async (text) => { if (status) status.textContent = text; await new Promise(r => setTimeout(r, 0)); };
+      await show("Checking signing key…");
+      const key = pem && pem.size ? await AstraOta.importPem(pem, fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      await show("Validating and packaging firmware…");
+      const bytes = new Uint8Array(await image.arrayBuffer());
+      const packaged = AstraOta.packageImage(board.model, image.name, bytes);
+      if (board.model === "UNO R4 WiFi") AstraOta.checkEmbeddedUnoId(image.name, bytes, device);
+      await show("Signing and verifying locally…");
+      const signed = await AstraOta.sign(key, device, board.model, target, packaged);
+      await show("Uploading and verifying staged release…");
+      if (!activeForm.isConnected || !popup.open) throw Error("Preparation cancelled before upload.");
       const response = await fetch("/api/admin/ota-upload", {
-        method: "POST",
-        redirect: "error",
-        headers: {
-          "X-Admin-Token": session.getItem(TOKEN_KEY),
-          "X-Device-ID": device,
-          "X-Firmware-Version": target,
-          "X-Release-Signature": hex,
-          "Content-Type": "application/octet-stream",
-        },
-        body: image,
+        method:"POST", redirect:"error", headers: {
+          "X-Admin-Token":session.getItem(TOKEN_KEY), "X-Device-ID":device,
+          "X-Firmware-Version":target, "X-Release-Signature":AstraOta.hex(signed.signature),
+          "Content-Type":"application/octet-stream"
+        }, body:packaged,
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.digest)
-        throw Error(result.error || `Upload failed (${response.status}).`);
-      return { staged: result, board };
-    },
-  );
+      if (!response.ok || !result.digest) throw Error(result.error || `Upload failed (${response.status}).`);
+      if (result.digest !== signed.digest) throw Error("Server digest differs; do not install this release.");
+      return {staged:result, board};
+    });
   const form = $("#fleet-form");
-  const picker = form.elements.device;
-  if (selected) picker.value = selected.id;
-  picker.onchange = () => {
-    const d = devices.find((d) => d.id === picker.value);
-    form.elements.image.value = form.elements.signature.value = "";
-    form.elements.image.accept = !d
-      ? ".ota,.bin"
-      : d.model === "ESP32"
-        ? ".bin"
-        : ".ota";
-    $("#ota-state").textContent = d
-      ? `OTA: ${otaStatus(d)}. ${d.vitals?.ota ? "" : "A full report advertising OTA is required before queuing; verify the running firmware before USB setup."}`
-      : "";
+  if (selected) form.elements.device.value = selected.id;
+  form.querySelector("#forget-ota-key").onclick = async () => {
+    try { await AstraOta.forgetKey(); $("#ota-state").textContent = "Saved signing key removed from this browser."; }
+    catch (error) { $("#ota-state").textContent = error.message; }
   };
-  picker.onchange();
   form.querySelector("[type=submit]").disabled = !enabled;
+}
+
+// Existing firmware contains per-device credentials. Batch staging accepts one
+// explicitly named, independently built image per selected UNO; never clones one.
+function prepareBulkOTA(fleet, devices) {
+  if (preview || !fleet.ota_ready) return openPanel("Prepare batch", "<p>Private OTA storage and the verification key must be configured.</p>");
+  if (!devices.length || devices.some(d => d.model !== "UNO R4 WiFi"))
+    return openPanel("Prepare batch", "<p>This batch preparer currently accepts UNO R4 WiFi boards only.</p>");
+  fleetForm("Prepare device-specific batch", `
+    <p>${devices.length} selected. Select exactly one application per device, named <code>DEVICE-ID.bin</code> or <code>DEVICE-ID.ota</code>. Every file must be built with that board’s own credentials; naming a file does not change them.</p>
+    <details><summary>Selected devices</summary>${devices.map(d => esc(d.id)).join(", ")}</details>
+    ${inputField("target", "Version compiled into every image", 'maxlength="32" placeholder="3.0.5"')}
+    <label>Device-specific firmware files<input name="images" type="file" accept=".bin,.ota" multiple required></label>
+    <label>Signing PEM (only if not already saved on this browser)<input name="pem" type="file" accept=".pem"></label>
+    <label><input name="identity" type="checkbox" required> I confirm each build contains the corresponding device’s own ID and token. Filename and ID checks cannot verify tokens.</label>
+    <p>Key ID <code>${esc(fleet.ota_key_id || "not configured")}</code>. The key stays on this browser and origin; keep a secure backup. Clearing browser data removes it. Any script running in this Admin origin could use it.</p>
+    <p>Images are staged one at a time. If staging fails, earlier stages remain, but nothing is queued. Review and confirm INSTALL separately.</p>
+    <p id="bulk-ota-state" role="status" aria-live="polite"></p>`, "Prepare batch", async (params) => {
+      const form = $("#fleet-form"), status = $("#bulk-ota-state");
+      const files = [...form.elements.images.files];
+      if (!params.identity || files.length !== devices.length) throw Error(`Select exactly ${devices.length} matching files and confirm the credentials.`);
+      const byId = new Map();
+      for (const file of files) {
+        const match = /^([A-Za-z0-9_-]{1,64})\.(bin|ota)$/i.exec(file.name);
+        if (!match || byId.has(match[1]) || !devices.some(d => d.id === match[1]))
+          throw Error(`Unrecognized or duplicate filename: ${file.name}. Use the exact device ID.`);
+        if (!file.size || file.size > 300000) throw Error(`Invalid image size: ${file.name}.`);
+        byId.set(match[1], file);
+      }
+      const show = async text => { if (status) status.textContent = text; await new Promise(r => setTimeout(r,0)); };
+      await show("Checking signing key…");
+      const key = params.pem && params.pem.size ? await AstraOta.importPem(params.pem, fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      let staged = 0;
+      try {
+        // Validate all images and signatures before sending the first one.
+        const prepared = [];
+        for (const d of devices) {
+          await show(`Validating ${prepared.length + 1}/${devices.length}: ${d.id}…`);
+          const file = byId.get(d.id), raw = new Uint8Array(await file.arrayBuffer());
+          const image = AstraOta.packageImage(d.model, file.name, raw);
+          AstraOta.checkEmbeddedUnoId(file.name, raw, d.id);
+          const sig = await AstraOta.sign(key, d.id, d.model, params.target, image);
+          prepared.push({d, image, sig});
+        }
+        for (const item of prepared) {
+          await show(`Staging ${staged + 1}/${devices.length}: ${item.d.id}…`);
+          if (!form.isConnected || !popup.open) throw Error("Cancelled before the next upload.");
+          const response = await fetch("/api/admin/ota-upload", {method:"POST", redirect:"error", headers:{
+            "X-Admin-Token":session.getItem(TOKEN_KEY), "X-Device-ID":item.d.id,
+            "X-Firmware-Version":params.target, "X-Release-Signature":AstraOta.hex(item.sig.signature),
+            "Content-Type":"application/octet-stream"
+          }, body:item.image});
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok || result.digest !== item.sig.digest) throw Error(result.error || `Upload failed or digest mismatch (${response.status}).`);
+          staged++;
+        }
+        return {bulkStaged:true, devices, target:params.target};
+      } catch (error) { throw Error(`${error.message} ${staged} of ${devices.length} confirmed staged; the last upload may have an unknown outcome. Nothing was queued.`); }
+    });
+}
+function reviewBulkOTA({devices, target}) {
+  fleetForm("Queue batch installation?", `<p>${devices.length} separate releases staged for version ${esc(target)}. Each board will restart after download.</p><details><summary>Review targets</summary>${devices.map(d => esc(d.id)).join(", ")}</details><p>Confirm each image was built with the correct credentials and tested. The server rejects the batch if a target is ineligible or has a pending job.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
+    "Queue installation", ({confirm}) => fleetCall("update", {kind:"OTA", devices:devices.map(d=>d.id), target, confirm}), true);
 }
 
 function reviewOTA({ staged, board }) {
@@ -536,14 +567,15 @@ function rollout(devices) {
   fleetForm(
     "Push update",
     `<p>${devices.length} selected · ${[...new Set(devices.map((d) => esc(d.model)))].join(", ")}</p><details><summary>Review targets</summary>${devices.map((d) => esc(d.id)).join(", ")}</details>
- <label>Update type<select name="kind">${firebase ? "" : '<option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option>'}<option value="OTA">Signed OTA · install</option></select></label><div id="update-fields"></div>
+ <label>Update type<select name="kind">${firebase ? "" : '<option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option>'}<option value="OTA">Signed OTA · install</option><option value="Restore">Restore known-good · new version</option></select></label><div id="update-fields"></div>
  <p>Offline devices receive the update on their next check-in. A batch is rejected if any target has a pending update.</p>`,
     "Queue update",
-    (p) => fleetCall("update", { ...p, devices: devices.map((d) => d.id) }),
+    (p) => fleetCall("update", { ...p, kind: p.kind === "Restore" ? "OTA" : p.kind, devices: devices.map((d) => d.id) }),
   );
   const type = $("#fleet-form select");
   type.onchange = () => {
-    const blocked = type.value === "OTA" && unsupported.length;
+    const isOta = type.value === "OTA" || type.value === "Restore";
+    const blocked = isOta && unsupported.length;
     $("#fleet-form [type=submit]").disabled = !!blocked;
     if (blocked) {
       $("#update-fields").innerHTML =
@@ -551,11 +583,24 @@ function rollout(devices) {
       return;
     }
     $("#update-fields").innerHTML =
-      type.value === "OTA"
-        ? `<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release (Updates → Upload OTA). Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
+      isOta
+        ? `${type.value === "Restore" ? '<div class="notice notice--warning">Restore requires a known-good source revision rebuilt with a NEWER version and the correct identity for each board. This is not a direct downgrade. Stage each board’s image before queuing.</div>' : ''}<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release. Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div><button type="button" id="prepare-ota" class="button button--secondary">${devices.length === 1 ? "Prepare from firmware" : "Prepare device-specific batch"}</button>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
         : type.value === "Diagnostics"
           ? `<label>Reporting level<select name="target"><option>Extended</option><option>Standard</option></select></label><p>Extended adds buffer counts on UNO or free heap on ESP32. This does not change pump control.</p>`
           : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`;
+    const prepare = $("#prepare-ota");
+    if (prepare) prepare.onclick = async () => {
+      prepare.disabled = true;
+      try {
+        const fleet = await fleetCall("snapshot", {});
+        if (prepare.isConnected && popup.open) {
+          if (devices.length === 1) uploadOTA(fleet, devices[0]);
+          else prepareBulkOTA(fleet, devices);
+        }
+      } catch (e) {
+        if (prepare.isConnected) { $("#fleet-form .error").textContent = e.message; prepare.disabled = false; }
+      }
+    };
   };
   type.onchange();
 }
@@ -1115,8 +1160,7 @@ async function loadPlatform() {
       description:
         "OTA: Queued waits for a Wi-Fi poll. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
       tools:
-        actionButton("studio", "OTA Studio", "primary") +
-        actionButton("upload-ota", "Upload OTA") +
+        actionButton("upload-ota", "Prepare OTA", "primary") +
         actionButton("devices", "Select devices"),
       columns: [
         "Device",

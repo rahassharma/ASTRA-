@@ -156,3 +156,32 @@ separate `INSTALL` confirmation is still required before a board can install.
 The device ID, board and compiled version must match the actual image. This
 studio does not compile `.ino`, `.h`, or project ZIP files. Arduino IDE or an
 independently secured build environment is still needed for compilation.
+
+
+### Integrated Admin OTA preparation
+
+In **Devices → Push update**, choose **Signed OTA → Prepare from firmware**,
+or use **Updates → Prepare OTA**. For UNO select the exported application BIN
+without bootloader (or an existing OTA), the board and the exact compiled version.
+Admin packages, signs and stages in the browser, then requires a separate INSTALL
+confirmation. First import the Ed25519 PKCS#8 PEM matching the deployed public key.
+It is saved as a non-extractable browser key for this browser and origin, not on
+Render. Clearing browser data loses it; keep a secure backup. Any script executing
+in the Admin origin may use the key. Use **Forget saved key** to remove it.
+
+For a selected batch, **Prepare device-specific batch** accepts one file per UNO,
+named with the exact device ID (`DEVICE-ID.bin` or `DEVICE-ID.ota`), all compiled
+at the same target version. It checks that each image contains its ID and signs
+and stages them individually, then offers an explicit batch INSTALL confirmation.
+The ID-string check is only a mistake detector: it cannot prove which token or
+version is embedded, or establish firmware authenticity. Confirm each build's
+credentials; never use one board's image on another. Earlier stages remain if
+an upload fails, and a failed response can leave the last stage's outcome unknown;
+no jobs are queued until confirmation. Common-image rollout requires a separate
+identity migration and is not supported by these device-specific builds.
+
+**Restore known-good** is a roll-forward, not a downgrade: rebuild the known-good
+source at a version newer than each selected board's running version, using each
+board's own credentials; stage those builds, then confirm installation. Existing
+anti-rollback and signature checks remain in force. No automatic device-side
+rollback is assumed if a board fails to boot. Test the restore before deployment.
