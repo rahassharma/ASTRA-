@@ -26,6 +26,7 @@ import struct
 import asyncio
 import hmac
 import secrets
+print("[ASTRA] Loading runtime dependencies...", flush=True)
 import ml_engine
 import sqlite3
 import hashlib
@@ -2455,6 +2456,10 @@ def _supabase_admin_request(method, path, body=None):
 
 
 FLEET = Fleet(cloud=configured_fleet())
+# Tests and embedded handlers can use the API without run_server(). The real
+# server clears this before binding and sets it only after initial recovery.
+_STARTUP_READY = threading.Event()
+_STARTUP_READY.set()
 CONNECTIVITY = Connectivity(FIREBASE_DECISIONS_URL.rsplit('/', 1)[0])
 
 
@@ -2914,6 +2919,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if not _STARTUP_READY.is_set() and parsed.path not in ('/', '/index.html', '/api/status', '/api/v1/system/status'):
+            return self._send_json_error(503, 'Server starting; fleet recovery is not complete. Retry shortly.')
         if parsed.path.startswith(('/api/fleet/release/', '/r/')):
             # Both routes share the same single-use grant. Never log either path.
             prefix = '/r/' if parsed.path.startswith('/r/') else '/api/fleet/release/'
@@ -3081,7 +3088,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             res = {
                 "system": "ASTRA Master Computational Engine",
                 "version": "4.0.0-PROD",
-                "status": "ONLINE",
+                "status": "ONLINE" if _STARTUP_READY.is_set() else "STARTING",
                 "modules_active": 8,
                 "languages_supported": len(SCHEDULED_LANGUAGES_MASTER),
                 "mandi_api_configured": bool(DATAGOV_API_KEY and DATAGOV_API_KEY != 'YOUR_API_KEY_HERE'),
@@ -3264,6 +3271,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global ACTIVE_SESSION
+        if not _STARTUP_READY.is_set():
+            return self._send_json_error(503, 'Server starting; fleet recovery is not complete. Retry shortly.')
         try:
             content_length = int(self.headers.get('Content-Length', 0))
         except ValueError:
@@ -4047,54 +4056,54 @@ def _scheduled_imd_refresh(interval_seconds=43200):
         _refresh_imd_data_background()
         time.sleep(interval_seconds)
 
-def run_server(start_port=8000):
-    # Recover any in-progress multi-day soil analysis session from disk (crash/restart survival)
-    _resume_active_session_from_disk()
-    if FLEET.cloud:
-        # Rehydrate credentials before the first Core device check-in, even without an admin login.
-        FLEET.cloud.refresh(FLEET)
+def _preload_models():
+    print("[ASTRA] Preloading ML models in the background...", flush=True)
+    try:
+        ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
+        ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, {})
+        print("[ASTRA] Models preloaded.", flush=True)
+    except Exception as e:
+        print(f"[ASTRA] Warning: model preload failed: {e}", flush=True)
 
+
+def _initialize_server():
+    # Preserve the original recovery-before-fleet-requests guarantee while
+    # allowing the health endpoint to respond during a slow Firebase sync.
+    try:
+        print("[ASTRA] Recovering local sessions and fleet...", flush=True)
+        _resume_active_session_from_disk()
+        print("[ASTRA] Local session recovery finished.", flush=True)
+        if FLEET.cloud:
+            print("[ASTRA] Synchronizing fleet registry...", flush=True)
+            FLEET.cloud.refresh(FLEET)
+            state = getattr(FLEET.cloud, 'status', {}).get('state', 'unknown')
+            print(f"[ASTRA] Initial fleet synchronization finished: {state}.", flush=True)
+        _STARTUP_READY.set()
+        print("[ASTRA] Initial recovery complete; accepting requests.", flush=True)
+    except Exception as e:
+        # Unexpected startup errors must not accept requests against partial state.
+        print(f"[ASTRA] Initial recovery failed; requests remain unavailable: {type(e).__name__}", flush=True)
+        return
     if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
         threading.Thread(target=_workflow_loop, daemon=True).start()
-    # Start 12-hour IMD auto-refresh loop
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()
-
-    # Start the watering decision engine's background ticker (resolves WAIT_RECHECK /
-    # ASK_FARMER deadlines in real time even without HTTP traffic).
     threading.Thread(target=_watering_engine_background_ticker, daemon=True).start()
-
-    # Start the BLE background loop: scans for / connects to the real ASTRA Arduino
-    # node and, once connected, feeds live telemetry + the 30-min soil-profiling
-    # sampler. Degrades gracefully (connected=False, honest last_error) with no hardware.
     threading.Thread(target=_ble_manager_background_loop, daemon=True).start()
+    # Training may take many minutes on small hosts. Existing ML endpoints can
+    # still load/train on demand; optional warm-up never blocks server startup.
+    if os.environ.get('ASTRA_PRELOAD_MODELS', '0') == '1':
+        threading.Thread(target=_preload_models, daemon=True).start()
 
-    print("[ASTRA] Preloading ML Models from disk. This may take a moment...")
-    try:
-        # Load yield predictors and price forecasters on boot to prevent lazy-load lag on the first API request.
-        ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
-        # Empty dict for live mandi prices since it's just initializing the cache for prices right now
-        ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, {})
-        print("[ASTRA] Models successfully preloaded.")
-    except Exception as e:
-        print(f"[ASTRA] Warning: Error preloading ML models: {e}")
 
-    for port in [start_port, 8001, 8002, 8080]:
-        try:
-            server_address = ('', port)
-            httpd = ReusableHTTPServer(server_address, MasterASTRABackendHandler)
-            print("=================================================================")
-            print(f" Starting ASTRA Master Analytical Engine on http://localhost:{port}")
-            print(f" Modules 1-8 Active | 22 Scheduled Indian Languages Ready")
-            print(f" IMD auto-refresh: every 12 hours | Mandi: warming up...")
-            print("=================================================================")
-            httpd.serve_forever()
-            break
-        except OSError as err:
-            if err.errno == 48:
-                print(f"Port {port} is occupied. Trying next port...")
-                continue
-            else:
-                raise err
+def run_server(start_port=8000):
+    # Bind the exact configured port before potentially slow session or cloud
+    # recovery. Never silently fall back to a different port on Render.
+    _STARTUP_READY.clear()
+    print(f"[ASTRA] Binding HTTP port {start_port}...", flush=True)
+    with ReusableHTTPServer(('', start_port), MasterASTRABackendHandler) as httpd:
+        print(f"[ASTRA] Listening on 0.0.0.0:{httpd.server_port}; starting recovery.", flush=True)
+        threading.Thread(target=_initialize_server, daemon=True).start()
+        httpd.serve_forever()
 
 if __name__ == "__main__":
     run_server(int(os.environ.get('PORT','8000')))

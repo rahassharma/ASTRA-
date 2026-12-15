@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest test_admin test_fleet test_live test_firebase test_uno_wifi
+      - run: python -m unittest test_admin test_fleet test_live test_firebase test_uno_wifi test_startup
       - run: node --check admin/panel.js && node --check admin/fleet.js
   android:
     runs-on: ubuntu-latest
