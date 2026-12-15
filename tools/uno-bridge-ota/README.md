@@ -1,6 +1,6 @@
 # UNO R4 WiFi bridge OTA failed-start guard (experimental)
 
-This is a **source patch**, not a compiled or hardware-validated bridge firmware. Do not flash it or reattempt an update on a field unit based solely on this test. It does not change the ASTRA sketch, Render service, or an already installed bridge. Keep the Arduino bridge license and notices when using or distributing a modified build.
+This is a **source patch** and an experimentally compiled application; it is not hardware-validated bridge firmware. Do not flash it or reattempt an update on a field unit based solely on this test. It does not change the ASTRA sketch, Render service, or an already installed bridge. Keep the Arduino bridge license and notices when using or distributing a modified build.
 
 ## Finding
 
@@ -20,3 +20,5 @@ python3 tools/uno-bridge-ota/test_guard.py /tmp/arduino-cmds-ota-0.6.0.h
 ## Before any field use
 
 Build the full pinned bridge with the patch using Arduino's documented toolchain; bench-test both failed and successful transfers, verify no bridge reset and that failure results propagate to the sketch, and test the complete signed ASTRA workflow on a spare UNO R4 WiFi. Determine the original failure (TLS trust/time/connectivity, HTTP status, storage, or service instance/state are possibilities, not conclusions). Validate physical recovery and control safety. The current tests do none of those things. Since this patch targets the ESP32 connectivity firmware, changing the RA4 sketch or deploying the backend does not install it; updating an installed bridge requires a supported, separately validated bridge update procedure.
+
+**Cloud preservation warning:** Do not use the earlier `EXPERIMENTAL-UNO-R4-BRIDGE-BENCH-ONLY` artifact or its `S3-ALL.bin`; it writes over NVS and SPIFFS. See `BENCH-TEST.md` for the app-only investigation and its limits.
