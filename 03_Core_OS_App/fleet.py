@@ -445,6 +445,12 @@ class Fleet:
 
     @contextmanager
     def connect(self, write=True):
+        url = os.getenv("ASTRA_FLEET_POSTGRES_URL")
+        if url:
+            from postgres_fleet import transaction
+            with transaction(url, SCHEMA, ota_reports.freeze_due, write) as db:
+                yield db
+            return
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         try:
@@ -462,6 +468,8 @@ class Fleet:
             db.close()
 
     def enrollment_storage(self):
+        if os.getenv("ASTRA_FLEET_POSTGRES_URL"):
+            return "PostgreSQL (experimental)"
         if self.cloud:
             return "Firebase"
         if os.environ.get("RENDER"):

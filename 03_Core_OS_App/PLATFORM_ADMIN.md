@@ -263,3 +263,31 @@ that generated release is rejected; it cannot recall an image already
 downloaded. Existing firmware cannot yet change Wi-Fi via BLE or keep a durable
 credential revision, and has not been tested with this flow on a real board.
 No push notifications are implemented. Use synthetic credentials only.
+
+### Experimental PostgreSQL fleet image (not enabled automatically)
+
+`supabase_fleet_image.sql` installs a private, RLS-enabled single-row image
+store. The app can opt into it with `ASTRA_FLEET_POSTGRES_URL`, a **server-only**
+PostgreSQL connection string; TLS hostname/certificate verification is required.
+No key or connection string belongs in a browser, repository or chat. The DB
+role must have access to `astra_private.fleet_image` (API roles are deliberately
+revoked). Keep `ASTRA_CREDENTIAL_VAULT_KEY` stable and backed up independently.
+
+This experimental implementation serializes the existing SQLite database into a
+PostgreSQL row and locks it for each transaction. Jobs, single-use grants,
+reports, encrypted credential records and history commit together, without an
+asynchronous backup window. It fails closed if the DB or initialized row is
+unavailable. **All requests serialize on one row, with a 64 MiB image limit.**
+It has not been load-tested for 1,000 boards; it is not a native-table design or
+a production scalability claim. PostgreSQL access and operator backups remain
+sensitive because the image contains account data, tokens/hashes, and metadata.
+
+To cut over: stop **all** old fleet writers, take and verify a backup including
+SQLite WAL, apply the migration, configure the DB URL and vault key privately,
+then explicitly import the offline DB with
+`python init_postgres_fleet.py --import-sqlite /path/to/fleet.sqlite --confirm STOPPED-ALL-OLD-WRITERS`.
+For a genuinely new fleet only, replace `--import-sqlite ...` with `--empty`.
+Initialization refuses to replace an existing image. Do not start old SQLite
+writers afterward or allow multiple independently initialized stores. Validate
+using synthetic boards and test outage/recovery before any real rollout. This
+migration does not deploy the app or perform a cutover.

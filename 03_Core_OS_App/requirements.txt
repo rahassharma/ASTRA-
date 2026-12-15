@@ -8,3 +8,6 @@ google-auth[requests]>=2.38,<3
 cryptography>=43,<48
 
 reportlab>=4.2,<5
+
+# Optional PostgreSQL fleet image driver; configured only via server environment.
+psycopg[binary]>=3.2,<4

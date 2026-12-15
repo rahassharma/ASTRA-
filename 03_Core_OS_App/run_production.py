@@ -10,15 +10,16 @@ def validate():
         raise SystemExit("Set a random ASTRA_ADMIN_SECRET of at least 32 characters.")
     if not os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
         raise SystemExit("Missing server-only SUPABASE_SERVICE_ROLE_KEY.")
-    path = Path(os.environ.get("ASTRA_FLEET_DB", ""))
-    if not path.is_absolute() or not path.parent.is_dir() or not os.access(path.parent, os.W_OK):
-        raise SystemExit(
-            "Mount persistent storage and set ASTRA_FLEET_DB to an absolute writable file path."
-        )
-    if not os.environ.get("ASTRA_ALLOW_NEW_FLEET") == "1" and not path.is_file():
-        raise SystemExit(
-            "No existing fleet DB on disk. Restore the volume or explicitly initialize with ASTRA_ALLOW_NEW_FLEET=1."
-        )
+    if not os.environ.get("ASTRA_FLEET_POSTGRES_URL"):
+        path = Path(os.environ.get("ASTRA_FLEET_DB", ""))
+        if not path.is_absolute() or not path.parent.is_dir() or not os.access(path.parent, os.W_OK):
+            raise SystemExit(
+                "Mount persistent storage and set ASTRA_FLEET_DB to an absolute writable file path."
+            )
+        if not os.environ.get("ASTRA_ALLOW_NEW_FLEET") == "1" and not path.is_file():
+            raise SystemExit(
+                "No existing fleet DB on disk. Restore the volume or explicitly initialize with ASTRA_ALLOW_NEW_FLEET=1."
+            )
     if any(os.getenv(k) for k in ("ASTRA_OTA_DIR", "ASTRA_OTA_BUCKET", "ASTRA_OTA_PUBLIC_KEY")):
         from releases import ota_configuration_error
 
