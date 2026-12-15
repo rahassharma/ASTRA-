@@ -2,6 +2,8 @@
 import http.client
 import json
 import os
+import threading
+import time
 import unittest
 from unittest.mock import patch
 import test_common_ota
@@ -47,6 +49,46 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(all(d['status']=='Queued' for d in report['devices']))
         self.assertTrue(all(d['after']['presence']=='Offline' for d in report['devices']))
         self.assertEqual(self.report(batch)['report'],report)
+    def test_scheduler_freezes_without_user_request_and_stops(self):
+        from ota_reports import scheduler
+        batch=self.queue()
+        self.clock.return_value=103600
+        stopped=threading.Event()
+        thread=threading.Thread(target=scheduler,args=(self.fx.fleet,stopped),kwargs={'interval':0.01})
+        thread.start()
+        try:
+            # Inspect the file directly: opening Fleet.connect would itself freeze the report.
+            import sqlite3
+            deadline=time.monotonic()+3
+            report=None
+            while time.monotonic()<deadline:
+                with sqlite3.connect(self.fx.fleet.path) as db:
+                    report=db.execute('SELECT report FROM ota_report_batches WHERE batch=?',(batch,)).fetchone()[0]
+                if report: break
+                stopped.wait(0.01)
+            self.assertIsNotNone(report)
+            payload=json.loads(report)
+            self.assertEqual(payload['reason'],'deadline')
+            self.assertTrue(all(d['status']=='Queued' for d in payload['devices']))
+        finally:
+            stopped.set();thread.join(3)
+        self.assertFalse(thread.is_alive())
+    def test_scheduler_retries_without_exposing_exception(self):
+        from ota_reports import scheduler
+        from contextlib import contextmanager
+        stopped=threading.Event(); failures=[]
+        class Flaky:
+            calls=0
+            @contextmanager
+            def connect(self):
+                self.calls+=1
+                if self.calls==1: raise RuntimeError('private secret')
+                stopped.set()
+                yield
+        fleet=Flaky()
+        scheduler(fleet,stopped,interval=0.001,on_error=failures.append)
+        self.assertEqual(fleet.calls,2)
+        self.assertEqual(failures,['RuntimeError'])
     def test_transaction_crossing_deadline_is_honestly_marked_delayed(self):
         batch=self.queue()
         self.clock.return_value=103590

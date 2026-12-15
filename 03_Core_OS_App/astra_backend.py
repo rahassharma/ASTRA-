@@ -4097,7 +4097,7 @@ def _preload_models():
         print(f"[ASTRA] Warning: model preload failed: {e}", flush=True)
 
 
-def _initialize_server():
+def _initialize_server(stop=None):
     # Preserve the original recovery-before-fleet-requests guarantee while
     # allowing the health endpoint to respond during a slow Firebase sync.
     try:
@@ -4115,6 +4115,12 @@ def _initialize_server():
         # Unexpected startup errors must not accept requests against partial state.
         print(f"[ASTRA] Initial recovery failed; requests remain unavailable: {type(e).__name__}", flush=True)
         return
+    if stop is not None and not stop.is_set():
+        from ota_reports import scheduler
+        threading.Thread(target=scheduler, args=(FLEET, stop),
+                         kwargs={'on_error': lambda kind: print(
+                             f"[OTA reports] Storage unavailable ({kind}); will retry.", flush=True)},
+                         daemon=True).start()
     if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
         threading.Thread(target=_workflow_loop, daemon=True).start()
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()
@@ -4133,8 +4139,12 @@ def run_server(start_port=8000):
     print(f"[ASTRA] Binding HTTP port {start_port}...", flush=True)
     with ReusableHTTPServer(('', start_port), MasterASTRABackendHandler) as httpd:
         print(f"[ASTRA] Listening on 0.0.0.0:{httpd.server_port}; starting recovery.", flush=True)
-        threading.Thread(target=_initialize_server, daemon=True).start()
-        httpd.serve_forever()
+        stop = threading.Event()
+        threading.Thread(target=_initialize_server, args=(stop,), daemon=True).start()
+        try:
+            httpd.serve_forever()
+        finally:
+            stop.set()
 
 if __name__ == "__main__":
     run_server(int(os.environ.get('PORT','8000')))

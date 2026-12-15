@@ -1,7 +1,8 @@
 """Frozen OTA rollout snapshots, built inside the fleet SQLite transaction.
 
 This stores no credentials, grants or firmware bytes. SQLite is not durable on
-Render Free. This module does not provide a scheduler or durable backup.
+Render Free. The optional scheduler cannot run while the host is asleep and
+does not provide durable backup.
 """
 import json
 
@@ -61,3 +62,21 @@ def freeze_due(db, now, started_at=None):
                      presence_definition='Authenticated check-in within 12 minutes; sensor-only activity excluded.')
         db.execute('UPDATE ota_report_batches SET report=? WHERE batch=? AND report IS NULL',
                    (json.dumps(payload,separators=(',', ':')),batch['batch']))
+
+
+def scheduler(fleet, stop, interval=5, on_error=None):
+    """Freeze due snapshots while this process is alive; retry after storage errors.
+
+    Fleet.connect serializes this transaction with check-ins and freezes before
+    and after writes. The event permits clean shutdown without another scan.
+    """
+    while not stop.is_set():
+        try:
+            with fleet.connect():
+                pass
+        except Exception as error:
+            # Never log database values, credentials, or exception messages.
+            if on_error:
+                on_error(type(error).__name__)
+        if stop.wait(interval):
+            break

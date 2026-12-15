@@ -31,3 +31,5 @@ Run host tests: `python tools/uno-build-worker/test_worker.py`. GitHub Actions
 also compiles two real images with synthetic identities and a synthetic CA;
 these images are intentionally not uploaded as artifacts. The approved source
 hash must be bound to a trusted job, not accepted from an untrusted build client.
+
+The compiler receives only an allowlist of toolchain-related environment variables, not backend secrets. This is defense in depth, not isolation: a same-user compiler can still read files and process resources. Use a separately sandboxed worker with restricted filesystem and network access.

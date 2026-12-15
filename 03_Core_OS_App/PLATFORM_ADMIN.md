@@ -196,9 +196,10 @@ history, use **Report** on an OTA job and **Download PDF**. It includes a
 before/after graph based on authenticated check-ins within 12 minutes, per-device
 firmware, selected reported vitals, delivery state and recorded errors. If a long
 transaction overlaps the deadline the snapshot is marked `deadline-delayed`, not
-misrepresented as an exact deadline observation. Finalization occurs at a fleet
-transaction, not via a background scheduler. Old batches are not retroactively
-tracked. Separate 500-device transactions have separate reports.
+misrepresented as an exact deadline observation. A background scanner checks
+for due reports roughly every five seconds while the server is running; writes
+also finalize reports. It cannot run when Render sleeps or loses the database,
+and is not a durable scheduler. Old batches are not retroactively tracked. Separate 500-device transactions have separate reports.
 
 After completion Admin can type **SEND** to create one priority in-app support
 message per affected account for devices marked Failed. This is idempotent per

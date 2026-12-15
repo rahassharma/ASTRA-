@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -54,7 +55,10 @@ class WorkerTests(unittest.TestCase):
             cli=Path(tmp)/'fake-cli'
             log=Path(tmp)/'paths'
             cli.write_text('''#!/usr/bin/env python3
-import pathlib, sys
+import pathlib, sys, os
+assert 'SUPABASE_SERVICE_ROLE_KEY' not in os.environ
+assert 'ASTRA_CREDENTIAL_VAULT_KEY' not in os.environ
+assert pathlib.Path(os.environ['TMPDIR']).is_dir()
 args=sys.argv
 sketch=pathlib.Path(args[-1]); out=pathlib.Path(args[args.index('--output-dir')+1])
 assert (sketch/'arduino_secrets.h').stat().st_mode & 0o777 == 0o600
@@ -67,7 +71,8 @@ image[32:64]=hashlib.sha256(header).digest()
 ''')
             cli.chmod(0o700)
             args=self.values()
-            one=worker.build_one(**args,source_sha256=self.approved,arduino_cli=str(cli))
+            with patch.dict(os.environ, {'SUPABASE_SERVICE_ROLE_KEY':'example-private-key', 'ASTRA_CREDENTIAL_VAULT_KEY':'example-vault-key'}):
+                one=worker.build_one(**args,source_sha256=self.approved,arduino_cli=str(cli))
             args.update(device='board_2',token='b'*43)
             two=worker.build_one(**args,source_sha256=self.approved,arduino_cli=str(cli))
             self.assertNotEqual(one,two)

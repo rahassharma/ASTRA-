@@ -98,8 +98,16 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
         build.mkdir(mode=0o700)
         cmd = [arduino_cli, 'compile', '--fqbn', FQBN, '--build-path', str(build), '--output-dir', str(out), str(sketch)]
         try:
+            # The trusted compiler needs toolchain paths, not the backend's vault,
+            # Supabase, Firebase, or signing secrets. This is defense in depth,
+            # not OS sandboxing: same-user processes can still read local files.
+            allowed = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'SYSTEMROOT',
+                       'ARDUINO_DIRECTORIES_DATA', 'ARDUINO_DIRECTORIES_DOWNLOADS',
+                       'ARDUINO_DIRECTORIES_USER')
+            env = {key: os.environ[key] for key in allowed if key in os.environ}
+            env['TMPDIR'] = str(root)
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env=env)
         except OSError:
             raise RuntimeError('Arduino build worker could not start.') from None
         try:
