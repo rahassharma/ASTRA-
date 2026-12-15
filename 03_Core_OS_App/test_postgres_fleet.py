@@ -110,7 +110,8 @@ class PostgresFleetTests(unittest.TestCase):
         with self.fleet.connect(False) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM devices WHERE seen IS NOT NULL').fetchone()[0],1000)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM samples').fetchone()[0],1000)
-        print(f'1,000 synthetic check-ins, 8 workers, local disposable PostgreSQL: {time.monotonic()-start:.1f}s',flush=True)
+        prefix='::notice::' if os.getenv('GITHUB_ACTIONS') == 'true' else ''
+        print(f'{prefix}1,000 synthetic check-ins, 8 workers, local disposable PostgreSQL: {time.monotonic()-start:.1f}s',flush=True)
 
     def test_signed_ota_grant_survives_restart_and_is_single_use(self):
         import hashlib
