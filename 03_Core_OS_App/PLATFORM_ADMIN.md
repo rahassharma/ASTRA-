@@ -301,7 +301,7 @@ To cut over: stop **all** old fleet writers, take and verify a backup including
 SQLite WAL, apply the migration, configure the DB URL and vault key privately,
 then explicitly import the offline DB with
 `python init_postgres_fleet.py --import-sqlite /path/to/fleet.sqlite --confirm STOPPED-ALL-OLD-WRITERS`.
-For a genuinely new fleet only, replace `--import-sqlite ...` with `--empty`.
+For a genuinely new fleet only, use `--empty --confirm CREATE-EMPTY-NEW-FLEET` instead. Never use empty initialization to migrate an existing fleet.
 Initialization refuses to replace an existing image. Do not start old SQLite
 writers afterward or allow multiple independently initialized stores. Validate
 using synthetic boards and test outage/recovery before any real rollout. This

@@ -13,8 +13,12 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--import-sqlite', metavar='PATH', help='Existing fleet DB; all old writers MUST be stopped')
     source.add_argument('--empty', action='store_true', help='Create a NEW empty fleet, not a recovery')
-    parser.add_argument('--confirm', required=True, choices=['STOPPED-ALL-OLD-WRITERS'])
+    parser.add_argument('--confirm', required=True,
+                        choices=['STOPPED-ALL-OLD-WRITERS', 'CREATE-EMPTY-NEW-FLEET'])
     args = parser.parse_args()
+    expected = 'CREATE-EMPTY-NEW-FLEET' if args.empty else 'STOPPED-ALL-OLD-WRITERS'
+    if args.confirm != expected:
+        parser.error('Confirmation does not match the requested initialization mode.')
     url = os.getenv('ASTRA_FLEET_POSTGRES_URL')
     if not url:
         parser.error('Set ASTRA_FLEET_POSTGRES_URL in the server environment.')

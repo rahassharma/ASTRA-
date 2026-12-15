@@ -40,6 +40,21 @@ class FleetMigrationPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'essential'):
             inspect_backup(other)
 
+    def test_empty_initialization_requires_explicit_separate_confirmation(self):
+        import init_postgres_fleet
+        args=['init_postgres_fleet.py','--empty','--confirm','STOPPED-ALL-OLD-WRITERS']
+        with patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':'not-used'}), \
+             patch('sys.argv',args), patch.object(init_postgres_fleet,'initialize') as initialize, \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):init_postgres_fleet.main()
+            initialize.assert_not_called()
+        args[-1]='CREATE-EMPTY-NEW-FLEET'
+        with patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':'not-used'}), \
+             patch('sys.argv',args), patch.object(init_postgres_fleet,'initialize') as initialize, \
+             contextlib.redirect_stdout(io.StringIO()):
+            init_postgres_fleet.main()
+            initialize.assert_called_once_with('not-used',init_postgres_fleet.SCHEMA,None)
+
     def test_import_cli_refuses_bad_backup_before_database_write(self):
         import init_postgres_fleet
         Path(str(self.path) + '-wal').touch()
