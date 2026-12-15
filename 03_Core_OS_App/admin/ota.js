@@ -191,6 +191,10 @@ const AstraOta = (() => {
   async function sign(key, device, board, version, image) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(device) || !/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version)) fail("Invalid device ID or compiled version.");
     const hash = await digest(image);
+    return signDigest(key, device, board, version, hash);
+  }
+  async function signDigest(key, device, board, version, hash) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(device) || !/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version) || !/^[0-9a-f]{64}$/.test(hash)) fail("Invalid release details.");
     const message = new TextEncoder().encode(`ASTRA/1\n${device}\n${board}\n${version}\n${hash}\n`);
     const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key.privateKey, message));
     if (!await crypto.subtle.verify("Ed25519", key.publicKey, signature, message)) fail("Signature verification failed.");
@@ -258,5 +262,5 @@ const AstraOta = (() => {
     fail("Select a valid application image for the chosen board.");
   }
   const forgetKey = () => storage("readwrite", null, true);
-  return { importPem, getKey, forgetKey, sign, packageImage, checkEmbeddedUnoId, checkSharedUno, identityRecord, prepareBootstrap, setupFingerprint, hex };
+  return { importPem, getKey, forgetKey, sign, signDigest, packageImage, checkEmbeddedUnoId, checkSharedUno, identityRecord, prepareBootstrap, setupFingerprint, hex };
 })();

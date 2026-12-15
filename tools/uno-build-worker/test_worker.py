@@ -38,6 +38,9 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('Farm', header)
         self.assertIn('#define ASTRA_ENABLE_OTA 1', header)
         self.assertIn('static const char ASTRA_ROOT_CA[]', header)
+        firebase = worker.make_header(**self.values(), ping_host='asia-test.cloudfunctions.net').decode()
+        self.assertIn('#define ASTRA_FIREBASE_PING_HOST', firebase)
+        with self.assertRaises(ValueError): worker.make_header(**self.values(), ping_host='invalid/evil')
         for key, value in [('device', 'bad/id'), ('token', 'shortSECRET'),
                            ('ssid', 'x'*33), ('password', 'secret\0password'),
                            ('version', '3.0.5\n#define BAD 1'), ('ca_pem', 'privateSECRET')]:

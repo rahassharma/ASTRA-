@@ -19,9 +19,9 @@ cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
         .sign(key,hashes.SHA256())).public_bytes(serialization.Encoding.PEM).decode()
 digest = hashlib.sha256(worker.SKETCH.read_bytes()).hexdigest()
 images=[]
-for device,token in [('CI-01','x'*43),('CI-02','y'*43)]:
+for device,token,ping_host in [('CI-01','x'*43,None),('CI-02','y'*43,'test.invalid')]:
     image=worker.build_one(device=device,token=token,ssid='test-wifi',password='test-only',
-                           version='9.8.7',ca_pem=cert,source_sha256=digest,timeout=900)
+                           version='9.8.7',ca_pem=cert,source_sha256=digest,timeout=900,ping_host=ping_host)
     assert device.encode() in image and token.encode() in image and b'9.8.7' in image
     images.append(image)
 assert images[0] != images[1]

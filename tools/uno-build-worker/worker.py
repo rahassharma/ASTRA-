@@ -37,7 +37,7 @@ def _c_string(value: str, maximum: int, *, empty=False) -> str:
     return '"' + ''.join('\\%03o' % c for c in raw) + '"'
 
 
-def make_header(device, token, ssid, password, version, ca_pem):
+def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
     if not isinstance(device, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', device):
         raise ValueError('Invalid device ID.')
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
@@ -61,18 +61,23 @@ def make_header(device, token, ssid, password, version, ca_pem):
         '#define ASTRA_ENABLE_OTA 1',
         'static const char ASTRA_ROOT_CA[] = ' + _c_string(ca_pem, 8192) + ';',
     ]
+    if ping_host is not None:
+        if not isinstance(ping_host, str) or len(ping_host)>127 or not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?', ping_host) or '..' in ping_host:
+            raise ValueError('Invalid Firebase ping host.')
+        lines.append('#define ASTRA_FIREBASE_PING_HOST ' + _c_string(ping_host, 127))
+    lines.append('#define ASTRA_ENABLE_CREDENTIAL_SYNC 1')
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
 def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
-              arduino_cli='arduino-cli', timeout=300):
+              arduino_cli='arduino-cli', timeout=300, ping_host=None):
     """Build fixed trusted checked-in sketch in a private temporary directory.
 
     Result is raw application BIN containing secrets. Caller must isolate this
     process and handle output as secret. The compiler and its libraries are
     trusted local configuration, never a value supplied by a remote requester.
     """
-    header = make_header(device, token, ssid, password, version, ca_pem)
+    header = make_header(device, token, ssid, password, version, ca_pem, ping_host)
     source = SKETCH.read_bytes()
     if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
         raise ValueError('Approved sketch digest does not match the worker source.')

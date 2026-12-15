@@ -307,6 +307,8 @@ function otaDiagnostic(j) {
         : "The board rejected the package. Check the board model, package format and integrity.",
     OTA_INSTALL_FAILED:
       "The board reported an install error. Inspect it locally with stable power and USB recovery available.",
+    OTA_CREDENTIALS_CHANGED:
+      "The Wi-Fi settings changed after the image was built. Build and authorize a new release with the current settings.",
     OTA_VERSION_MISMATCH:
       "The reported version does not match the target. Check the compiled ASTRA_FIRMWARE_VERSION and rebuild before retrying.",
     OTA_NOT_IDLE:
@@ -533,6 +535,62 @@ function prepareBulkOTA(fleet, devices) {
 }
 function reviewBulkOTA({devices, target}) {
   return reviewBatchOTA({devices, target, shared:false});
+}
+
+// Test-only managed builds: secret-bearing BINs stay on the worker; the browser
+// signs a digest and still requires the separate INSTALL confirmation.
+function prepareManagedOTA(fleet, devices) {
+  if(preview || !fleet.ota_ready || !fleet.managed_builder || !fleet.wifi_sync_enabled)
+    return openPanel("Managed builder unavailable", "<p>Configure the experimental build worker, encrypted vault and signed OTA storage first.</p>");
+  if(!devices.length || devices.some(d=>d.model!=="UNO R4 WiFi"))
+    return openPanel("Managed builder unavailable", "<p>Only UNO R4 WiFi devices are supported.</p>");
+  const farms=new Map(fleet.farms.map(f=>[f.id,f]));
+  const rows=devices.map(d=>{
+    const farm=farms.get(d.farm)||{};
+    const ready=d.wifi_sync_revision && d.wifi_sync_key_present;
+    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm)}</td><td>${esc(farm.owner||"—")}</td><td>${ready ? `Settings stored · revision ${esc(d.wifi_sync_revision)}` : "Missing synced settings or device token"}</td></tr>`;
+  }).join("");
+  fleetForm("Build device-specific OTA images", `
+    <p>One approved sketch, one version, separate builds. The generated header contains each board’s own private settings; secrets are not displayed here.</p>
+    <p><strong>Experimental:</strong> the current worker runs on the server without a separate sandbox; jobs are temporary and your browser must stay open. Do not use real credentials until the worker and storage are qualified.</p>
+    <div class="data-table-wrap"><table><thead><tr><th>Device</th><th>Farm</th><th>Account</th><th>Header check</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
+    ${inputField("sketch","Approved UNO sketch (.ino)",'type="file" accept=".ino"')}
+    <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
+    <label><input name="approve" type="checkbox" required> I approve these per-device settings and the selected source. No installation is authorized yet.</label>
+    <p>The selected file must exactly match the server-approved sketch. Firebase boards use their configured ping host. The CA comes from the worker configuration.</p>
+    <p id="managed-state" role="status" aria-live="polite"></p>`,"Build and stage",async params=>{
+      const form=$("#fleet-form"),status=$("#managed-state");
+      if(devices.some(d=>!d.wifi_sync_revision || !d.wifi_sync_key_present)) throw Error("Every selected board must first sync its private settings.");
+      if(!params.approve || !params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch and approve the configuration.");
+      const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",await params.sketch.arrayBuffer())));
+      if(hash!==fleet.managed_source_digest) throw Error("Selected sketch does not match the server-approved source.");
+      const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      let done=0,job=null;
+      try {
+        for(const device of devices) {
+          if(!form.isConnected || !popup.open) throw Error("Stopped before the next build.");
+          status.textContent=`Starting ${done+1}/${devices.length}: ${device.id}…`;
+          job=(await fleetCall("build_start",{device:device.id,target:params.target,source_digest:hash})).job;
+          let current;
+          do {
+            await new Promise(r=>setTimeout(r,1500));
+            current=await fleetCall("build_status",{job});
+            if(form.isConnected) status.textContent=`${device.id}: ${current.status} · ${done}/${devices.length} staged`;
+          } while(current.status==="building");
+          if(current.status!=="ready") {await fleetCall("build_discard",{job});job=null;throw Error(current.error||"Build did not finish.");}
+          if(!form.isConnected || !popup.open) {await fleetCall("build_discard",{job});return;}
+          const signed=await AstraOta.signDigest(key,device.id,device.model,params.target,current.digest);
+          const result=await fleetCall("build_stage",{job,signature:AstraOta.hex(signed.signature)});
+          if(result.digest!==current.digest) throw Error("Staged digest did not match the signed build.");
+          job=null;done++;
+        }
+        return {bulkStaged:true,devices,target:params.target};
+      } catch(error) {
+        if(job) { try { await fleetCall("build_discard",{job}); } catch {} }
+        throw Error(`${error.message} ${done}/${devices.length} confirmed staged; inspect history before retrying. Build job ${job||"none"} may still be running. Nothing was queued.`);
+      }
+    });
 }
 
 // Experimental Core-only bootstrap personalization. Input stays in browser;
@@ -763,10 +821,22 @@ function rollout(devices) {
     }
     $("#update-fields").innerHTML =
       isOta
-        ? `${type.value === "Restore" ? '<div class="notice notice--warning">Restore requires a known-good source revision rebuilt with a NEWER version and the correct identity for each board. This is not a direct downgrade. Stage each board’s image before queuing.</div>' : ''}<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release. Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div><button type="button" id="prepare-ota" class="button button--secondary">${devices.length === 1 ? "Prepare from firmware" : "Prepare device-specific batch"}</button>${devices.length > 1 ? '<button type="button" id="prepare-shared" class="button button--secondary">Common image (experimental)</button><button type="button" id="prepare-migration" class="button button--secondary">Migrate identities (experimental)</button>' : ''}${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
+        ? `${type.value === "Restore" ? '<div class="notice notice--warning">Restore requires a known-good source revision rebuilt with a NEWER version and the correct identity for each board. This is not a direct downgrade. Stage each board’s image before queuing.</div>' : ''}<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release. Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div><button type="button" id="prepare-ota" class="button button--secondary">${devices.length === 1 ? "Prepare from firmware" : "Prepare device-specific batch"}</button><button type="button" id="prepare-managed" class="button button--secondary">Build from sketch (experimental)</button>${devices.length > 1 ? '<button type="button" id="prepare-shared" class="button button--secondary">Common image (experimental)</button><button type="button" id="prepare-migration" class="button button--secondary">Migrate identities (experimental)</button>' : ''}${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
         : type.value === "Diagnostics"
           ? `<label>Reporting level<select name="target"><option>Extended</option><option>Standard</option></select></label><p>Extended adds buffer counts on UNO or free heap on ESP32. This does not change pump control.</p>`
           : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`;
+    const managed=$("#prepare-managed");
+    if(managed) managed.onclick=async()=>{
+      managed.disabled=true;
+      try {
+        const fleet=await fleetCall("snapshot",{});
+        if(managed.isConnected && popup.open) {
+          const fresh=new Map(fleet.devices.map(d=>[d.id,d]));
+          if(devices.some(d=>!fresh.has(d.id))) throw Error("Device selection changed. Refresh and retry.");
+          prepareManagedOTA(fleet,devices.map(d=>fresh.get(d.id)));
+        }
+      } catch(e) {if(managed.isConnected){$("#fleet-form .error").textContent=e.message;managed.disabled=false;}}
+    };
     const migration=$("#prepare-migration");
     if(migration) migration.onclick=async()=>{
       migration.disabled=true;

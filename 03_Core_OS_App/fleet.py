@@ -62,6 +62,10 @@ CREATE INDEX IF NOT EXISTS jobs_by_batch ON jobs(batch,status);
 CREATE TABLE IF NOT EXISTS ota_transfer(
  job TEXT PRIMARY KEY REFERENCES jobs(id),size INTEGER,modem TEXT,bytes INTEGER,elapsed INTEGER,phase TEXT);
 CREATE TABLE IF NOT EXISTS ota_shared_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS ota_build_bindings(
+ device TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL,revision INTEGER NOT NULL,
+ PRIMARY KEY(device,target,digest));
+CREATE TABLE IF NOT EXISTS ota_build_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ota_report_batches(
  batch TEXT PRIMARY KEY,target TEXT NOT NULL,created INTEGER NOT NULL,deadline INTEGER NOT NULL,report TEXT);
 CREATE TABLE IF NOT EXISTS ota_report_nodes(
@@ -604,6 +608,8 @@ class Fleet:
             )
             for d in devices:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
+            from managed_build import MANAGED_BUILDS
+            builder_enabled = MANAGED_BUILDS.configured()
             ota_error = ota_configuration_error()
             try:
                 credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
@@ -612,6 +618,8 @@ class Fleet:
                 wifi_sync_enabled = False
             return dict(
                 wifi_sync_enabled=wifi_sync_enabled,
+                managed_builder=builder_enabled,
+                managed_source_digest=MANAGED_BUILDS.source_digest() if builder_enabled else None,
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,
                 shared_ota_experimental=os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") == "1",
@@ -670,6 +678,15 @@ class Fleet:
 
     def admin(self, p):
         action = p.get("action", "snapshot")
+        if action in ("build_start", "build_status", "build_discard", "build_stage"):
+            from managed_build import MANAGED_BUILDS
+            if action == "build_start":
+                return MANAGED_BUILDS.start(self, identifier(p,"device"), text(p,"target",32), p.get("source_digest"))
+            job = identifier(p,"job")
+            if action == "build_status": return MANAGED_BUILDS.status(job)
+            if action == "build_discard": return MANAGED_BUILDS.discard(job)
+            if not MANAGED_BUILDS.configured(): raise ValueError("Experimental build worker is not configured.")
+            return MANAGED_BUILDS.stage(self,job,p.get("signature"))
         if action == "setup_check":
             return self.setup_check(identifier(p, "device"))
         if action == "analytics":
@@ -888,7 +905,7 @@ class Fleet:
                 raise ValueError("Unknown fleet operation.")
         return {}
 
-    def upload(self, device, target, image, signature, shared=False):
+    def upload(self, device, target, image, signature, shared=False, expected_revision=None):
         version(target)
         if len(target) > 32:
             raise ValueError("Version must be at most 32 characters.")
@@ -910,10 +927,36 @@ class Fleet:
                 verify_shared_uno(image)
             if node["firmware"] and reported_ota_version(device, node["firmware"]) >= version(target):
                 raise ValueError("Choose a newer major.minor.patch version.")
+            if expected_revision is not None:
+                stored = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
+                if not stored or stored["revision"] != expected_revision:
+                    raise ValueError("Wi-Fi settings changed during the build. Build again.")
             check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
             digest = stage_release(device, node["model"], target, image, signature)
+            if expected_revision is not None:
+                db.execute("INSERT OR REPLACE INTO ota_build_bindings VALUES(?,?,?,?)",(device,target,digest,expected_revision))
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
+
+    def managed_build_config(self, device, target):
+        """Private worker input; callers must never return or log this object."""
+        device = identifier({"device":device}, "device")
+        version(target)
+        key = credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
+        with self.connect(False) as db:
+            node=db.execute("""SELECT d.*,d.id IN (SELECT device FROM firebase_links) AS firebase
+                FROM devices d JOIN active_farms f ON f.id=d.farm WHERE d.id=? AND d.revoked IS NULL""",(device,)).fetchone()
+            if not node or node["model"] != "UNO R4 WiFi":
+                raise ValueError("Select an enrolled UNO R4 WiFi device.")
+            if not node["firmware"] or reported_ota_version(device,node["firmware"]) >= version(target):
+                raise ValueError("Device must report an older firmware version before building.")
+            settings=credential_vault.get_for_worker(db,key,device)
+            token=credential_vault.token_for_worker(db,key,device)
+            if not node["firebase"] and (not node["credential"] or not secrets.compare_digest(node["credential"],hashlib.sha256(token.encode()).hexdigest())):
+                raise ValueError("Stored device token no longer matches the enrollment.")
+            if node["firebase"] and (not self.cloud or not self.cloud.host):
+                raise ValueError("Firebase ping host is unavailable.")
+            return dict(settings, token=token, ping_host=self.cloud.host if node["firebase"] else None)
 
     def sync_wifi_credentials(self, token, p):
         """Authenticated device-only credential update; never include plaintext in results or audit."""
@@ -1061,6 +1104,11 @@ class Fleet:
                 if shared and digest not in verified_common:
                     verify_shared_uno(image)
                     verified_common.add(digest)
+                binding = db.execute("SELECT revision FROM ota_build_bindings WHERE device=? AND target=? AND digest=?",(device,target,digest)).fetchone()
+                if binding:
+                    current = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
+                    if not current or current["revision"] != binding["revision"]:
+                        raise ValueError(f"{device}: Wi-Fi settings changed since the build. Build again.")
                 bind_queued_release(device, node["model"], target, digest)
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
@@ -1071,6 +1119,8 @@ class Fleet:
             )
             if kind == "OTA":
                 ota_reports.add_device(db, job_id, node, now)
+                if binding:
+                    db.execute("INSERT INTO ota_build_jobs VALUES(?,?)",(job_id,binding["revision"]))
                 db.execute(
                     "INSERT INTO ota_transfer(job,size) VALUES(?,?)",
                     (job_id, len(image)),
@@ -1106,6 +1156,15 @@ class Fleet:
                 return {}
             status = "Failed"
             ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
+        elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
+                            WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
+                        (job["device"], job["id"])).fetchone():
+            # Never install a staged image with stale Wi-Fi after credentials changed.
+            db.execute("DELETE FROM grants WHERE job=?",(job["id"],))
+            db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,job["id"]))
+            ota_diagnostic(db,job,"OTA_CREDENTIALS_CHANGED","Server")
+            audit(db,"OTA failed",job["device"],job["id"])
+            return {}
         elif (db.execute("SELECT 1 FROM ota_shared_jobs WHERE job=?", (job["id"],)).fetchone()
               and (os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") != "1" or vitals.get("identity_ready") is not True)):
             # A queued shared release must still report identity readiness at offer time.
@@ -1163,6 +1222,12 @@ class Fleet:
             if row["expires"] <= now:
                 failure = "OTA_TICKET_EXPIRED"
                 db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
+            elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
+                               WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
+                            (row["device"],row["id"])).fetchone():
+                failure = "OTA_CREDENTIALS_CHANGED"
+                db.execute("DELETE FROM grants WHERE job=?",(row["id"],))
+                db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,row["id"]))
             else:
                 try:
                     digest, content = verified_release(row["device"], row["model"], row["target"])

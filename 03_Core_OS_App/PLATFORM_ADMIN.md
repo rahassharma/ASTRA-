@@ -228,3 +228,31 @@ only the initial header credentials as revision 1 after a successful connection,
 when idle and with no pending OTA. It checks the server acknowledgement and
 retries later. It is not yet hardware-tested and does not implement BLE Wi-Fi
 updates, persistent revision tracking, automatic build jobs. Do not flash it as a finished provisioning solution.
+
+### Experimental server-side sketch builds
+
+Admin > Devices > Push update > Signed OTA > **Build from sketch** accepts the
+checked-in UNO `.ino` only when its SHA-256 matches the server-approved copy.
+Select a version and approve the per-device rows. The in-process worker reads
+the device's encrypted Wi-Fi settings and token, preserves its Core or Firebase
+ping channel, builds a separate UNO BIN, packages it, and exposes only its
+digest to the browser. The existing browser key signs each digest; the server
+verifies each signature and stages the corresponding private image. A separate
+`INSTALL` confirmation queues delivery. The image contains plaintext device
+secrets even though Admin never sees them in the header preview.
+
+This is an **experimental test implementation**, not an isolated hosted
+worker: it requires `ASTRA_MANAGED_BUILDER=1`, `ASTRA_OTA_CA_PEM` containing a
+valid OTA trust certificate, an installed Arduino CLI with UNO core and required
+libraries, the vault key and signed OTA storage. It executes one build at a time
+in a server subprocess, and temporary files/build caches can contain secrets.
+Jobs are in process memory, disappear on restart, expire after 30 minutes and
+require the Admin browser to remain open. Render Free is not a reliable build
+worker or durable database. A configurable separate sandbox and persistent job
+queue are still required for fleet use.
+
+If Wi-Fi revision changes during a build, before queuing, or before download,
+that generated release is rejected; it cannot recall an image already
+downloaded. Existing firmware cannot yet change Wi-Fi via BLE or keep a durable
+credential revision, and has not been tested with this flow on a real board.
+No push notifications are implemented. Use synthetic credentials only.
