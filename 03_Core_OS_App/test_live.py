@@ -44,17 +44,13 @@ class LiveTests(unittest.TestCase):
             if token not in ("Bearer alice", "Bearer bob"):
                 raise TimeoutError()
             response = MagicMock()
-            response.__enter__.return_value.read.return_value = json.dumps(
-                {"id": token.split()[1]}
-            ).encode()
+            response.__enter__.return_value.read.return_value = json.dumps({"id": token.split()[1]}).encode()
             return response
 
         self.enterContext(patch.object(api.urllib.request, "urlopen", side_effect=auth))
         server = api.ReusableHTTPServer(("127.0.0.1", 0), api.MasterASTRABackendHandler)
         self.addCleanup(server.server_close)
-        threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
-        ).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.addCleanup(server.shutdown)
         self.port = server.server_port
         self.admin = {"X-Admin-Token": self.post("admin/login", {"secret": api.ADMIN_SECRET})["token"]}
@@ -74,7 +70,7 @@ class LiveTests(unittest.TestCase):
         data = response.read()
         self.assertEqual(response.status, 200)
         self.assertIn("frame-ancestors 'self'", response.getheader("Content-Security-Policy"))
-        self.assertIn(b'astra-studio-stage', data)
+        self.assertIn(b"astra-studio-stage", data)
         self.assertIn(b"connect-src 'none'", data)
         conn.close()
 
@@ -99,7 +95,9 @@ class LiveTests(unittest.TestCase):
     def enroll(self):
         self.post("fleet/member", dict(action="sync", name="West"), self.alice)
         credential = self.post(
-            "admin/fleet", dict(action="enroll", device="node", farm="workflow-alice"), self.admin
+            "admin/fleet",
+            dict(action="enroll", device="node", farm="workflow-alice"),
+            self.admin,
         )["credential"]
         return {"X-Device-Token": credential}
 
@@ -140,7 +138,11 @@ class LiveTests(unittest.TestCase):
         nodes = self.post("fleet/member", inbox, self.alice)["devices"]
         self.assertEqual(nodes[0]["id"], "node")
         self.assertNotIn("credential", nodes[0])
-        self.post("admin/fleet", dict(action="revoke", device="node", reason="retired"), self.admin)
+        self.post(
+            "admin/fleet",
+            dict(action="revoke", device="node", reason="retired"),
+            self.admin,
+        )
         self.assertEqual(self.post("fleet/member", inbox, self.alice)["devices"], [])
 
     def stage(self):
@@ -164,7 +166,13 @@ class LiveTests(unittest.TestCase):
             ble_connected=True,
         )
         self.post("fleet/check-in", self.check, self.device)
-        rollout = dict(action="update", kind="OTA", devices=["node"], target="2.0.1", confirm="INSTALL")
+        rollout = dict(
+            action="update",
+            kind="OTA",
+            devices=["node"],
+            target="2.0.1",
+            confirm="INSTALL",
+        )
         self.post("admin/fleet", rollout, self.admin, 400)
         self.image = self.stage()
         self.post("admin/fleet", rollout, self.admin)
@@ -289,7 +297,13 @@ class LiveTests(unittest.TestCase):
             ble_connected=False,
         )
         self.post("fleet/check-in", report, device)
-        command = dict(action="update", kind="OTA", devices=["node"], target="2.0.1", confirm="INSTALL")
+        command = dict(
+            action="update",
+            kind="OTA",
+            devices=["node"],
+            target="2.0.1",
+            confirm="INSTALL",
+        )
         self.post("admin/fleet", command, self.admin)
         ticket = self.post("fleet/check-in", report, device)["ticket"]
         objects[name] = sig + b"tampered"
@@ -383,7 +397,11 @@ class LiveTests(unittest.TestCase):
 
     def fail_ota(self, **fields):
         job = self.fleet.snapshot()["jobs"][0]
-        self.post("fleet/check-in", dict(self.check, ack=job["id"], failed=True, **fields), self.device)
+        self.post(
+            "fleet/check-in",
+            dict(self.check, ack=job["id"], failed=True, **fields),
+            self.device,
+        )
         job = self.fleet.snapshot()["jobs"][0]
         self.assertEqual(job["status"], "Failed")
         return job
@@ -421,7 +439,8 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(self.fleet.admin(dict(action="history", device="node"))["samples"], before)
         self.assertNotIn(ticket, json.dumps(snapshot))
         self.assertEqual(
-            sum(row["event"] == "OTA package verified by device" for row in snapshot["audit"]), 1
+            sum(row["event"] == "OTA package verified by device" for row in snapshot["audit"]),
+            1,
         )
         job = snapshot["jobs"][0]
         self.assertEqual((job["status"], job["ota_bytes"], job["ota_ms"]), ("Received", size, 4789))
@@ -431,16 +450,23 @@ class LiveTests(unittest.TestCase):
     def test_failed_partial_transfer(self):
         ticket = self.offer()
         self.check["ota_modem"] = "0.5.2"
-        offer = self.post("fleet/check-in", self.check, self.device)
-        self.assertEqual(offer["size"], len(self.image.read_bytes()))
-        self.download(ticket, 404)
-        self.download(offer["ticket"], 200)
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.download(ticket, 200)
         job = self.fail_ota(
-            ota_error="OTA_DOWNLOAD_TIMEOUT", ota_phase="progress", ota_bytes=10, ota_ms=30500
+            ota_error="OTA_DOWNLOAD_TIMEOUT",
+            ota_phase="progress",
+            ota_bytes=10,
+            ota_ms=30500,
         )
         self.assertEqual(
-            (job["ota_modem"], job["ota_error"], job["ota_phase"], job["ota_bytes"], job["ota_ms"]),
-            ("0.5.2", "OTA_DOWNLOAD_TIMEOUT", "progress", 10, 30500),
+            (
+                job["ota_modem"],
+                job["ota_error"],
+                job["ota_phase"],
+                job["ota_bytes"],
+                job["ota_ms"],
+            ),
+            (None, "OTA_DOWNLOAD_TIMEOUT", "progress", 10, 30500),
         )
         self.assertEqual(self.fleet.snapshot()["devices"][0]["vitals"]["ota_modem"], "0.5.2")
 
@@ -462,6 +488,84 @@ class LiveTests(unittest.TestCase):
         self.assertIsNone(job["ota_native"])
         self.assertEqual(job["ota_error"], "OTA_DEVICE_FAILED")
         self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))
+
+    def test_offer_is_once_then_expires_without_device_and_manual_retry(self):
+        ticket = self.offer()
+        first = self.fleet.snapshot()["jobs"][0]
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        with self.fleet.connect() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM grants WHERE job=?", (first["id"],)).fetchone()[0],
+                1,
+            )
+            db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (first["id"],))
+            db.execute("UPDATE grants SET expires=0 WHERE job=?", (first["id"],))
+        failed = self.fleet.snapshot()["jobs"][0]
+        self.assertEqual((failed["status"], failed["ota_error"]), ("Failed", "OTA_OFFER_UNCONFIRMED"))
+        self.download(ticket, 404)
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.post(
+            "admin/fleet",
+            dict(action="retry_ota", job=first["id"], confirm=""),
+            self.admin,
+            400,
+        )
+        self.post(
+            "admin/fleet",
+            dict(action="retry_ota", job=first["id"], confirm="INSTALL"),
+            self.admin,
+        )
+        self.post(
+            "admin/fleet",
+            dict(action="retry_ota", job=first["id"], confirm="INSTALL"),
+            self.admin,
+            400,
+        )
+        offer = self.post("fleet/check-in", self.check, self.device)
+        self.assertNotEqual(offer["id"], first["id"])
+        self.assertNotEqual(offer["ticket"], ticket)
+        self.assertEqual(self.download(offer["ticket"], 200), self.image.read_bytes())
+        jobs = self.fleet.snapshot()["jobs"]
+        self.assertEqual(len(jobs), 2)
+        self.assertEqual(next(j for j in jobs if j["id"] == first["id"])["status"], "Failed")
+
+    def test_late_device_failure_replaces_unconfirmed_outcome(self):
+        self.offer()
+        job = self.fleet.snapshot()["jobs"][0]
+        with self.fleet.connect() as db:
+            db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (job["id"],))
+            db.execute("UPDATE grants SET expires=0 WHERE job=?", (job["id"],))
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_OFFER_UNCONFIRMED")
+        self.post(
+            "fleet/check-in",
+            dict(
+                self.check,
+                ack=job["id"],
+                failed=True,
+                ota_error="OTA_DOWNLOAD_FAILED",
+                ota_native=-26,
+            ),
+            self.device,
+        )
+        failed = self.fleet.snapshot()["jobs"][0]
+        self.assertEqual(
+            (failed["status"], failed["ota_error"], failed["ota_native"]),
+            ("Failed", "OTA_DOWNLOAD_FAILED", -26),
+        )
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+
+    def test_received_never_reoffered_or_retried_while_flash_unknown(self):
+        self.download(self.offer(), 200)
+        job = self.fleet.snapshot()["jobs"][0]
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.post(
+            "admin/fleet",
+            dict(action="retry_ota", job=job["id"], confirm="INSTALL"),
+            self.admin,
+            400,
+        )
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Received")
 
     def test_expired_ticket_legacy_ack(self):
         ticket = self.offer()
@@ -500,9 +604,17 @@ class LiveTests(unittest.TestCase):
         path.write_bytes(image)
         Path(str(path) + ".sig").write_bytes(sign("2.0.2"))
         self.post(
-            "fleet/check-in", dict(device="node", firmware="2.0.0", mode="Autonomous", ota=True), device
+            "fleet/check-in",
+            dict(device="node", firmware="2.0.0", mode="Autonomous", ota=True),
+            device,
         )
-        command = dict(action="update", kind="OTA", devices=["node"], target="2.0.2", confirm="INSTALL")
+        command = dict(
+            action="update",
+            kind="OTA",
+            devices=["node"],
+            target="2.0.2",
+            confirm="INSTALL",
+        )
         with self.assertRaisesRegex(ValueError, "identical firmware"):
             self.fleet.admin(command)
         with self.fleet.connect() as db:
@@ -527,7 +639,11 @@ class LiveTests(unittest.TestCase):
         self.download(ticket, 404)
         self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_VERIFY_FAILED")
         self.image.write_bytes(original)
-        self.post("admin/fleet", dict(action="revoke", device="node", reason="manual"), self.admin)
+        self.post(
+            "admin/fleet",
+            dict(action="revoke", device="node", reason="manual"),
+            self.admin,
+        )
         self.download(ticket, 404)
 
     def test_activity_does_not_authenticate(self):
@@ -559,7 +675,9 @@ class LiveTests(unittest.TestCase):
         headers = {"X-Device-Token": key}
         self.post("fleet/check-in", dict(body, rssi=300), headers, 400)
         data = self.post(
-            "admin/fleet", dict(action="analytics", sensor="moisture_pct", connectivity=True), self.admin
+            "admin/fleet",
+            dict(action="analytics", sensor="moisture_pct", connectivity=True),
+            self.admin,
         )
         self.assertEqual(data["nodes"][0]["checkin_error"], 400)
         self.assertEqual(data["nodes"][0]["sensor_activity"], now)
@@ -578,12 +696,20 @@ class LiveTests(unittest.TestCase):
         report = dict(
             now=2000,
             devices=[
-                dict(id=name, enrolled=100, seen=None, firebase=False, revoked=name == "retired")
+                dict(
+                    id=name,
+                    enrolled=100,
+                    seen=None,
+                    firebase=False,
+                    revoked=name == "retired",
+                )
                 for name in ("stale", "missing", "retired")
             ],
         )
         with patch.object(
-            monitor, "readings", return_value={"other": 1999, "retired": 1999, "stale": 1279}
+            monitor,
+            "readings",
+            return_value={"other": 1999, "retired": 1999, "stale": 1279},
         ):
             monitor.annotate(report)
         self.assertFalse(any("sensor_activity" in d for d in report["devices"]))
@@ -666,7 +792,8 @@ class LiveTests(unittest.TestCase):
         info = self.post("admin/fleet", check, self.admin)
         self.assertNotIn(digest, json.dumps(info))
         self.assertEqual(
-            info["fingerprint"], hashlib.sha256(f"astra-setup-v1:{device}:{digest}".encode()).hexdigest()
+            info["fingerprint"],
+            hashlib.sha256(f"astra-setup-v1:{device}:{digest}".encode()).hexdigest(),
         )
         api.FLEET = Fleet(Path(self.root) / "new.db", cloud)
         cloud.refresh(api.FLEET)

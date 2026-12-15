@@ -279,7 +279,8 @@ function otaDiagnostic(j) {
       "Asynchronous OTA requires UNO R4 WiFi connectivity firmware 0.5.0 or newer. Update via Arduino IDE over USB, then restore the sketch.",
     OTA_DNS_FAILED:
       "The board could not resolve the Core hostname. Check router DNS and internet connectivity.",
-    OTA_URL_TOO_LONG: "Core host is too long for the UNO WiFiS3 OTA command buffer. Use a shorter HTTPS host; no download was started.",
+    OTA_URL_TOO_LONG:
+      "Core host is too long for the UNO WiFiS3 OTA command buffer. Use a shorter HTTPS host; no download was started.",
     OTA_SIZE_INVALID:
       "Package length or byte count was missing or inconsistent. Deploy the matching backend and check the signed release before retrying.",
     OTA_DOWNLOAD_TIMEOUT:
@@ -292,6 +293,8 @@ function otaDiagnostic(j) {
       "The modem rejected the CA setup. Check the trusted PEM in the flashed header.",
     OTA_DOWNLOAD_FAILED:
       "The board could not finish downloading. Check Wi-Fi, HTTPS trust and Core availability. This code alone does not identify a TLS fault.",
+    OTA_OFFER_UNCONFIRMED:
+      "The offer expired without a confirmed download request. The device may be offline or restarted; the cause is unknown. It will not be offered again without your authorization.",
     OTA_TICKET_EXPIRED:
       "The request arrived after the 90-second download window. Check network and server delays.",
     OTA_STORAGE_FAILED:
@@ -331,8 +334,14 @@ function otaStatus(d) {
 
 function openOTAStudio(fleet) {
   if (preview || !fleet.ota_ready)
-    return openPanel("OTA Studio unavailable", "<p>Sign in and configure private OTA storage and the verification key first.</p>");
-  openPanel("OTA Studio", `<p>Package and sign locally in your browser. Your private key is never uploaded. A verified upload only stages the release; installation still requires confirmation.</p><p id="studio-status" role="status"></p><iframe id="ota-studio-frame" title="OTA Studio" src="/admin/ota-studio.html" sandbox="allow-scripts allow-downloads" style="width:100%;height:70vh;border:0;background:white"></iframe>`);
+    return openPanel(
+      "OTA Studio unavailable",
+      "<p>Sign in and configure private OTA storage and the verification key first.</p>",
+    );
+  openPanel(
+    "OTA Studio",
+    `<p>Package and sign locally in your browser. Your private key is never uploaded. A verified upload only stages the release; installation still requires confirmation.</p><p id="studio-status" role="status"></p><iframe id="ota-studio-frame" title="OTA Studio" src="/admin/ota-studio.html" sandbox="allow-scripts allow-downloads" style="width:100%;height:70vh;border:0;background:white"></iframe>`,
+  );
   const frame = $("#ota-studio-frame");
   let busy = false;
   async function receive(event) {
@@ -340,33 +349,71 @@ function openOTAStudio(fleet) {
       window.removeEventListener("message", receive);
       return;
     }
-    if (event.source !== frame.contentWindow || event.origin !== "null" || event.data?.type !== "astra-studio-stage" || busy) return;
-    const {device, version, board, image, signature} = event.data;
-    const selected = fleet.devices.find(d => !d.revoked && d.id === device && d.model === board);
+    if (
+      event.source !== frame.contentWindow ||
+      event.origin !== "null" ||
+      event.data?.type !== "astra-studio-stage" ||
+      busy
+    )
+      return;
+    const { device, version, board, image, signature } = event.data;
+    const selected = fleet.devices.find(
+      (d) => !d.revoked && d.id === device && d.model === board,
+    );
     const status = $("#studio-status");
-    if (!selected || !(image instanceof Uint8Array) || !image.length || image.length > 8388608 || !(signature instanceof Uint8Array) || signature.length !== 64 || typeof version !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version)) {
-      status.textContent = "Invalid release or target device. Check the device ID, board and version.";
+    if (
+      !selected ||
+      !(image instanceof Uint8Array) ||
+      !image.length ||
+      image.length > 8388608 ||
+      !(signature instanceof Uint8Array) ||
+      signature.length !== 64 ||
+      typeof version !== "string" ||
+      !/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version)
+    ) {
+      status.textContent =
+        "Invalid release or target device. Check the device ID, board and version.";
       return;
     }
     busy = true;
     status.textContent = "Uploading and verifying signed release…";
     try {
-      const hex = Array.from(signature, b => b.toString(16).padStart(2, "0")).join("");
-      const response = await fetch("/api/admin/ota-upload", {method:"POST", redirect:"error", headers:{"X-Admin-Token":session.getItem(TOKEN_KEY), "X-Device-ID":device, "X-Firmware-Version":version, "X-Release-Signature":hex, "Content-Type":"application/octet-stream"}, body:image});
+      const hex = Array.from(signature, (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      const response = await fetch("/api/admin/ota-upload", {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "X-Admin-Token": session.getItem(TOKEN_KEY),
+          "X-Device-ID": device,
+          "X-Firmware-Version": version,
+          "X-Release-Signature": hex,
+          "Content-Type": "application/octet-stream",
+        },
+        body: image,
+      });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.digest) throw Error(result.error || `Upload failed (${response.status}).`);
+      if (!response.ok || !result.digest)
+        throw Error(result.error || `Upload failed (${response.status}).`);
       if (frame.isConnected && popup.open) {
         window.removeEventListener("message", receive);
         popup.close();
-        reviewOTA({staged:result, board:selected});
+        reviewOTA({ staged: result, board: selected });
       }
       refresh();
     } catch (e) {
       if (frame.isConnected) status.textContent = e.message || "Upload failed.";
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+    }
   }
   window.addEventListener("message", receive);
-  popup.addEventListener("close", () => window.removeEventListener("message", receive), {once:true});
+  popup.addEventListener(
+    "close",
+    () => window.removeEventListener("message", receive),
+    { once: true },
+  );
 }
 
 function uploadOTA(fleet, selected) {
@@ -1092,6 +1139,9 @@ async function loadPlatform() {
           (j.ota_error ? `<br><small>${esc(j.ota_error)}</small>` : ""),
         when(j.updated),
         actionButton("detail", "Details") +
+          (j.kind === "OTA" && j.status === "Failed"
+            ? actionButton("retry-ota", "Reattempt")
+            : "") +
           (j.status === "Queued" ||
           (j.kind === "OTA" && j.status === "Offered") ||
           (j.kind === "Firmware" && pendingStates.includes(j.status))
@@ -1102,6 +1152,14 @@ async function loadPlatform() {
         if (op === "studio") return openOTAStudio(f);
         if (op === "upload-ota") return uploadOTA(f);
         if (op === "devices") return go("devices");
+        if (op === "retry-ota")
+          return fleetForm(
+            "Reattempt OTA?",
+            `<p>Reattempt ${esc(j.target)} on ${esc(j.device)} using the same verified release. Confirm the board is not flashing, check its actual running version, and keep USB recovery available. This creates a new delivery; it does not resume the old one.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
+            "Authorize reattempt",
+            ({ confirm }) => fleetCall("retry_ota", { job: j.id, confirm }),
+            true,
+          );
         if (op === "detail")
           return openPanel(
             "Delivery details",

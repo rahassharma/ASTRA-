@@ -15,6 +15,15 @@ class UnoRecoveryTests(unittest.TestCase):
         with zipfile.ZipFile(ROOT.parent / "ASTRA-UNO-R4-Setup.zip") as kit:
             self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), SKETCH.read_bytes())
 
+    def test_firebase_ping_does_not_hide_a_failed_core_poll(self):
+        sketch = SKETCH.read_text()
+        block = sketch[
+            sketch.index("// Separate command-only poll.") : sketch.index("// FIREBASE RESEARCH LOG PUSH")
+        ]
+        self.assertIn("[OTA] Core poll connect failed; retry when idle", block)
+        self.assertIn('if (!statusLine.startsWith("HTTP/")) return false;', block)
+        self.assertIn("return false;", block[block.index("if (!client.connect(BACKEND_HOST") :])
+
     def test_ota_stages(self):
         sketch = SKETCH.read_text()
         source = sketch[
@@ -39,6 +48,7 @@ const char *backendHost="test.invalid";
 uint32_t clockMs=UINT32_MAX-200;
 uint32_t millis(){return clockMs;}
 bool relayState=false,bleInitialized=true,connected=false,dns=true;
+bool retryFleet=false; uint32_t retryFleetAt=0;
 struct {bool central(){return connected;} void poll(){}} BLE;
 struct IPAddress {IPAddress(int,int,int,int){} int operator[](int){return 20;}};
 struct {int hostByName(const char*,IPAddress&){return dns;}} WiFi;
@@ -69,7 +79,7 @@ struct OTAUpdate {
 """
         test = r"""
 void reset(){
-  otaActive=otaLocked=relayState=connected=false;otaFailure=nullptr;dns=true;
+  otaActive=otaLocked=relayState=connected=retryFleet=false;otaFailure=nullptr;dns=true;
   calls=installs=receipts=latency=failure=declaredCertSize=sentCertSize=0;backendHost="test.invalid";
   otaExpected=length=bytes=500; strcpy(otaModem,"0.5.0");pendingTicket=String(64,'a');
 }
@@ -88,7 +98,7 @@ int main(){
   reset();assert(setTerminatedOtaCA(nullptr)==-25 && !calls);
   assert(setTerminatedOtaCA("")==-25 && !calls);
   reset();relayState=true;applyPendingRelease(false);failed("OTA_NOT_IDLE");assert(!calls);
-  reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls);
+  reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls && retryFleet && uint32_t(millis()-retryFleetAt)>=60000);
   reset();backendHost="abcdefghijklmnopqrstuvwxyzabc.invalid";applyPendingRelease(false);failed("OTA_URL_TOO_LONG");assert(!calls && !otaLocked);
   // Full command including CRLF must fit in the 127 usable buffer bytes.
   assert(strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + strlen("https://astra-1-uf7q.onrender.com/r/") + 64 + strlen(",/u\r\n") == 125);
@@ -124,9 +134,7 @@ int main(){
             sketch.index("bool wifiLoggingReady") : sketch.index("// NOTE (verify on real hardware")
         ]
         timeout = next(
-            line
-            for line in sketch.splitlines()
-            if line.startswith("const uint32_t WIFI_CONNECT_TIMEOUT_MS")
+            line for line in sketch.splitlines() if line.startswith("const uint32_t WIFI_CONNECT_TIMEOUT_MS")
         )
         with tempfile.TemporaryDirectory() as folder:
             executable = str(Path(folder) / "wifi")
@@ -193,20 +201,22 @@ int main(){
   }
   assert(wifiPollDelay==30000 && !reportRetryDue(millis()));
   tick(30000);WiFi.state=WL_CONNECTED;WiFi.ip=IPAddress(10,0,0,7);
-  tick(1000);assert(wifiLoggingReady && reportRetryDue(millis()) && wifiBackoff==5000);
-  retryFleet=false;
+  tick(1000);assert(wifiLoggingReady && reportRetryDue(millis()) && wifiBackoff==30000);
+  finishReport(true,true,true,true);assert(wifiBackoff==5000 && !retryFleet && !retryArchive);
   WiFi.state=0;
   tick(5000);assert(!wifiLoggingReady && retryFleet);
   tick(5000);WiFi.state=WL_CONNECTED;tick(1000);
-  assert(wifiLoggingReady && !reportRetryDue(millis()));
-  tick(54000);assert(reportRetryDue(millis()));
+  assert(wifiLoggingReady && reportRetryDue(millis()) && retryFleet && retryArchive);
+  finishReport(true,true,true,true);
   // Archive connect failed, Core replied. Retry only Firebase.
   finishReport(false,true,false,false);
   assert(!retryFleet && retryArchive);
   tick(59999);assert(!reportRetryDue(millis()));
   tick(1);assert(reportRetryDue(millis()));
   finishReport(true,true,false,false);
-  assert(!retryArchive && wifiLoggingReady);
+  assert(retryArchive && wifiLoggingReady && !reportRetryDue(millis()));
+  tick(60000);assert(reportRetryDue(millis()));
+  finishReport(true,true,true,true);assert(!retryArchive);
   // Lost Firebase response after sending must not cause duplicate writes.
   finishReport(false,false,false,true);
   assert(retryFleet && !retryArchive);
@@ -218,6 +228,9 @@ int main(){
   assert(retryFleet && retryArchive && WiFi.resets==resets);
   tick(60000);assert(reportRetryDue(millis()));
   finishReport(true,false,false,false);
-  assert(!retryFleet && !retryArchive && WiFi.resets==resets+1 && !wifiLoggingReady);
+  assert(retryFleet && retryArchive && WiFi.resets==resets+1 && !wifiLoggingReady);
+  tick(wifiPollDelay);WiFi.state=WL_CONNECTED;tick(1000);
+  assert(wifiLoggingReady && reportRetryDue(millis()) && retryFleet && retryArchive);
+  finishReport(true,true,true,true);assert(!retryFleet && !retryArchive && wifiBackoff==5000);
 }
 """

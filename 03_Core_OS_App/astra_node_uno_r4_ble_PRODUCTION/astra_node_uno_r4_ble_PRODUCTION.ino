@@ -596,10 +596,13 @@ void serviceWiFi() {
   if (ip[0] != 0 && ip[0] < 224 && ip[0] != 127 && !(ip[0] == 169 && ip[1] == 254)) {
     if (!wifiLoggingReady) {
       Serial.print("[WIFI] Connected. IP: "); Serial.println(ip);
+      // Failed destinations get a fresh report immediately after rejoin,
+      // rather than waiting another minute or until the next 5-minute sample.
+      if (retryFleet || retryArchive) retryFleetAt = millis() - 60000UL;
     }
     wifiLoggingReady = true;
     wifiJoining = false;
-    wifiBackoff = 5000;
+    if (!retryFleet && !retryArchive) wifiBackoff = 5000;
     wifiPollDelay = 5000;
     return;
   }
@@ -609,6 +612,7 @@ void serviceWiFi() {
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
     if (wifiLoggingReady && !retryFleet && !retryArchive) {
       retryFleet = true;
+      retryArchive = true;
       retryFleetAt = now;
     }
 #endif
@@ -616,33 +620,34 @@ void serviceWiFi() {
   }
 }
 
-// Retry each affected destination once, with a fresh reading. A Firebase
+// Retry affected destinations with a fresh reading and bounded backoff. A Firebase
 // POST without a response may already have appended a row; never repeat it.
 bool reportRetryDue(uint32_t now) {
   return wifiLoggingReady && (retryFleet || retryArchive) && uint32_t(now - retryFleetAt) >= 60000;
 }
 
 void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool archiveStarted) {
+  // Recompute only the attempted destinations; a skipped one is passed as
+  // reached. Never retry an archive POST that might already have been sent.
   retryFleet = retryArchive = false;
-  if (retrying) {
-    // A skipped destination counts as reached. Only cycle a still-associated
-    // station after BOTH destinations failed twice, never on an HTTP rejection.
-    if (!fleetReached && !archiveReached) {
-      Serial.println("[WIFI] Both HTTPS paths still unavailable; restarting station");
-      releaseWiFiLink();
-    }
-    return;
-  }
 #if defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
   retryFleet = !fleetReached;
 #endif
   retryArchive = !archiveStarted && !archiveReached;
+  if (retrying && !fleetReached && !archiveReached) {
+    Serial.println("[WIFI] Both HTTPS paths still unavailable; restarting station");
+    retryFleetAt = millis();
+    releaseWiFiLink(); // keep retry flags; reconnect triggers a fresh report
+    return;
+  }
   if (retryFleet || retryArchive) {
     retryFleetAt = millis();
-    Serial.print("[WIFI] One retry in 60s when idle:");
+    Serial.print("[WIFI] Retry in 60s when idle:");
     if (retryFleet) Serial.print(" fleet");
     if (retryArchive) Serial.print(" Firebase");
     Serial.println("");
+  } else {
+    wifiBackoff = 5000;
   }
 }
 
@@ -665,7 +670,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.10"
+#define ASTRA_FIRMWARE_VERSION "2.0.12"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -700,6 +705,10 @@ void recordOtaFailure(const char *stage, int result) {
   otaFailure = stage;
   otaNative = result;
   otaElapsed = millis() - otaStarted;
+  // Report the failure on the next idle loop rather than waiting five minutes.
+  // This is best effort: a reset or unavailable network can still prevent it.
+  retryFleet = true;
+  retryFleetAt = millis() - 60000UL;
   Serial.print("[OTA] "); Serial.print(stage);
   Serial.print(" result="); Serial.print(result);
   Serial.print(" elapsed_ms="); Serial.println(otaElapsed);
@@ -1030,7 +1039,12 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   addOtaTelemetry(doc, false);
   body = "";
   serializeJson(doc, body);
-  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) return responseReceived;
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
+    // A successful Firebase ping is not a successful Core OTA poll. Keep
+    // retryFleet set so pending OTA failure details aren't silently dropped.
+    Serial.println("[OTA] Core poll connect failed; retry when idle");
+    return false;
+  }
   client.println("POST /api/fleet/ota HTTP/1.0");
   client.print("Host: "); client.println(BACKEND_HOST);
   client.print("X-Device-Token: "); client.println(ASTRA_DEVICE_TOKEN);
@@ -1044,6 +1058,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   Serial.print("[OTA] Poll: "); Serial.println(statusLine);
   if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
   client.stop();
+  if (!statusLine.startsWith("HTTP/")) return false;
 #endif
   return responseReceived;
 }

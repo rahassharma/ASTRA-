@@ -124,7 +124,8 @@ def save_transfer(db, job, p, verified=False):
 
 def verified_receipt(db, device, p):
     job = db.execute(
-        "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status='Received'", (device,)
+        "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status='Received'",
+        (device,),
     ).fetchone()
     if job and job["id"] == p.get("ack") and not p.get("failed"):
         save_transfer(db, job, p, verified=True)
@@ -135,12 +136,58 @@ def ota_diagnostic(db, job, code, source, native=None):
     if type(native) is not int or not -2147483648 <= native <= 2147483647:
         native = None
     db.execute(
-        "INSERT OR REPLACE INTO ota_diagnostics VALUES(?,?,?,?)", (job["id"], code, source, native)
+        "INSERT OR REPLACE INTO ota_diagnostics VALUES(?,?,?,?)",
+        (job["id"], code, source, native),
     )
     detail = f"{job['id']} · {code} · {source}"
     if native is not None:
         detail += f" ({native})"
     audit(db, "OTA diagnostic", job["device"], detail)
+
+
+def expire_unconfirmed_offers(db, now):
+    # Never reissue an offer. Expired or lost grants cannot establish whether
+    # a request reached Core, so report an unconfirmed outcome, not a diagnosis.
+    rows = db.execute(
+        """SELECT j.* FROM jobs j WHERE j.kind='OTA' AND j.status='Offered'
+           AND j.updated<=? AND NOT EXISTS
+             (SELECT 1 FROM grants g WHERE g.job=j.id AND g.expires>?)""",
+        (now - 90, now),
+    ).fetchall()
+    for job in rows:
+        db.execute("DELETE FROM grants WHERE job=?", (job["id"],))
+        if not db.execute(
+            "UPDATE jobs SET status='Failed',updated=? WHERE id=? AND status='Offered'",
+            (now, job["id"]),
+        ).rowcount:
+            continue
+        if not db.execute("SELECT 1 FROM ota_diagnostics WHERE job=?", (job["id"],)).fetchone():
+            ota_diagnostic(db, job, "OTA_OFFER_UNCONFIRMED", "Server")
+        audit(db, "OTA failed", job["device"], job["id"])
+
+
+def accept_late_ota_failure(db, device, p):
+    # An expired offer may be marked Failed before the device reconnects. Keep
+    # the actual device evidence if it later arrives for that exact job.
+    if p.get("failed") is not True or not isinstance(p.get("ack"), str):
+        return
+    job = db.execute(
+        """SELECT j.* FROM jobs j JOIN ota_diagnostics d ON d.job=j.id
+           WHERE j.id=? AND j.device=? AND j.kind='OTA' AND j.status='Failed'
+           AND d.code='OTA_OFFER_UNCONFIRMED'""",
+        (p["ack"], device),
+    ).fetchone()
+    if not job:
+        return
+    save_transfer(db, job, p)
+    code = p.get("ota_error")
+    ota_diagnostic(
+        db,
+        job,
+        (code if isinstance(code, str) and code in BOARD_OTA_ERRORS else "OTA_DEVICE_FAILED"),
+        "Device",
+        p.get("ota_native"),
+    )
 
 
 def check_release_history(db, device, target, digest):
@@ -218,7 +265,11 @@ def research(db, p, now):
             bucket[0] += value
             bucket[1] += 1
     series = [
-        dict(time=start + (i + 1) * step, count=count, mean=round(total / count, 3) if count else None)
+        dict(
+            time=start + (i + 1) * step,
+            count=count,
+            mean=round(total / count, 3) if count else None,
+        )
         for i, (total, count) in enumerate(bins)
     ]
     return dict(now=now, farms=farms, nodes=nodes, series=series, step=step)
@@ -266,15 +317,15 @@ def new_ticket(db, owner, p, now):
         if not row or (farm and farm != row["farm"]):
             raise ValueError("That device is not assigned to your farm.")
         farm = row["farm"]
-    if (
-        farm
-        and not db.execute("SELECT 1 FROM active_farms WHERE id=? AND owner=?", (farm, owner)).fetchone()
-    ):
+    if farm and not db.execute("SELECT 1 FROM active_farms WHERE id=? AND owner=?", (farm, owner)).fetchone():
         raise ValueError("Farm unavailable.")
     if category in ("Device replacement", "Device de-enrollment") and not device:
         raise ValueError("Select the device for this request.")
     ticket = uid()
-    db.execute("INSERT INTO support VALUES(?,?,?,'',?,'Open',?)", (ticket, owner, topic, now, now))
+    db.execute(
+        "INSERT INTO support VALUES(?,?,?,'',?,'Open',?)",
+        (ticket, owner, topic, now, now),
+    )
     db.execute("INSERT INTO ticket_meta VALUES(?,?,?,?,0)", (ticket, category, farm, device))
     ticket_event(db, ticket, "User", text(p, "message", 1500, True) or topic, "Open", now)
     return ticket
@@ -310,7 +361,8 @@ def archive_farm(db, farm, now):
     if not db.execute("INSERT OR IGNORE INTO removed_farms VALUES(?,?)", (farm, now)).rowcount:
         return
     db.execute(
-        "UPDATE devices SET revoked=?,credential=NULL WHERE farm=? AND revoked IS NULL", (now, farm)
+        "UPDATE devices SET revoked=?,credential=NULL WHERE farm=? AND revoked IS NULL",
+        (now, farm),
     )
     db.execute(
         """UPDATE jobs SET status='Cancelled',updated=?
@@ -408,17 +460,22 @@ class Fleet:
         """Restore Firebase enrollments and import unseen samples, never replay jobs."""
         farm = node["farm"]
         core = node.get("channel") == "core"
-        if (
-            core
-            and not node.get("revoked")
-            and not re.fullmatch("[a-f0-9]{64}", node.get("core_hash") or "")
-        ):
+        if core and not node.get("revoked") and not re.fullmatch("[a-f0-9]{64}", node.get("core_hash") or ""):
             raise ValueError("Missing Core credential digest.")
         with self.connect() as db:
             db.execute(
                 "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
                 tuple(
-                    farm.get(k) for k in ("id", "owner", "name", "district", "area", "crop", "updated")
+                    farm.get(k)
+                    for k in (
+                        "id",
+                        "owner",
+                        "name",
+                        "district",
+                        "area",
+                        "crop",
+                        "updated",
+                    )
                 ),
             )
             owner = db.execute("SELECT owner FROM farms WHERE id=?", (farm["id"],)).fetchone()
@@ -430,9 +487,7 @@ class Fleet:
                 (device,),
             ).fetchone()
             if row and (
-                (row["seq"] is None) != core
-                or row["farm"] != farm["id"]
-                or row["model"] != node["model"]
+                (row["seq"] is None) != core or row["farm"] != farm["id"] or row["model"] != node["model"]
             ):
                 raise ValueError("Firebase device identity conflict.")
             if not row:
@@ -461,7 +516,8 @@ class Fleet:
                 return
             if node.get("revoked"):
                 db.execute(
-                    "UPDATE devices SET revoked=?, credential=NULL WHERE id=?", (node["revoked"], device)
+                    "UPDATE devices SET revoked=?, credential=NULL WHERE id=?",
+                    (node["revoked"], device),
                 )
                 return
             if core:
@@ -478,13 +534,21 @@ class Fleet:
             records = [r for r in missed if previous < r["seq"] < latest["seq"]]
             for record in sorted(records, key=lambda r: r["seq"]) + [latest]:
                 values = measurement(
-                    {**record.get("vitals", {}), "firmware": record["firmware"], "mode": record["mode"]}
+                    {
+                        **record.get("vitals", {}),
+                        "firmware": record["firmware"],
+                        "mode": record["mode"],
+                    }
                 )
                 store_sample(db, device, record["seen"], *values)
-            db.execute("UPDATE firebase_links SET seq=? WHERE device=?", (latest["seq"], device))
+            db.execute(
+                "UPDATE firebase_links SET seq=? WHERE device=?",
+                (latest["seq"], device),
+            )
 
     def snapshot(self):
-        with self.connect(False) as db:
+        with self.connect() as db:
+            expire_unconfirmed_offers(db, int(time.time()))
             devices = many(
                 db,
                 """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals,
@@ -503,7 +567,8 @@ class Fleet:
                 enrollment_storage=self.enrollment_storage(),
                 firebase_ping=bool(self.cloud and self.cloud.host),
                 sessions=many(
-                    db, "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC"
+                    db,
+                    "SELECT owner,id,days,started,collected FROM core_sessions ORDER BY started DESC",
                 ),
                 farms=many(db, "SELECT * FROM active_farms ORDER BY updated DESC"),
                 devices=devices,
@@ -557,7 +622,8 @@ class Fleet:
         if action == "analytics":
             with self.connect(False) as db:
                 return dict(
-                    research(db, p, int(time.time())), firebase=self.cloud.status if self.cloud else None
+                    research(db, p, int(time.time())),
+                    firebase=self.cloud.status if self.cloud else None,
                 )
         if action == "snapshot":
             return self.snapshot()
@@ -578,7 +644,8 @@ class Fleet:
                 if not record or text(p, "confirm") != record["name"]:
                     raise ValueError("Type the current farm name exactly to confirm.")
                 count = db.execute(
-                    "SELECT COUNT(*) FROM devices WHERE farm=? AND revoked IS NULL", (farm,)
+                    "SELECT COUNT(*) FROM devices WHERE farm=? AND revoked IS NULL",
+                    (farm,),
                 ).fetchone()[0]
                 if count != p.get("count"):
                     raise ValueError("The device count changed. Refresh the farm list and review again.")
@@ -625,9 +692,7 @@ class Fleet:
                     raise ValueError(
                         "Enrollment blocked: configure private Firebase storage or mount a persistent disk for ASTRA_FLEET_DB."
                     )
-                cloud = (
-                    self.cloud if self.cloud and self.cloud.host and p.get("channel") != "core" else None
-                )
+                cloud = self.cloud if self.cloud and self.cloud.host and p.get("channel") != "core" else None
                 if p.get("channel") == "firebase" and not cloud:
                     raise ValueError("Configure Firebase before enrollment.")
                 token = secrets.token_urlsafe(32)
@@ -662,6 +727,34 @@ class Fleet:
                     self.cloud.revoke(device, now)
             elif action == "update":
                 return self.queue(db, p, now)
+            elif action == "retry_ota":
+                job_id = identifier(p, "job")
+                job = db.execute(
+                    "SELECT * FROM jobs WHERE id=? AND kind='OTA' AND status='Failed'",
+                    (job_id,),
+                ).fetchone()
+                if not job:
+                    raise ValueError("Only a failed OTA delivery can be reattempted.")
+                if p.get("confirm") != "INSTALL":
+                    raise ValueError("Type INSTALL to authorize another OTA attempt.")
+                result = self.queue(
+                    db,
+                    {
+                        "devices": [job["device"]],
+                        "kind": "OTA",
+                        "target": job["target"],
+                        "digest": job["digest"],
+                        "confirm": "INSTALL",
+                    },
+                    now,
+                )
+                audit(
+                    db,
+                    "OTA reattempt authorized",
+                    job["device"],
+                    job_id + " → " + result["batch"],
+                )
+                return result
             elif action == "cancel":
                 job = identifier(p, "job")
                 if not db.execute(
@@ -688,7 +781,8 @@ class Fleet:
                         (ticket, owner, text(p, "topic", 240), message, now, now),
                     )
                 db.execute(
-                    "INSERT OR IGNORE INTO ticket_meta VALUES(?,'Setup assistance','','',1)", (ticket,)
+                    "INSERT OR IGNORE INTO ticket_meta VALUES(?,'Setup assistance','','',1)",
+                    (ticket,),
                 )
                 ticket_event(db, ticket, "Admin", message, "Sent", now)
                 audit(db, "Setup guidance sent", owner, ticket)
@@ -702,7 +796,8 @@ class Fleet:
             raise ValueError("Version must be at most 32 characters.")
         with self.connect() as db:
             node = db.execute(
-                "SELECT model,firmware FROM devices WHERE id=? AND revoked IS NULL", (device,)
+                "SELECT model,firmware FROM devices WHERE id=? AND revoked IS NULL",
+                (device,),
             ).fetchone()
             if not node:
                 raise ValueError("Select an enrolled device.")
@@ -735,6 +830,8 @@ class Fleet:
                 raise PermissionError("Device enrollment invalid.")
             if p.get("ota_verified") is True:
                 return verified_receipt(db, device, p)
+            expire_unconfirmed_offers(db, int(time.time()))
+            accept_late_ota_failure(db, device, p)
             job = db.execute(
                 "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",
                 (device,),
@@ -777,9 +874,7 @@ class Fleet:
             if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
                 if not self.cloud or kind != "OTA":
                     raise ValueError("Firebase boards require a configured signed OTA channel.")
-            node = db.execute(
-                "SELECT * FROM devices WHERE id=? AND revoked IS NULL", (device,)
-            ).fetchone()
+            node = db.execute("SELECT * FROM devices WHERE id=? AND revoked IS NULL", (device,)).fetchone()
             if not node:
                 raise ValueError("A device is missing or de-enrolled. Refresh and retry.")
             if db.execute(
@@ -808,7 +903,10 @@ class Fleet:
                 (job_id, batch, device, kind, target, url, digest, now, now),
             )
             if kind == "OTA":
-                db.execute("INSERT INTO ota_transfer(job,size) VALUES(?,?)", (job_id, len(image)))
+                db.execute(
+                    "INSERT INTO ota_transfer(job,size) VALUES(?,?)",
+                    (job_id, len(image)),
+                )
             audit(db, "Update queued", device, f"{kind} → {target} · {batch}")
         return {"batch": batch}
 
@@ -829,6 +927,10 @@ class Fleet:
                 if not isinstance(code, str) or code not in BOARD_OTA_ERRORS:
                     code = "OTA_DEVICE_FAILED"
                 ota_diagnostic(db, job, code, "Device", p.get("ota_native"))
+        elif status == "Offered":
+            # One offer per authorized job, even across device reboots. A lost
+            # response is an uncertain outcome, not permission to resend.
+            return {}
         elif status == "Received":
             if now - job["updated"] < 1800:
                 return {}
@@ -843,7 +945,10 @@ class Fleet:
             status = "Offered"
             db.execute("DELETE FROM ota_diagnostics WHERE job=?", (job["id"],))
         if status != job["status"]:
-            db.execute("UPDATE jobs SET status=?,updated=? WHERE id=?", (status, now, job["id"]))
+            db.execute(
+                "UPDATE jobs SET status=?,updated=? WHERE id=?",
+                (status, now, job["id"]),
+            )
             audit(db, "OTA " + status.lower(), job["device"], job["id"])
         if status != "Offered":
             return {}
@@ -853,7 +958,10 @@ class Fleet:
             "INSERT INTO grants VALUES(?,?,?)",
             (hashlib.sha256(ticket.encode()).hexdigest(), job["id"], now + 90),
         )
-        db.execute("UPDATE ota_transfer SET modem=? WHERE job=?", (vitals.get("ota_modem"), job["id"]))
+        db.execute(
+            "UPDATE ota_transfer SET modem=? WHERE job=?",
+            (vitals.get("ota_modem"), job["id"]),
+        )
         transfer = db.execute("SELECT size FROM ota_transfer WHERE job=?", (job["id"],)).fetchone()
         return dict(
             id=job["id"],
@@ -893,7 +1001,10 @@ class Fleet:
             if not failure:
                 db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
                 db.execute("DELETE FROM ota_diagnostics WHERE job=?", (row["id"],))
-                db.execute("UPDATE jobs SET status='Received',updated=? WHERE id=?", (now, row["id"]))
+                db.execute(
+                    "UPDATE jobs SET status='Received',updated=? WHERE id=?",
+                    (now, row["id"]),
+                )
                 audit(db, "OTA download requested", row["device"], row["id"])
                 return content
             ota_diagnostic(db, row, failure, "Server")
@@ -930,6 +1041,8 @@ class Fleet:
                 return verified_receipt(db, device, p)
             level = vitals["diagnostics"]
             store_sample(db, device, now, firmware, mode, vitals)
+            expire_unconfirmed_offers(db, now)
+            accept_late_ota_failure(db, device, p)
             job = db.execute(
                 "SELECT * FROM jobs WHERE device=? AND status IN ('Queued','Offered','Received')",
                 (device,),
@@ -947,11 +1060,14 @@ class Fleet:
                     else (
                         "Failed"
                         if acknowledged and p.get("failed") is True
-                        else "Received" if acknowledged or job["status"] == "Received" else "Offered"
+                        else ("Received" if acknowledged or job["status"] == "Received" else "Offered")
                     )
                 )
                 if job["status"] != status:
-                    db.execute("UPDATE jobs SET status=?,updated=? WHERE id=?", (status, now, job["id"]))
+                    db.execute(
+                        "UPDATE jobs SET status=?,updated=? WHERE id=?",
+                        (status, now, job["id"]),
+                    )
                     audit(db, "Update " + status.lower(), device, job["id"])
                 if status in ("Offered", "Received"):
                     return {k: job[k] for k in ("id", "kind", "target", "url", "digest")}
@@ -977,16 +1093,27 @@ class Fleet:
                 except (ValueError, TypeError):
                     skipped += 1
                     continue
-                if db.execute(
-                    "SELECT 1 FROM removed_farms WHERE id=?", ("workflow-" + owner,)
-                ).fetchone():
+                if db.execute("SELECT 1 FROM removed_farms WHERE id=?", ("workflow-" + owner,)).fetchone():
                     continue
                 count += db.execute(
                     "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
-                    ("workflow-" + owner, owner, name, district, area, crop, int(time.time())),
+                    (
+                        "workflow-" + owner,
+                        owner,
+                        name,
+                        district,
+                        area,
+                        crop,
+                        int(time.time()),
+                    ),
                 ).rowcount
             if count or skipped:
-                audit(db, "Cloud workflows imported", str(count), f"{skipped} invalid rows")
+                audit(
+                    db,
+                    "Cloud workflows imported",
+                    str(count),
+                    f"{skipped} invalid rows",
+                )
         return count, skipped
 
     def member(self, owner, p):
@@ -1023,7 +1150,8 @@ class Fleet:
                 if not assignment:
                     raise ValueError("Sync your farm first.")
                 last = db.execute(
-                    "SELECT * FROM advice WHERE farm=? ORDER BY rowid DESC LIMIT 1", (farm,)
+                    "SELECT * FROM advice WHERE farm=? ORDER BY rowid DESC LIMIT 1",
+                    (farm,),
                 ).fetchone()
                 if (
                     last
@@ -1034,11 +1162,10 @@ class Fleet:
                     return {"advisory": dict(last)}
                 item = uid()
                 db.execute(
-                    "INSERT INTO advice VALUES(?,?,?,?,?,NULL,NULL)", (item, farm, crop, message, now)
+                    "INSERT INTO advice VALUES(?,?,?,?,?,NULL,NULL)",
+                    (item, farm, crop, message, now),
                 )
-                return {
-                    "advisory": dict(db.execute("SELECT * FROM advice WHERE id=?", (item,)).fetchone())
-                }
+                return {"advisory": dict(db.execute("SELECT * FROM advice WHERE id=?", (item,)).fetchone())}
             elif action == "respond":
                 response = text(p, "response")
                 if (
@@ -1076,7 +1203,9 @@ class Fleet:
                 "devices": nodes,
                 "now": now,
                 "farms": many(
-                    db, "SELECT id,name FROM active_farms WHERE owner=? ORDER BY name", (owner,)
+                    db,
+                    "SELECT id,name FROM active_farms WHERE owner=? ORDER BY name",
+                    (owner,),
                 ),
                 "support": tickets(db, owner),
             }

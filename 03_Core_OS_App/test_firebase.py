@@ -67,9 +67,7 @@ class FirebaseTests(unittest.TestCase):
         return deepcopy(ref.tree.get(ref.key, {}))
 
     def test_core_enrollment_survives_no_ping_long_offline_and_revocation(self):
-        result = self.fleet.admin(
-            dict(action="enroll", channel="core", device="core", farm="workflow-alice")
-        )
+        result = self.fleet.admin(dict(action="enroll", channel="core", device="core", farm="workflow-alice"))
         token = result["credential"]
         self.assertIsNone(result["ping_host"])
         self.assertNotIn(token, json.dumps(self.data))
@@ -106,7 +104,8 @@ class FirebaseTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             retired.heartbeat(token, payload)
         self.assertEqual(
-            [d["id"] for d in retired.member("alice", dict(action="inbox"))["devices"]], ["uno"]
+            [d["id"] for d in retired.member("alice", dict(action="inbox"))["devices"]],
+            ["uno"],
         )
 
     def test_existing_core_registration_backup_without_changing_token(self):
@@ -129,7 +128,12 @@ class FirebaseTests(unittest.TestCase):
         self.cloud.request.side_effect = CloudUnavailable("offline")
         with self.assertRaises(CloudUnavailable):
             self.fleet.admin(
-                dict(action="enroll", device="missing", farm="workflow-alice", channel="core")
+                dict(
+                    action="enroll",
+                    device="missing",
+                    farm="workflow-alice",
+                    channel="core",
+                )
             )
         self.assertEqual([d["id"] for d in self.fleet.snapshot()["devices"]], ["uno"])
 
@@ -172,7 +176,14 @@ class FirebaseTests(unittest.TestCase):
             self.assertEqual(sum(r["count"] for r in report["series"]), 3)
             self.assertIsNone(report["nodes"][0]["soil_temp_c"])
         with self.assertRaises(ValueError):
-            fresh.admin(dict(action="update", devices=["uno"], kind="Diagnostics", target="Extended"))
+            fresh.admin(
+                dict(
+                    action="update",
+                    devices=["uno"],
+                    kind="Diagnostics",
+                    target="Extended",
+                )
+            )
         with self.assertRaises(PermissionError):
             fresh.heartbeat(self.token, self.payload)
 
@@ -182,12 +193,20 @@ class FirebaseTests(unittest.TestCase):
         self.cloud.refresh(self.fleet)
         with patch("fleet.verified_release", return_value=("a" * 64, b"fixture")):
             self.fleet.admin(
-                dict(action="update", kind="OTA", devices=["uno"], target="2.0.1", confirm="INSTALL")
+                dict(
+                    action="update",
+                    kind="OTA",
+                    devices=["uno"],
+                    target="2.0.1",
+                    confirm="INSTALL",
+                )
             )
             with self.assertRaises(PermissionError):
                 self.fleet.poll_ota("wrong", report)
             self.assertEqual(self.fleet.poll_ota(self.token, dict(report, relay=True)), {})
             offer = self.fleet.poll_ota(self.token, report)
+            # A restart or repeated Firebase poll must not issue another ticket.
+            self.assertEqual(self.fleet.poll_ota(self.token, report), {})
             self.assertEqual(self.fleet.download(offer["ticket"]), b"fixture")
             self.fleet.poll_ota(
                 self.token,
@@ -204,7 +223,42 @@ class FirebaseTests(unittest.TestCase):
             self.assertEqual((job["status"], job["ota_ms"]), ("Received", 5000))
             self.fleet.poll_ota(self.token, dict(report, firmware="2.0.1"))
             self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
-            self.assertEqual(len(self.fleet.admin(dict(action="history", device="uno"))["samples"]), 1)
+            self.assertEqual(
+                len(self.fleet.admin(dict(action="history", device="uno"))["samples"]),
+                1,
+            )
+
+    def test_firebase_unconfirmed_offer_requires_admin_reattempt(self):
+        report = dict(self.payload, firmware="2.0.0", relay=False, ble_connected=False)
+        accept(self.root, self.token, report)
+        self.cloud.refresh(self.fleet)
+        with patch("fleet.verified_release", return_value=("a" * 64, b"fixture")), patch(
+            "fleet.bind_queued_release"
+        ):
+            self.fleet.admin(
+                dict(
+                    action="update",
+                    kind="OTA",
+                    devices=["uno"],
+                    target="2.0.1",
+                    confirm="INSTALL",
+                )
+            )
+            offer = self.fleet.poll_ota(self.token, report)
+            self.assertEqual(self.fleet.poll_ota(self.token, report), {})
+            with self.fleet.connect() as db:
+                db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (offer["id"],))
+                db.execute("UPDATE grants SET expires=0 WHERE job=?", (offer["id"],))
+            failed = self.fleet.snapshot()["jobs"][0]
+            self.assertEqual(
+                (failed["status"], failed["ota_error"]),
+                ("Failed", "OTA_OFFER_UNCONFIRMED"),
+            )
+            self.assertEqual(self.fleet.poll_ota(self.token, report), {})
+            self.fleet.admin(dict(action="retry_ota", job=offer["id"], confirm="INSTALL"))
+            new = self.fleet.poll_ota(self.token, report)
+            self.assertNotEqual(new["id"], offer["id"])
+            self.assertNotEqual(new["ticket"], offer["ticket"])
 
     def test_remote_failure_poll(self):
         report = dict(self.payload, firmware="2.0.0", relay=False, ble_connected=False)
@@ -212,12 +266,24 @@ class FirebaseTests(unittest.TestCase):
         self.cloud.refresh(self.fleet)
         with patch("fleet.verified_release", return_value=("a" * 64, b"fixture")):
             self.fleet.admin(
-                dict(action="update", kind="OTA", devices=["uno"], target="2.0.1", confirm="INSTALL")
+                dict(
+                    action="update",
+                    kind="OTA",
+                    devices=["uno"],
+                    target="2.0.1",
+                    confirm="INSTALL",
+                )
             )
         offer = self.fleet.poll_ota(self.token, report)
         self.fleet.poll_ota(
             self.token,
-            dict(report, ack=offer["id"], failed=True, ota_error="OTA_CA_FAILED", ota_native=-1),
+            dict(
+                report,
+                ack=offer["id"],
+                failed=True,
+                ota_error="OTA_CA_FAILED",
+                ota_native=-1,
+            ),
         )
         self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_CA_FAILED")
 
