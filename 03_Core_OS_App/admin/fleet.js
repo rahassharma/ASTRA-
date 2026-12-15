@@ -1373,7 +1373,7 @@ async function loadPlatform() {
             ? (d.pending
                 ? actionButton("pending", "Pending")
                 : actionButton("update", "Update")) +
-              (!d.pending ? actionButton("upload-ota", "Upload OTA") : "") +
+              (!d.pending ? actionButton("upload-ota", "Upload OTA") + (d.model === "UNO R4 WiFi" ? actionButton("build-ota", "Build from sketch") : "") : "") +
               actionButton("revoke", "De-enroll", "danger")
             : ""),
       ],
@@ -1437,6 +1437,7 @@ async function loadPlatform() {
           );
         }
         if (op === "upload-ota") return uploadOTA(f, d);
+        if (op === "build-ota") return prepareManagedOTA(f, [d]);
         if (op === "update") return rollout([d]);
         fleetForm(
           "De-enroll device",
