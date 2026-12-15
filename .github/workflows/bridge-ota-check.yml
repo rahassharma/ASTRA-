@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'tools/uno-bridge-ota/**'
+      - 'tools/uno-ota-check/**'
       - '.github/workflows/bridge-ota-check.yml'
 permissions:
   contents: read
@@ -41,6 +42,7 @@ jobs:
           python3 tools/uno-bridge-ota/test_preservation.py
           python3 tools/uno-bridge-ota/test_boot_recovery.py
           python3 tools/uno-bridge-ota/test_read_only_check.py
+          python3 tools/uno-ota-check/test_check_ca.py
           python3 tools/uno-bridge-ota/package_bridge.py "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/bench-package"
           cp tools/uno-bridge-ota/BENCH-TEST.md "$RUNNER_TEMP/bench-package/"
       - uses: actions/upload-artifact@v4
