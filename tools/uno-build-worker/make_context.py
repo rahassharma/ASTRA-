@@ -45,7 +45,7 @@ def main():
         if source.is_symlink() or any(p.is_symlink() for p in source.rglob('*')):
             parser.error('Library contains a symbolic link: '+name)
         shutil.copytree(source,libraries/name,symlinks=False)
-    for path in (SKETCH,ROOT/'tools/uno-build-worker/worker.py',ROOT/'tools/uno-build-worker/container_entry.py'):
+    for path in (SKETCH,SKETCH.parent/'wifi_ble.h',SKETCH.parent/'wifi_store.h',ROOT/'tools/uno-build-worker/worker.py',ROOT/'tools/uno-build-worker/container_entry.py'):
         output=context/path.relative_to(ROOT);output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,output)
     shutil.copy2(Path(__file__).with_name('Dockerfile'),context/'Dockerfile')
     print('Created toolchain-only context. It contains no generated device headers.')

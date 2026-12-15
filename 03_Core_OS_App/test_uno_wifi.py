@@ -15,6 +15,8 @@ class UnoRecoveryTests(unittest.TestCase):
         with zipfile.ZipFile(ROOT.parent / "ASTRA-UNO-R4-Setup.zip") as kit:
             sketch = SKETCH.read_bytes()
             self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), sketch)
+            for header in ('wifi_ble.h','wifi_store.h'):
+                self.assertEqual(kit.read(f'{SKETCH.parent.name}/{header}'), (SKETCH.parent/header).read_bytes())
             self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.2"', sketch)
             self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.2"', kit.read(
                 'astra_node_uno_r4_ble_PRODUCTION/arduino_secrets.h'))

@@ -168,6 +168,13 @@ BLEByteCharacteristic relayCharacteristic("12345678-1234-5678-1234-56781234567f"
 // type) because this carries a whole packed struct, not a single number.
 BLECharacteristic cropProfileCharacteristic("12345678-1234-5678-1234-567812345680",
                                              BLERead | BLEWrite, 25 /* sizeof(CropProfile) -- static_assert below verifies this */);
+#if defined(ASTRA_ENABLE_WIFI_PROVISIONING) && ASTRA_ENABLE_WIFI_PROVISIONING && (!defined(ASTRA_ENABLE_CREDENTIAL_SYNC) || !ASTRA_ENABLE_CREDENTIAL_SYNC || !defined(ASTRA_DEVICE_ID) || !defined(ASTRA_DEVICE_TOKEN))
+#error "Wi-Fi provisioning requires device identity and credential sync"
+#endif
+#if defined(ASTRA_ENABLE_WIFI_PROVISIONING) && ASTRA_ENABLE_WIFI_PROVISIONING && defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
+#include "wifi_ble.h"
+#define ASTRA_HAS_WIFI_PROVISIONING 1
+#endif
 
 bool bleInitialized = false;
 
@@ -498,6 +505,9 @@ void setupBLE() {
   sensorService.addCharacteristic(lightCharacteristic);
   sensorService.addCharacteristic(relayCharacteristic);
   sensorService.addCharacteristic(cropProfileCharacteristic);
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  astra_wifi_ble::setupService(sensorService);
+#endif
 
   BLE.addService(sensorService);
 
@@ -673,15 +683,19 @@ static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character e
 #define ASTRA_FIRMWARE_VERSION "3.0.2"
 #endif
 #if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
-// Initial, header-provisioned credentials only. A later BLE provisioning protocol
-// must supply its own monotonically increasing, durable revision; never reset it
-// to 1 after a farmer changes networks. No secrets are printed or in telemetry.
+// Without provisioning this sends initial compiled settings. With provisioning,
+// it retries the persisted revision until acknowledged. Never log secrets.
 bool initialCredentialsSynced = false;
 void syncInitialCredentials() {
   if (initialCredentialsSynced || !wifiLoggingReady) return;
   StaticJsonDocument<256> request;
   request["device"] = ASTRA_DEVICE_ID;
-  request["revision"] = 1;
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  const uint32_t activeRevision = astra_wifi_ble::revision();
+#else
+  const uint32_t activeRevision = 1;
+#endif
+  request["revision"] = activeRevision;
   request["ssid"] = ssid;
   request["password"] = password;
   String body;
@@ -716,7 +730,7 @@ void syncInitialCredentials() {
   }
   client.stop();
   StaticJsonDocument<128> ack;
-  if (ok && !deserializeJson(ack, reply) && ack["revision"].is<unsigned long>() && ack["revision"].as<unsigned long>() == 1) {
+  if (ok && !deserializeJson(ack, reply) && ack["revision"].is<unsigned long>() && ack["revision"].as<unsigned long>() == activeRevision) {
     initialCredentialsSynced = true;
     Serial.println("[FLEET] Initial Wi-Fi settings synced.");
   } else {
@@ -1479,6 +1493,15 @@ void setup() {
 
   delay(2000); // let the connectivity module boot with the relay already off
   Serial.println("\nASTRA Node - UNO R4 WiFi / automatic recovery");
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  if (astra_wifi_ble::begin(ssid,password)) {
+    ssid=astra_wifi_ble::network();password=astra_wifi_ble::password();
+  } else {
+    // Never overwrite a corrupt/newer persisted record with compiled defaults.
+    ssid="";password="";
+    Serial.println("[FLEET] Wi-Fi storage unavailable; provisioning disabled.");
+  }
+#endif
   serviceWiFi(); // start association before BLE starts using the shared modem
 
   // Initialize sensors
@@ -1558,6 +1581,21 @@ void loop() {
   // over using whatever crop profile was last synced (UP1/UP2) -- see loadCropProfile()/
   // saveCropProfileIfChanged() above for how that profile gets here and survives reboots.
   bool phoneConnected = bleInitialized && (bool)BLE.central();
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  astra_wifi_ble::session(phoneConnected);
+  static bool wifiChangePending=false;
+  if (bleInitialized && astra_wifi_ble::poll()) {
+    ssid=astra_wifi_ble::network();password=astra_wifi_ble::password();
+    wifiChangePending=true;
+#if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
+    initialCredentialsSynced=false;
+#endif
+  }
+  if (wifiChangePending && !phoneConnected && !relayState) {
+    wifiChangePending=false;
+    releaseWiFiLink();wifiPollDelay=0;wifiBackoff=5000;deferredUpload=true;
+  }
+#endif
 
   unsigned long currentMillis = millis();
 

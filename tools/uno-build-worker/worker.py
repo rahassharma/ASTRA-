@@ -88,6 +88,9 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
         sketch = root / SKETCH.stem
         sketch.mkdir(mode=0o700)
         (sketch / SKETCH.name).write_bytes(source)
+        # Fixed trusted support headers, never supplied by a remote request.
+        for name in ('wifi_ble.h','wifi_store.h'):
+            (sketch / name).write_bytes((SKETCH.parent / name).read_bytes())
         secret = sketch / 'arduino_secrets.h'
         fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as f:

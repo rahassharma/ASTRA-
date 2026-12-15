@@ -7,6 +7,7 @@ COPY arduino-cli /usr/local/bin/arduino-cli
 COPY arduino-data /opt/arduino-data
 COPY arduino-user /opt/arduino-user
 COPY 03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino /opt/astra/03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino
+COPY 03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/wifi_ble.h 03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/wifi_store.h /opt/astra/03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/
 COPY tools/uno-build-worker/worker.py tools/uno-build-worker/container_entry.py /opt/astra/tools/uno-build-worker/
 # Arduino CLI initializes this small inventory on first use. Keep the toolchain
 # immutable while redirecting that file to the per-container tmpfs.

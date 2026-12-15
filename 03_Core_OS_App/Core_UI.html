@@ -1802,6 +1802,13 @@
             <p>Requests are reviewed by support. Sending a ticket never removes an account or device.</p>
             <button class="btn primary">Submit ticket</button>
           </form>
+          <h3>Device Wi-Fi</h3>
+          <p>Connect the board with Bluetooth, then choose your enrolled board. Your phone needs internet to authorize the change. Passwords are not shown to Admin. The board reconnects and syncs after Bluetooth disconnects and irrigation is idle.</p>
+          <label>Board<select id="wifiProvisionDevice"><option value="">Select your board</option></select></label>
+          <label>Wi-Fi network<input id="wifiProvisionSsid" autocomplete="off" maxlength="32"></label>
+          <label>Wi-Fi password<input id="wifiProvisionPassword" type="password" autocomplete="new-password" maxlength="64"></label>
+          <button type="button" class="btn secondary" id="wifiProvisionSend">Save Wi-Fi to connected board</button>
+          <p role="status" id="wifiProvisionStatus"></p>
           <h3>Priority alerts</h3>
           <p>Enable push on this device to receive generic update alerts, even when ASTRA is closed. Open ASTRA and sign in to read the details. Availability depends on your browser and notification settings.</p>
           <button type="button" class="btn secondary" id="pushEnable">Enable push alerts</button>
@@ -3181,6 +3188,8 @@ const crops = {
     // CropProfile in astra_node_uno_r4_ble_PRODUCTION.ino for the exact byte layout this
     // must match, and packCropProfile()/pushCropProfileToDevice() below for how it's sent.
     const BLE_CHAR_CROP_PROFILE = '12345678-1234-5678-1234-567812345680';
+    const BLE_CHAR_WIFI_STATUS = '12345678-1234-5678-1234-567812345681';
+    const BLE_CHAR_WIFI_DATA = '12345678-1234-5678-1234-567812345682';
     const PROFILE_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // UP2 cadence: once a day
     // BUG THIS FIXES: after crop confirmation, live BLE readings only ever updated this
     // tab's own screen -- /api/sensor-reading was only ever POSTed during the initial
@@ -3351,6 +3360,10 @@ const crops = {
         console.warn('Crop profile characteristic not found on this device:', e);
         webBle.chars.cropProfile = null;
       }
+      try {
+        webBle.chars.wifiStatus = await service.getCharacteristic(BLE_CHAR_WIFI_STATUS);
+        webBle.chars.wifiData = await service.getCharacteristic(BLE_CHAR_WIFI_DATA);
+      } catch (_) { webBle.chars.wifiStatus = null; webBle.chars.wifiData = null; }
       webBle.relayState = null;  // unknown again on every fresh connect
       webBle.connected = true;
       await webBleReadLoop();
@@ -4969,6 +4982,41 @@ const crops = {
         status.textContent = 'Priority push alerts disabled on this device.';
       } catch (error) { status.textContent = error.message || 'Could not disable push alerts.'; }
     });
+    el('wifiProvisionSend').addEventListener('click', async () => {
+      const button=el('wifiProvisionSend'), status=el('wifiProvisionStatus');
+      button.disabled=true;
+      try {
+        const device=el('wifiProvisionDevice').value, ssid=el('wifiProvisionSsid').value, password=el('wifiProvisionPassword').value;
+        if (!device) throw Error('Choose your enrolled board.');
+        if (!webBle.connected || !webBle.chars.wifiStatus || !webBle.chars.wifiData)
+          throw Error('Connect a board with Wi-Fi provisioning firmware over Bluetooth first.');
+        const initial=await webBle.chars.wifiStatus.readValue();
+        if(initial.byteLength!==18 || initial.getUint8(0)===4) throw Error('Board Wi-Fi storage or security is unavailable.');
+        const revision=initial.getUint32(1,true), challenge=Array.from(new Uint8Array(initial.buffer,initial.byteOffset+5,12), b=>b.toString(16).padStart(2,'0')).join('');
+        const result=await memberCall('wifi_provision_packet',{device,revision,challenge,ssid,password});
+        el('wifiProvisionPassword').value='';
+        const bytes=Uint8Array.from(atob(result.packet), c=>c.charCodeAt(0));
+        if(bytes.length!==130) throw Error('Invalid provisioning response.');
+        const writer=webBle.chars.wifiData;
+        for(let offset=0,seq=0;offset<bytes.length;offset+=19,seq++) {
+          const payload=new Uint8Array(1+Math.min(19,bytes.length-offset));payload[0]=seq;payload.set(bytes.subarray(offset,offset+19),1);
+          if(writer.writeValueWithResponse) await writer.writeValueWithResponse(payload); else await writer.writeValue(payload);
+          const final=offset+19>=bytes.length, deadline=Date.now()+5000;
+          let acknowledged=false;
+          while(Date.now()<deadline) {
+            await new Promise(resolve=>setTimeout(resolve,80));
+            const view=await webBle.chars.wifiStatus.readValue();
+            if(view.byteLength!==18 || view.getUint8(0)===3 || view.getUint8(0)===4) throw Error('Board rejected the Wi-Fi change.');
+            if(final ? (view.getUint8(0)===2 && view.getUint32(1,true)===result.revision)
+                     : (view.getUint8(0)===1 && view.getUint8(17)===seq+1)) {acknowledged=true;break;}
+          }
+          if(!acknowledged) throw Error('Board did not acknowledge the Wi-Fi change. Retry after reconnecting Bluetooth.');
+        }
+        bytes.fill(0);
+        status.textContent='Saved on board. Disconnect Bluetooth; it will reconnect when irrigation is idle and sync at the next check-in.';
+      } catch(error) { status.textContent=error.message||'Wi-Fi change failed.'; }
+      finally { el('wifiProvisionPassword').value='';button.disabled=false; }
+    });
     function memberButton(parent, label, run) {
       const button = document.createElement('button');
       button.className = 'btn secondary';
@@ -5004,6 +5052,10 @@ const crops = {
             : '');
         list.append(item);
       }
+      const wifiSelector=el('wifiProvisionDevice'), previousWifi=wifiSelector.value;
+      wifiSelector.replaceChildren(new Option('Select your board',''));
+      for (const d of devices) if (d.model === 'UNO R4 WiFi') wifiSelector.add(new Option(`${d.id} · ${d.farm}`,d.id));
+      if ([...wifiSelector.options].some(o=>o.value===previousWifi)) wifiSelector.value=previousWifi;
       const selector = el('memberFarm'),
         previous = selector.value;
       selector.replaceChildren(new Option('Account only', ''));
@@ -5100,6 +5152,9 @@ const crops = {
         el('memberInbox').replaceChildren();
         el('adviceResponse').replaceChildren();
         el('memberNotice').textContent = '';
+        el('wifiProvisionPassword').value = '';el('wifiProvisionSsid').value = '';
+        el('wifiProvisionDevice').replaceChildren(new Option('Select your board',''));
+        el('wifiProvisionStatus').textContent = '';
       }
       el('memberSetup').hidden = !key;
       if (!key || syncingFarm) return;

@@ -325,3 +325,28 @@ It only sends while the server is awake and configured; with a durable store it
 retries later. Admin sees queued counts, not proof of delivery. A crash between
 sending and recording success can produce a duplicate. This has automated tests
 with synthetic subscriptions and encrypted messages, not real-device delivery.
+
+### Wi-Fi provisioning: integrated test candidate, disabled by default
+
+Core's Help page now has a Wi-Fi form. For a board built with
+`ASTRA_ENABLE_WIFI_PROVISIONING=1` and credential sync enabled, Core reads a
+board-generated challenge and revision over BLE, authenticates the signed-in
+owner to the backend over HTTPS, and sends an AES-GCM encrypted, challenge- and
+revision-bound packet in acknowledged BLE chunks. The backend uses the stored
+device token to create the packet but does **not** store the new Wi-Fi settings
+until the board later posts its authenticated credential sync. Passwords are not
+returned to Admin, included in telemetry, or intentionally logged. The farmer's
+phone needs internet for authorization; the board need not be online. The board
+stores two CRC-checked, revisioned records in distinct UNO data-flash blocks,
+keeps the previous valid record on an interrupted write, and uses the newest
+valid record instead of compiled Wi-Fi settings. After Bluetooth disconnects
+and the relay is idle it reconnects, then retries credential sync after check-in.
+
+**Do not enable this candidate for a rollout yet.** Automated host tests cannot
+prove the board's hardware RNG, BLE MTU/timing, data-flash write behavior,
+power-loss recovery or data-flash survival across the installed OTA bootloader.
+There is not yet an OTA compatibility gate to stop an older image from ignoring
+these stored settings. The managed builder does not enable the flag by default.
+A successful synthetic compile or simulated torn write is not hardware proof.
+Core reports a missing provisioning characteristic on older firmware. Use only
+synthetic credentials and do not full-flash or deploy based on this candidate.

@@ -1378,10 +1378,48 @@ class Fleet:
                 )
         return count, skipped
 
+    def wifi_provision_packet(self, owner, p):
+        """Issue an encrypted packet only for the current owner of this board."""
+        import wifi_provisioning
+        if set(p)!={'action','device','revision','challenge','ssid','password'}:
+            raise ValueError('Expected device, challenge, revision and Wi-Fi settings.')
+        device=identifier(p,'device')
+        key=credential_vault.decode_key(os.getenv('ASTRA_CREDENTIAL_VAULT_KEY'))
+        with self.connect(False) as db:
+            node=db.execute("""SELECT d.*, d.id IN (SELECT device FROM firebase_links) AS firebase
+                FROM devices d JOIN active_farms f ON f.id=d.farm
+                WHERE d.id=? AND d.revoked IS NULL AND f.owner=?""",(device,owner)).fetchone()
+            if not node or node['model']!='UNO R4 WiFi':
+                raise ValueError('This UNO device is not assigned to your account.')
+            token=credential_vault.token_for_worker(db,key,device)
+            digest=hashlib.sha256(token.encode('ascii')).hexdigest()
+            linked=bool(node['firebase']);farm=node['farm']
+            if not linked and (not node['credential'] or not secrets.compare_digest(node['credential'],digest)):
+                raise ValueError('Device credential is unavailable.')
+        if linked:
+            if not self.cloud: raise ValueError('Device registry is unavailable.')
+            remote=self.cloud.request('GET','nodes/d_'+device)
+            if (not isinstance(remote,dict) or remote.get('revoked') or
+                not isinstance(remote.get('credential'),str) or not secrets.compare_digest(remote['credential'],digest) or
+                not isinstance(remote.get('farm'),dict) or remote['farm'].get('id')!=farm or remote.get('model')!='UNO R4 WiFi'):
+                raise ValueError('Device registry is unavailable or assignment changed.')
+        # Recheck local assignment after any network call; never log the settings.
+        with self.connect(False) as db:
+            current=db.execute("""SELECT d.credential,d.farm,d.id IN (SELECT device FROM firebase_links) AS firebase
+                FROM devices d JOIN active_farms f ON f.id=d.farm
+                WHERE d.id=? AND d.revoked IS NULL AND d.model='UNO R4 WiFi' AND f.owner=?""",(device,owner)).fetchone()
+            if not current or current['farm']!=farm or bool(current['firebase'])!=linked:
+                raise ValueError('Device assignment changed.')
+            if not linked and (not current['credential'] or not secrets.compare_digest(current['credential'],digest)):
+                raise ValueError('Device credential is unavailable.')
+            return wifi_provisioning.packet(device,token,p['revision'],p['challenge'],p['ssid'],p['password'])
+
     def member(self, owner, p):
         """Owner comes exclusively from the verified Supabase identity, never the payload."""
         if not owner:
             raise PermissionError("Sign in to access this account.")
+        if p.get('action') == 'wifi_provision_packet':
+            return self.wifi_provision_packet(owner,p)
         farm = "workflow-" + owner
         now = int(time.time())
         with self.connect() as db:
