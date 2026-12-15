@@ -172,6 +172,8 @@ BLECharacteristic cropProfileCharacteristic("12345678-1234-5678-1234-56781234568
 #error "Wi-Fi provisioning requires device identity and credential sync"
 #endif
 #if defined(ASTRA_ENABLE_WIFI_PROVISIONING) && ASTRA_ENABLE_WIFI_PROVISIONING && defined(ASTRA_DEVICE_ID) && defined(ASTRA_DEVICE_TOKEN)
+// Arduino library discovery scans sketch includes, not only nested headers.
+#include <SSLClient.h>
 #include "wifi_ble.h"
 #define ASTRA_HAS_WIFI_PROVISIONING 1
 #endif
