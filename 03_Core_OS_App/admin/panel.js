@@ -87,6 +87,7 @@ popup.addEventListener("close", () => {
   if (!popup.open) popup.replaceChildren();
 });
 function openPanel(title, body) {
+  popup.classList.remove("bulk-update-popup");
   popup.innerHTML = `<div class="line"><h2 id="popup-title">${title}</h2><button class="bare" aria-label="Close">${icon("x")}</button></div>${body}`;
   popup.querySelector(".bare").onclick = () => popup.close();
   popup.showModal();

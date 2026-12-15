@@ -362,8 +362,11 @@ candidate, not evidence that an existing board supports provisioning.
 
 Admin → Devices or Updates → **Bulk firmware update** opens a single sketch
 selection with rows for enrolled UNO boards, farm/location, account, per-device
-`.h` validation and individual or batch selection. Header summaries mask Wi-Fi
-and tokens; the actual header is built privately by the worker. A matching
+`.h` validation and individual or batch selection. **Create Prelim Header**
+uses the latest snapshot to show masked, non-compilable per-device summaries,
+even when the builder is unavailable. It does not decrypt credentials or check
+the sketch/certificate; final server validation remains required. Header summaries
+mask Wi-Fi and tokens; the actual header is built privately by the worker. A matching
 prebuilt BIN for each board can use the separate BIN action. Approving headers
 stages signed images; the separate `INSTALL` confirmation authorizes the queue.
 Currently the sketch must exactly match the server-approved source and the

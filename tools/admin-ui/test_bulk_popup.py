@@ -50,19 +50,24 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.evaluate('''hash=>{
               window.fixture={ota_ready:true,managed_builder:true,wifi_sync_enabled:true,managed_source_digest:hash,
                 farms:[{id:'farm',name:'North Field',district:'Jammu',owner:'owner'}],users:[{id:'owner',email:'farmer@example.test'}],jobs:[],
-                devices:[{id:'good',model:'UNO R4 WiFi',farm:'farm'},{id:'bad',model:'UNO R4 WiFi',farm:'farm'}]};
+                devices:[{id:'good',model:'UNO R4 WiFi',farm:'farm',wifi_sync_revision:2,wifi_sync_key_present:true},{id:'bad',model:'UNO R4 WiFi',farm:'farm'}]};
               prepareManagedOTA(fixture,fixture.devices,{selectAll:false});
             }''',digest)
             self.assertIn('farmer@example.test',page.locator('#fleet-form').inner_text())
             self.assertIn('Jammu',page.locator('#fleet-form').inner_text())
+            # Preliminary summaries work without worker configuration, version or file.
+            page.evaluate("fixture.managed_builder=false;fixture.wifi_sync_enabled=false;fixture.ota_ready=false;prepareManagedOTA(fixture,fixture.devices,{selectAll:false})")
+            page.locator('#managed-prelim').click()
+            self.assertEqual(page.locator('.managed-row-status pre').count(),2)
+            summary=page.locator('.managed-row-status pre').first.inner_text()
+            self.assertIn('[stored, hidden, not verified]',summary);self.assertIn('ASTRA_DEVICE_ID "good"',summary)
+            self.assertIn('No synced Wi-Fi',page.locator('.managed-row-status').nth(1).inner_text())
+            self.assertIn('Build worker is not configured',page.locator('.managed-row-status').first.inner_text())
+            self.assertEqual(page.evaluate('calls.length'),0)
+            # Real build review continues to use the authenticated server validation.
+            page.evaluate("fixture.managed_builder=true;fixture.wifi_sync_enabled=true;fixture.ota_ready=true;prepareManagedOTA(fixture,fixture.devices,{selectAll:false})")
             page.locator('input[name=target]').fill('3.0.5')
             page.locator('input[name=sketch]').set_input_files({'name':'source.ino','mimeType':'text/plain','buffer':sketch})
-            page.locator('.managed-check').first.click()
-            page.locator('.managed-row-status pre').wait_for()
-            summary=page.locator('.managed-row-status pre').inner_text()
-            self.assertIn('[hidden]',summary);self.assertIn('ASTRA_DEVICE_ID "good"',summary)
-            page.locator('.managed-check').nth(1).click()
-            page.get_by_text('Wi-Fi credentials missing',exact=True).wait_for()
             self.assertEqual(page.locator('.managed-select:checked').count(),0)
             page.locator('.managed-select').first.check()
             page.locator('#fleet-form [type=submit]').click()

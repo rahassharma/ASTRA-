@@ -553,13 +553,15 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   const rows = devices.map(d => {
     const f = farms.get(d.farm) || {}, blocked = d.revoked || d.pending || pending.has(d.id) || d.model !== "UNO R4 WiFi";
     const account=accounts.get(f.owner) || f.owner || "—";
-    return `<tr><td><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td>${esc(d.id)}</td><td>${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td>${esc(account)}</td><td>${blocked ? "Unavailable or update pending" : "Not checked"}<div class="managed-row-status" role="status"></div></td><td><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
+    return `<tr><td><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td>${esc(d.id)}</td><td>${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td>${esc(account)}</td><td><span class="managed-row-label">${blocked ? "Unavailable or update pending" : "Not checked"}</span><div class="managed-row-status" role="status"></div></td><td><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
   }).join("");
   fleetForm("Bulk firmware update", `
     <p>Select the approved UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
     <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. The current builder is experimental and requires this window to remain open.</p>
     ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
     ${inputField("sketch","Select approved UNO sketch (.ino)",'type="file" accept=".ino"')}
+    <button type="button" id="managed-prelim" class="button button--secondary">Create Prelim Header</button>
+    <p>Creates masked previews using the latest fleet information. Select devices below first, or leave none selected to preview all eligible devices. This does not build or validate the sketch.</p>
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
     <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
     <p>The current builder accepts only the exact server-approved sketch. A standard compiled BIN cannot be safely given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
@@ -572,6 +574,35 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
       return getManagedReview(params,selected);
     });
   const form=$("#fleet-form");
+  form.closest('dialog')?.classList.add('bulk-update-popup');
+  function createPreliminary(button) {
+    const row=button.closest('tr'), status=row.querySelector('.managed-row-status'), label=row.querySelector('.managed-row-label');
+    const d=devices.find(item=>item.id===button.dataset.device), target=form.elements.target.value.trim();
+    const issues=[];
+    if (!d.wifi_sync_revision) issues.push('No synced Wi-Fi record reported.');
+    if (!d.wifi_sync_key_present) issues.push('No stored device token reported.');
+    if (!fleet.wifi_sync_enabled) issues.push('Credential vault unavailable; stored values cannot be verified.');
+    if (!target) issues.push('Select a firmware version before build validation.');
+    else if (!/^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$/.test(target)) issues.push('Firmware version must be numeric major.minor.patch.');
+    if (!form.elements.sketch.files.length) issues.push('Select the approved sketch before build validation.');
+    if (!fleet.managed_builder) issues.push('Build worker is not configured.');
+    if (!fleet.ota_ready) issues.push('Signed OTA storage is not configured.');
+    const network=d.wifi_sync_revision ? '[stored, hidden, not verified]' : '[not synced]';
+    const token=d.wifi_sync_key_present ? '[stored, hidden, not verified]' : '[not stored]';
+    const header=`// PRELIMINARY SUMMARY ONLY — not a compilable header\n#define SECRET_SSID ${network}\n#define SECRET_PASS ${network}\n#define ASTRA_DEVICE_ID ${JSON.stringify(d.id)}\n#define ASTRA_DEVICE_TOKEN ${token}\n#define ASTRA_FIRMWARE_VERSION ${target ? JSON.stringify(target) : '[version not selected]'}\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n// Wi-Fi revision: ${d.wifi_sync_revision || 'not synced'}\n// Check-in: ${d.firebase ? 'Firebase host resolved by server' : 'Core'}\n// OTA certificate: server must validate before build`;
+    status.replaceChildren();
+    const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+    summary.textContent='Preliminary .h summary (private fields hidden)';pre.textContent=header;details.append(summary,pre);details.open=true;status.append(details);
+    if(issues.length) {const list=document.createElement('ul');for(const issue of issues){const li=document.createElement('li');li.textContent=issue;list.append(li);}status.append(list);}
+    label.textContent=issues.length ? 'Preliminary · needs attention' : 'Preliminary · not validated';
+  }
+  form.querySelector('#managed-prelim').onclick=()=>{
+    const selected=new Set([...form.querySelectorAll('.managed-select:checked')].map(box=>box.value));
+    const buttons=[...form.querySelectorAll('.managed-check:not(:disabled)')].filter(button=>!selected.size || selected.has(button.dataset.device));
+    if(!buttons.length){form.querySelector('.error').textContent='No eligible devices to preview.';return;}
+    form.querySelector('.error').textContent='';buttons.forEach(createPreliminary);
+    form.querySelector('#managed-state').textContent=`Preliminary headers created for ${buttons.length} device(s). No credentials were displayed or changed.`;
+  };
   async function getManagedReview(params, ids) {
     if(!available) throw Error("Configure the build worker, encrypted vault and signed OTA storage first.");
     if(!params.sketch || !params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
@@ -593,25 +624,23 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     if (!ids.length) {form.querySelector('.error').textContent='Select at least one device first.';return;}
     popup.close();prepareBulkOTA(fleet,devices.filter(d=>ids.includes(d.id)));
   };
-  for (const name of ['sketch','target']) form.elements[name].addEventListener('change',()=>form.querySelectorAll('.managed-row-status').forEach(status=>status.replaceChildren()));
+  for (const name of ['sketch','target']) form.elements[name].addEventListener(name==='target'?'input':'change',()=>{
+    form.querySelectorAll('.managed-row-status').forEach(status=>status.replaceChildren());
+    form.querySelectorAll('.managed-row-label').forEach(label=>{if(label.textContent.startsWith('Preliminary'))label.textContent='Not checked';});
+  });
   form.querySelector('#managed-select-all').onclick=()=>form.querySelectorAll('.managed-select:not(:disabled)').forEach(box=>box.checked=true);
   form.querySelector('#managed-select-none').onclick=()=>form.querySelectorAll('.managed-select').forEach(box=>box.checked=false);
-  for (const button of form.querySelectorAll('.managed-check, .managed-single')) button.onclick=async()=>{
+  for (const button of form.querySelectorAll('.managed-check')) button.onclick=()=>createPreliminary(button);
+  for (const button of form.querySelectorAll('.managed-single')) button.onclick=async()=>{
     button.disabled=true;
     const status=button.closest('tr').querySelector('.managed-row-status');
-    status.textContent='Checking…';
+    status.textContent='Checking for build…';
     try {
       const params=Object.fromEntries(new FormData(form));
       const result=await getManagedReview(params,[button.dataset.device]);
       if(!form.isConnected || !popup.open) return;
-      const r=result.review[0];
-      if(button.classList.contains('managed-single')) {popup.close();return reviewManagedHeaders(result);}
-      status.replaceChildren();
-      if(!r.ready) {status.textContent=r.error || 'Settings unavailable';return;}
-      const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
-      summary.textContent='Validated .h summary (private values hidden)';pre.textContent=managedHeaderSummary(button.dataset.device,params.target,r);
-      details.append(summary,pre);details.open=true;status.append(details);
-    } catch(error) {status.textContent=error.message || 'Header check failed.';}
+      popup.close();return reviewManagedHeaders(result);
+    } catch(error) {status.textContent=error.message || 'Header validation failed.';}
     finally {if(button.isConnected)button.disabled=false;}
   };
 }
@@ -664,6 +693,7 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
       }
     });
   const form=$("#fleet-form");
+  form.closest('dialog')?.classList.add('bulk-update-popup');
   form.querySelector("#approve-all-headers").onclick=()=>form.querySelectorAll(".approve-header").forEach(box=>box.checked=true);
   if(invalid) form.querySelector('[type="submit"]').disabled=true;
 }

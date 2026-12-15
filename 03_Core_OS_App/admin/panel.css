@@ -1561,6 +1561,17 @@ button {
 #popup {
   overflow-wrap: anywhere;
 }
+/* Fleet review needs room for location, account and actions on the same row. */
+#popup.bulk-update-popup {
+  width: min(1500px, 96vw);
+  max-width: 96vw;
+  max-height: 92vh;
+}
+#popup.bulk-update-popup .data-table-wrap { max-width: 100%; }
+@media (max-width: 700px) {
+  #popup.bulk-update-popup { width: 98vw; max-width: 98vw; padding: 16px; }
+}
+
 #popup pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
