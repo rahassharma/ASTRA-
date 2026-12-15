@@ -34,6 +34,10 @@ The backend binds the configured `PORT` before recovering the local session and 
 
 ML models load on first use by default instead of delaying server startup. `ASTRA_PRELOAD_MODELS=1` enables optional background warm-up; if model files are missing, training can be CPU-intensive and the first optimization request can take a long time. The recommended validated launcher remains `python run_production.py`; it checks storage and credentials before the server starts. Do not bypass its checks merely to force a deployment.
 
+### Version compatibility for ASTRA-UR4-003
+
+For this board only, an operator-confirmed installed V3 reports the literal `3`. The server compares that exact report as `3.0.0` for OTA eligibility. All signed targets must still use `major.minor.patch`, and other devices or abbreviated reports remain rejected. This exception is based on the owner's confirmation; it is not cryptographic version attestation. Remove or reassess it if the board is replaced or runs another build reporting `3`. It does not change release-signature checks, one-offer behavior, or repair an unconfirmed transfer.
+
 ### UNO R4 WiFi V3.0.0
 
 V3 retains the 2.0.13 OTA preflight ordering and connectivity recovery. The starter sketch, generated header and setup page all use `3.0.0` by default. Always verify the actual value in the private header, which overrides the sketch default. This is an application version, not connectivity-module firmware. A successful compile or simulated OTA test does not establish a successful physical OTA install. Do not automatically repeat failed offers; on Render Free, update jobs remain in ephemeral SQLite unless durable fleet storage is configured, so deploys may erase history.

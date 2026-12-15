@@ -65,6 +65,18 @@ CREATE TABLE IF NOT EXISTS audit(
 """
 
 
+def reported_ota_version(device, value):
+    """Compatibility for the operator-confirmed V3 on this specific board.
+
+    The device reports the literal string '3'; its owner confirmed it is the
+    3.0.0 build. Never generalize this inference to other devices or versions.
+    Signed release targets still pass strict version() validation.
+    """
+    if device == "ASTRA-UR4-003" and value == "3":
+        return (3, 0, 0)
+    return version(value)
+
+
 def uid():
     return secrets.token_hex(10)
 
@@ -801,7 +813,7 @@ class Fleet:
             ).fetchone()
             if not node:
                 raise ValueError("Select an enrolled device.")
-            if node["firmware"] and version(node["firmware"]) >= version(target):
+            if node["firmware"] and reported_ota_version(device, node["firmware"]) >= version(target):
                 raise ValueError("Choose a newer major.minor.patch version.")
             check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
             digest = stage_release(device, node["model"], target, image, signature)
@@ -888,7 +900,7 @@ class Fleet:
             if kind == "OTA":
                 if not json.loads(node["vitals"] or "{}").get("ota"):
                     raise ValueError(f"{device} has not reported OTA support.")
-                if version(target) <= version(node["firmware"]):
+                if version(target) <= reported_ota_version(device, node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, image = verified_release(device, node["model"], target)
                 check_release_history(db, device, target, digest)
@@ -938,7 +950,7 @@ class Fleet:
             ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
         elif not vitals.get("ota") or vitals.get("relay") or vitals.get("ble_connected"):
             return {}
-        elif version(firmware) >= version(job["target"]):
+        elif reported_ota_version(job["device"], firmware) >= version(job["target"]):
             status = "Failed"
             ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
         else:
