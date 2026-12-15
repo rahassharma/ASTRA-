@@ -38,6 +38,10 @@ ML models load on first use by default instead of delaying server startup. `ASTR
 
 For this board only, an operator-confirmed installed V3 reports the literal `3`. The server compares that exact report as `3.0.0` for OTA eligibility. All signed targets must still use `major.minor.patch`, and other devices or abbreviated reports remain rejected. This exception is based on the owner's confirmation; it is not cryptographic version attestation. Remove or reassess it if the board is replaced or runs another build reporting `3`. It does not change release-signature checks, one-offer behavior, or repair an unconfirmed transfer.
 
+### UNO R4 WiFi V3.0.2 candidate
+
+The candidate retains V3 OTA behavior but passes `formatOnFail=0` when initializing bridge OTA storage. If SPIFFS cannot mount, OTA fails instead of requesting a format. It still writes and removes its reserved `/u` file during an update, and it does not patch the ESP32 bridge failed-download crash defect. A root certificate must verify the current Core server; updating the local header does not update the board until the RA4 sketch is installed. A later OTA image must be rebuilt with the same corrected root and a new compiled version. Compile and mock tests do not prove field installation or future Cloud provisioning.
+
 ### UNO R4 WiFi V3.0.0
 
 V3 retains the 2.0.13 OTA preflight ordering and connectivity recovery. The starter sketch, generated header and setup page all use `3.0.0` by default. Always verify the actual value in the private header, which overrides the sketch default. This is an application version, not connectivity-module firmware. A successful compile or simulated OTA test does not establish a successful physical OTA install. Do not automatically repeat failed offers; on Render Free, update jobs remain in ephemeral SQLite unless durable fleet storage is configured, so deploys may erase history.

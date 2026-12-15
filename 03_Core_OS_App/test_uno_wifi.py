@@ -15,10 +15,10 @@ class UnoRecoveryTests(unittest.TestCase):
         with zipfile.ZipFile(ROOT.parent / "ASTRA-UNO-R4-Setup.zip") as kit:
             sketch = SKETCH.read_bytes()
             self.assertEqual(kit.read(SKETCH.relative_to(ROOT).as_posix()), sketch)
-            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.0"', sketch)
-            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.0"', kit.read(
+            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.2"', sketch)
+            self.assertIn(b'ASTRA_FIRMWARE_VERSION "3.0.2"', kit.read(
                 'astra_node_uno_r4_ble_PRODUCTION/arduino_secrets.h'))
-            self.assertIn(b'value="3.0.0"', kit.read('Setup.html'))
+            self.assertIn(b'value="3.0.2"', kit.read('Setup.html'))
 
     def test_firebase_ping_does_not_hide_a_failed_core_poll(self):
         sketch = SKETCH.read_text()
@@ -59,6 +59,7 @@ using String=std::string;
 const char *backendHost="test.invalid";
 #define ASTRA_ROOT_CA "fixture"
 #define _OTA_DOWNLOAD_START "+OTADOWNLOADSTART"
+#define _OTA_BEGIN "+OTABEGIN"
 #define _OTA_SETCAROOT "+OTASETCAROOT"
 #define PROMPT(x) x ":"
 #define CMD_WRITE(x) "AT" x "="
@@ -74,6 +75,11 @@ struct {template<class T> void print(T){} template<class T> void println(T){}} S
 int failure, calls, bytes, length, installs, receipts, latency;
 int declaredCertSize=0, sentCertSize=0;
 struct FakeModem {
+  bool write(const std::string &prompt,std::string &response,const char *fmt,const char *cmd,const char *path){
+    ++calls;assert(prompt=="+OTABEGIN:" && !strcmp(fmt,"%s%s,0\r\n"));
+    assert(!strcmp(cmd,"AT+OTABEGIN=") && !strcmp(path,"/u"));
+    response=failure==7 ? "-3" : "0";return failure!=1;
+  }
   void write_nowait(const std::string &prompt,std::string &,const char *fmt,const char *cmd,int size){
     assert(prompt=="+OTASETCAROOT:" && !strcmp(fmt,"%s%d\r\n") && !strcmp(cmd,"AT+OTASETCAROOT="));
     declaredCertSize=size;
@@ -113,9 +119,11 @@ int main(){
   }
   reset();applyPendingRelease(false);
   assert(declaredCertSize==(int)strlen(ASTRA_ROOT_CA)+1 && sentCertSize==declaredCertSize);
+  reset();assert(beginOtaWithoutFormatting(nullptr)==-25 && !calls);
   reset();assert(setTerminatedOtaCA(nullptr)==-25 && !calls);
   assert(setTerminatedOtaCA("")==-25 && !calls);
   reset();relayState=true;applyPendingRelease(false);failed("OTA_NOT_IDLE");assert(!calls);
+  reset();failure=7;applyPendingRelease(false);failed("OTA_INIT_FAILED");assert(otaNative==-3);
   reset();dns=false;applyPendingRelease(false);failed("OTA_DNS_FAILED");assert(!calls && retryFleet && uint32_t(millis()-retryFleetAt)>=60000);
   reset();backendHost="abcdefghijklmnopqrstuvwxyzabc.invalid";applyPendingRelease(false);failed("OTA_URL_TOO_LONG");assert(!calls && !otaLocked);
   // Full command including CRLF must fit in the 127 usable buffer bytes.

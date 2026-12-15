@@ -670,7 +670,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "3.0.0"
+#define ASTRA_FIRMWARE_VERSION "3.0.2"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -698,6 +698,18 @@ int setTerminatedOtaCA(const char *pem) {
   modem.write_nowait(std::string(PROMPT(_OTA_SETCAROOT)), response,
                      "%s%d\r\n", CMD_WRITE(_OTA_SETCAROOT), (int)(n + 1));
   return modem.passthrough((const uint8_t *)pem, n + 1) ? 0 : -26;
+}
+
+// The bridge defaults formatOnFail to true for OTA.begin(path), which can
+// format SPIFFS if mounting fails. Explicitly refuse formatting: a storage
+// problem must fail the update rather than erase unrelated bridge data.
+int beginOtaWithoutFormatting(const char *path) {
+  if (!path || !path[0]) return -25;
+  std::string response;
+  if (modem.write(std::string(PROMPT(_OTA_BEGIN)), response,
+                  "%s%s,0\r\n", CMD_WRITE(_OTA_BEGIN), path))
+    return atoi(response.c_str());
+  return -26;
 }
 
 void recordOtaFailure(const char *stage, int result) {
@@ -753,7 +765,7 @@ void applyPendingRelease(bool phoneConnected) {
   if (strlen(CMD_WRITE(_OTA_DOWNLOAD_START)) + url.length() + 1 + strlen(otaPath) + 2 >= MAX_BUFF_SIZE)
     return recordOtaFailure("OTA_URL_TOO_LONG", 0);
   Serial.println("[OTA] Preflight: initialize storage");
-  int result = updater.begin(otaPath);
+  int result = beginOtaWithoutFormatting(otaPath);
   if (result != OTAUpdate::OTA_ERROR_NONE) return recordOtaFailure("OTA_INIT_FAILED", result);
   Serial.println("[OTA] Preflight: send trusted CA");
   result = setTerminatedOtaCA(ASTRA_ROOT_CA);
