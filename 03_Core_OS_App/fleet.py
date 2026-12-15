@@ -697,8 +697,16 @@ class Fleet:
 
     def admin(self, p):
         action = p.get("action", "snapshot")
-        if action in ("build_preview", "build_start", "build_status", "build_discard", "build_stage"):
+        if action in ("build_preview", "build_start", "build_status", "build_discard", "build_stage", "build_list", "build_start_batch"):
             from managed_build import MANAGED_BUILDS
+            if action == "build_start_batch":
+                if not hasattr(MANAGED_BUILDS, 'start_batch'):
+                    raise ValueError("Batch builds require the durable worker mode.")
+                return MANAGED_BUILDS.start_batch(self, text(p,"target",32), p.get("source_digest"), p.get("devices"))
+            if action == "build_list":
+                if not hasattr(MANAGED_BUILDS, 'list'):
+                    raise ValueError("Build recovery requires the durable worker mode.")
+                return MANAGED_BUILDS.list()
             if action == "build_preview":
                 return MANAGED_BUILDS.preview(self, p.get("devices"), text(p,"target",32), p.get("source_digest"))
             if action == "build_start":
@@ -972,25 +980,33 @@ class Fleet:
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
 
+    @contextmanager
+    def managed_build_reader(self, target):
+        """One consistent fleet snapshot for a bounded batch; never expose secrets."""
+        target_version=version(target)
+        key=credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
+        with self.connect(False) as db:
+            def read(device):
+                device=identifier({"device":device}, "device")
+                node=db.execute("""SELECT d.*,d.id IN (SELECT device FROM firebase_links) AS firebase
+                    FROM devices d JOIN active_farms f ON f.id=d.farm WHERE d.id=? AND d.revoked IS NULL""",(device,)).fetchone()
+                if not node or node["model"] != "UNO R4 WiFi":
+                    raise ValueError("Select an enrolled UNO R4 WiFi device.")
+                if not node["firmware"] or reported_ota_version(device,node["firmware"]) >= target_version:
+                    raise ValueError("Device must report an older firmware version before building.")
+                settings=credential_vault.get_for_worker(db,key,device)
+                token=credential_vault.token_for_worker(db,key,device)
+                if not node["firebase"] and (not node["credential"] or not secrets.compare_digest(node["credential"],hashlib.sha256(token.encode()).hexdigest())):
+                    raise ValueError("Stored device token no longer matches the enrollment.")
+                if node["firebase"] and (not self.cloud or not self.cloud.host):
+                    raise ValueError("Firebase ping host is unavailable.")
+                return dict(settings, token=token, ping_host=self.cloud.host if node["firebase"] else None)
+            yield read
+
     def managed_build_config(self, device, target):
         """Private worker input; callers must never return or log this object."""
-        device = identifier({"device":device}, "device")
-        version(target)
-        key = credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
-        with self.connect(False) as db:
-            node=db.execute("""SELECT d.*,d.id IN (SELECT device FROM firebase_links) AS firebase
-                FROM devices d JOIN active_farms f ON f.id=d.farm WHERE d.id=? AND d.revoked IS NULL""",(device,)).fetchone()
-            if not node or node["model"] != "UNO R4 WiFi":
-                raise ValueError("Select an enrolled UNO R4 WiFi device.")
-            if not node["firmware"] or reported_ota_version(device,node["firmware"]) >= version(target):
-                raise ValueError("Device must report an older firmware version before building.")
-            settings=credential_vault.get_for_worker(db,key,device)
-            token=credential_vault.token_for_worker(db,key,device)
-            if not node["firebase"] and (not node["credential"] or not secrets.compare_digest(node["credential"],hashlib.sha256(token.encode()).hexdigest())):
-                raise ValueError("Stored device token no longer matches the enrollment.")
-            if node["firebase"] and (not self.cloud or not self.cloud.host):
-                raise ValueError("Firebase ping host is unavailable.")
-            return dict(settings, token=token, ping_host=self.cloud.host if node["firebase"] else None)
+        with self.managed_build_reader(target) as read:
+            return read(device)
 
     def sync_wifi_credentials(self, token, p):
         """Authenticated device-only credential update; never include plaintext in results or audit."""

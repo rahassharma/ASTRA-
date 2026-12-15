@@ -95,7 +95,10 @@ OTA/flash retention; do not use an unverified build on a field device.
    Start `python tools/uno-build-worker/run_durable_worker.py` under a supervisor.
    Do not put the Docker socket in the web app. Keep credentials in a secret
    manager and worker access restricted; Docker is not a VM isolation boundary.
-4. More workers can claim different jobs concurrently. They fence stale results
+4. Admin submits all approved devices as one atomic durable queue batch. Up to
+   four completed jobs are signed/staged concurrently while the browser is open;
+   after closing it, return to **Updates → Recover builds** to sign ready jobs.
+   More workers can claim different jobs concurrently. They fence stale results
    after a lease timeout; a killed worker's job may be retried after 20 minutes,
    up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL
    until signed/staged or discarded; staging removes its encrypted bytes. The

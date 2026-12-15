@@ -63,18 +63,19 @@ class ManagedBuilds:
             len(set(devices))!=len(devices)):
             raise ValueError('Select 1–1000 distinct enrolled devices.')
         rows=[]
-        for device in devices:
-            config=None
-            try:
-                config=fleet.managed_build_config(device,target)
-                # Validate the actual header generation but never return its private bytes.
-                _worker.make_header(device,config['token'],config['ssid'],config['password'],target,ca_pem,config['ping_host'])
-                rows.append(dict(device=device,ready=True,revision=config['revision'],
-                                 ping_host=config['ping_host'],ca_fingerprint=ca_fingerprint))
-            except ValueError as error:
-                rows.append(dict(device=device,ready=False,error=str(error)))
-            finally:
-                if config is not None:config.clear()
+        with fleet.managed_build_reader(target) as read:
+            for device in devices:
+                config=None
+                try:
+                    config=read(device)
+                    # Validate the actual header without returning its private bytes.
+                    _worker.make_header(device,config['token'],config['ssid'],config['password'],target,ca_pem,config['ping_host'])
+                    rows.append(dict(device=device,ready=True,revision=config['revision'],
+                                     ping_host=config['ping_host'],ca_fingerprint=ca_fingerprint))
+                except ValueError as error:
+                    rows.append(dict(device=device,ready=False,error=str(error)))
+                finally:
+                    if config is not None:config.clear()
         return dict(target=target,source_digest=source_digest,devices=rows)
     def start(self, fleet, device, target, source_digest, approved_revision, approved_host, approved_ca):
         ca_pem,ca_fingerprint=self.validate_request(target,source_digest)

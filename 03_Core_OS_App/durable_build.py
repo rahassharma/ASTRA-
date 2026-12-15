@@ -10,7 +10,10 @@ import hmac
 import os
 import re
 import secrets
+import sqlite3
 import threading
+from contextlib import contextmanager
+import psycopg
 import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -46,27 +49,45 @@ class Queue:
             return self.connector(_queue_url())
         except Exception:
             raise ValueError('Durable build database unavailable.') from None
+    @contextmanager
+    def transaction(self):
+        try:
+            with self.connect() as db:
+                yield db
+        except psycopg.Error:
+            # A commit can be uncertain: never automatically replay a mutation.
+            raise sqlite3.OperationalError('Build database unavailable or commit unconfirmed. Check Recover builds.') from None
     def heartbeat(self, worker, source, ca):
-        with self.connect() as db:
+        with self.transaction() as db:
             db.execute('''INSERT INTO astra_private.uno_build_workers(id,source_digest,ca_fingerprint,last_seen)
                 VALUES(%s,%s,%s,now()) ON CONFLICT(id) DO UPDATE SET
                 source_digest=excluded.source_digest,ca_fingerprint=excluded.ca_fingerprint,last_seen=now()''',
                 (worker,source,ca))
     def online(self, source, ca):
-        with self.connect() as db:
+        with self.transaction() as db:
             return bool(db.execute('''SELECT 1 FROM astra_private.uno_build_workers
                 WHERE source_digest=%s AND ca_fingerprint=%s AND last_seen > now()-interval '75 seconds' LIMIT 1''',
                 (source,ca)).fetchone())
     def enqueue(self, device, target, source, revision, host, ca):
         job=secrets.token_hex(16)
-        with self.connect() as db:
+        with self.transaction() as db:
             db.execute('''INSERT INTO astra_private.uno_build_jobs
                 (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,'queued')''',
                 (job,device,target,source,revision,host,ca))
         return job
+    def enqueue_batch(self, target, source, entries):
+        jobs=[dict(job=secrets.token_hex(16), device=item['device']) for item in entries]
+        with self.transaction() as db:
+            with db.cursor() as cur:
+                cur.executemany("""INSERT INTO astra_private.uno_build_jobs
+                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued')""",
+                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'])
+                     for job,entry in zip(jobs,entries)])
+        return jobs
     def status(self,job):
-        with self.connect() as db:
+        with self.transaction() as db:
             row=db.execute('''SELECT state,device,target,revision,digest,size,error
                 FROM astra_private.uno_build_jobs WHERE id=%s''',(job,)).fetchone()
         if not row or row[0] in ('staged','discarded'):
@@ -74,15 +95,24 @@ class Queue:
         status='building' if row[0] in ('queued','building') else row[0]
         return {k:v for k,v in zip(('status','device','target','revision','digest','size','error'),
                                     (status,*row[1:])) if v is not None}
+    def recent(self):
+        with self.transaction() as db:
+            rows=db.execute("""SELECT id,device,target,state,revision,digest,size,error,
+                           CAST(EXTRACT(EPOCH FROM created_at) AS bigint)
+                           FROM astra_private.uno_build_jobs
+                           WHERE state IN ('queued','building','ready','failed')
+                           ORDER BY created_at DESC LIMIT 2000""").fetchall()
+        keys=('job','device','target','status','revision','digest','size','error','created')
+        return [dict(zip(keys,row)) for row in rows]
     def discard(self,job):
-        with self.connect() as db:
+        with self.transaction() as db:
             # Fences running workers. An already staged image is never deleted.
             db.execute('''UPDATE astra_private.uno_build_jobs SET state='discarded',image=NULL,nonce=NULL,
                        lease_id=NULL,lease_until=NULL,updated_at=now()
                        WHERE id=%s AND state IN ('queued','building','ready','failed')''',(job,))
     def claim(self, source, ca):
         lease=secrets.token_hex(16)
-        with self.connect() as db:
+        with self.transaction() as db:
             # Exhausted leases fail rather than being restarted indefinitely.
             db.execute('''UPDATE astra_private.uno_build_jobs SET state='failed',error='Worker stopped repeatedly; review and retry.',
                        lease_id=NULL,lease_until=NULL,updated_at=now() WHERE state='building'
@@ -104,7 +134,7 @@ class Queue:
             digest=hashlib.sha256(image).hexdigest();size=len(image);state='ready';error=None
         else:
             nonce=encrypted=digest=size=None;state='failed';error='Build failed. Check worker configuration and toolchain.'
-        with self.connect() as db:
+        with self.transaction() as db:
             return db.execute('''UPDATE astra_private.uno_build_jobs SET state=%s,nonce=%s,image=%s,digest=%s,size=%s,
                      error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
                      AND lease_until > now()''',
@@ -114,7 +144,7 @@ class Queue:
             raise ValueError('Invalid release signature.')
         # One holder at a time; a lost connection rolls back. Fleet upload still
         # validates the signature and checks the latest credential revision.
-        with self.connect() as db:
+        with self.transaction() as db:
             row=db.execute('''SELECT device,target,revision,nonce,image,digest FROM astra_private.uno_build_jobs
                                WHERE id=%s AND state='ready' FOR UPDATE''',(job,)).fetchone()
             if not row:raise ValueError('Build unavailable or not ready.')
@@ -177,7 +207,32 @@ class DurableBuilds:
                 raise ValueError('The reviewed settings changed. Review the header again.')
             return {'job':self.queue.enqueue(device,target,source,approved_revision,approved_host,ca)}
         finally:config.clear()
+    def start_batch(self,fleet,target,source,entries):
+        _,ca=self.validate_request(target,source)
+        if not isinstance(entries,list) or not 1<=len(entries)<=1000:
+            raise ValueError('Select 1–1000 approved devices.')
+        seen=set();clean=[]
+        with fleet.managed_build_reader(target) as read:
+            for entry in entries:
+                if not isinstance(entry,dict) or set(entry)!={'device','revision','ping_host','ca_fingerprint'}:
+                    raise ValueError('Invalid approved device review.')
+                device=entry['device']
+                if not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',device) or device in seen:
+                    raise ValueError('Select distinct enrolled devices.')
+                seen.add(device)
+                config=read(device)
+                try:
+                    if (type(entry['revision']) is not int or config['revision']!=entry['revision'] or
+                        config['ping_host']!=entry['ping_host'] or not isinstance(entry['ca_fingerprint'],str) or
+                        not hmac.compare_digest(ca,entry['ca_fingerprint'])):
+                        raise ValueError(f'{device}: reviewed settings changed. Review again.')
+                    clean.append(dict(device=device,revision=entry['revision'],ping_host=entry['ping_host'],ca_fingerprint=ca))
+                finally:config.clear()
+        # One database transaction: no partial batch if enqueue fails. The worker
+        # rechecks credentials again before compiling each job.
+        return {'jobs':self.queue.enqueue_batch(target,source,clean)}
     def status(self,job):return self.queue.status(job)
+    def list(self):return {'jobs':self.queue.recent()}
     def discard(self,job):return self.queue.discard(job)
     def stage(self,fleet,job,signature):return self.queue.stage(fleet,job,signature)
 

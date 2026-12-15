@@ -557,7 +557,7 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   }).join("");
   fleetForm("Bulk firmware update", `
     <p>Select the approved UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
-    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. The current builder is experimental and requires this window to remain open.</p>
+    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.' : 'The current local builder requires this window to remain open.'}</p>
     ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
     ${inputField("sketch","Select approved UNO sketch (.ino)",'type="file" accept=".ino"')}
     <button type="button" id="managed-prelim" class="button button--secondary">Create Prelim Header</button>
@@ -666,6 +666,47 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
       status.textContent="Checking signing key…";
       const key=pem && pem.size ? await AstraOta.importPem(pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
       let done=0,job=null;
+      if (fleet.managed_builder_mode === 'durable') {
+        // Keep signing in the Admin browser. Independent workers can compile up
+        // to four approved devices at once; queued jobs survive a closed tab.
+        status.textContent='Queueing approved device builds…';
+        let batch;
+        try {
+          batch=await fleetCall('build_start_batch',{target,source_digest:hash,devices:devices.map(d=>{
+            const r=byId.get(d.id);return {device:d.id,revision:r.revision,ping_host:r.ping_host,ca_fingerprint:r.ca_fingerprint};
+          })});
+        } catch(error) {
+          throw Error(`${error.message || 'Could not queue builds'}. If the response was lost, check Updates → Recover builds before retrying.`);
+        }
+        if(!Array.isArray(batch.jobs) || batch.jobs.length!==devices.length ||
+           new Set(batch.jobs.map(j=>j.device)).size!==devices.length || batch.jobs.some(j=>!devices.some(d=>d.id===j.device) || !/^[a-f0-9]{32}$/.test(j.job)))
+          throw Error('Unexpected build queue response. Check Updates → Recover builds before retrying.');
+        const jobs=new Map(batch.jobs.map(j=>[j.device,j.job]));
+        let next=0;const failures=[];
+        async function compileNext() {
+          while (next<devices.length && form.isConnected && popup.open) {
+            const device=devices[next++],id=jobs.get(device.id);
+            try {
+              let current;
+              do {
+                await new Promise(resolve=>setTimeout(resolve,1500));
+                if (!form.isConnected || !popup.open) return;
+                current=await fleetCall("build_status",{job:id});
+                status.textContent=`${done}/${devices.length} staged · ${device.id}: ${current.status}`;
+              } while(current.status==="building");
+              if(current.status!=="ready") throw Error(current.error||"Build did not finish.");
+              const signed=await AstraOta.signDigest(key,device.id,device.model,target,current.digest);
+              const result=await fleetCall("build_stage",{job:id,signature:AstraOta.hex(signed.signature)});
+              if(result.digest!==current.digest) throw Error("Staged digest did not match the signed build.");
+              done++;
+            } catch(error) {failures.push(`${device.id}: ${error.message || 'Build failed'}${id ? ` (job ${id})` : ''}`);}
+          }
+        }
+        await Promise.all(Array.from({length:Math.min(4,devices.length)},()=>compileNext()));
+        if(!form.isConnected || !popup.open)return;
+        if(failures.length) throw Error(`${done}/${devices.length} staged; nothing was queued. ${failures.slice(0,3).join('; ')}. Use Updates → Recover builds to review remaining jobs.`);
+        return {bulkStaged:true,devices,target};
+      }
       try {
         for(const device of devices) {
           if(!form.isConnected || !popup.open) throw Error("Stopped before the next build.");
@@ -696,6 +737,47 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
   form.closest('dialog')?.classList.add('bulk-update-popup');
   form.querySelector("#approve-all-headers").onclick=()=>form.querySelectorAll(".approve-header").forEach(box=>box.checked=true);
   if(invalid) form.querySelector('[type="submit"]').disabled=true;
+}
+
+// Resume signing completed durable jobs after a browser disconnect. The worker
+// never holds the private signing key and this does not authorize installation.
+async function recoverDurableBuilds(fleet) {
+  if(preview || fleet.managed_builder_mode!=='durable')
+    return openPanel('Recover builds','<p>Durable worker mode is not configured.</p>');
+  openPanel('Recover builds','<p role="status">Loading build jobs…</p>');
+  const loading=popup.querySelector('p');
+  try {
+    const result=await fleetCall('build_list');
+    if(!loading.isConnected || !popup.open)return;
+    if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
+    const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
+    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td></tr>`).join('');
+    popup.close();
+    fleetForm('Recover builds',`<p>Completed images remain encrypted until signed and staged. Select ready builds for one version; this does not install them.</p>
+      <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No pending builds.</td></tr>'}</tbody></table></div>
+      <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
+      <p id="recover-state" role="status"></p>`, 'Sign and stage selected',async params=>{
+        const form=$('#fleet-form'),ids=[...form.querySelectorAll('.recover-select:checked')].map(box=>box.value);
+        if(!ids.length)throw Error('Select at least one ready build.');
+        const selected=ids.map(id=>result.jobs.find(j=>j.job===id));
+        if(new Set(selected.map(j=>j.target)).size!==1)throw Error('Select builds for one version at a time.');
+        if(new Set(selected.map(j=>j.device)).size!==selected.length)throw Error('Select only one build per device.');
+        const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+        let done=0;
+        for(const job of selected) {
+          if(!form.isConnected || !popup.open)return;
+          $('#recover-state').textContent=`Signing ${job.device} · ${done}/${selected.length} staged`;
+          const latest=await fleetCall('build_status',{job:job.job});
+          if(latest.status!=='ready' || latest.device!==job.device || latest.target!==job.target)throw Error(`${job.device}: build is no longer ready. ${done} already staged.`);
+          const signed=await AstraOta.signDigest(key,job.device,'UNO R4 WiFi',job.target,latest.digest);
+          const staged=await fleetCall('build_stage',{job:job.job,signature:AstraOta.hex(signed.signature)});
+          if(staged.digest!==latest.digest)throw Error(`${job.device}: digest mismatch. ${done} already staged.`);
+          done++;
+        }
+        return {bulkStaged:true,devices:selected.map(j=>byId.get(j.device)),target:selected[0].target};
+      });
+    $('#fleet-form').closest('dialog')?.classList.add('bulk-update-popup');
+  } catch(error) {if(loading.isConnected)loading.textContent=error.message || 'Could not load builds.';}
 }
 
 // Experimental Core-only bootstrap personalization. Input stays in browser;
@@ -1540,6 +1622,7 @@ async function loadPlatform() {
       tools:
         actionButton("upload-ota", "Prepare OTA", "primary") +
         actionButton("bulk-build", "Bulk firmware update", "primary") +
+        (f.managed_builder_mode === 'durable' ? actionButton("recover-builds", "Recover builds") : "") +
         actionButton("devices", "Select devices"),
       columns: [
         "Device",
@@ -1578,6 +1661,7 @@ async function loadPlatform() {
         if (op === "studio") return openOTAStudio(f);
         if (op === "upload-ota") return uploadOTA(f);
         if (op === "bulk-build") return prepareManagedOTA(f, f.devices.filter(d=>!d.revoked && d.model==="UNO R4 WiFi"), {selectAll:false});
+        if (op === "recover-builds") return recoverDurableBuilds(f);
         if (op === "devices") return go("devices");
         if (op === "ota-report") return showOtaReport(j.batch);
         if (op === "retry-ota")

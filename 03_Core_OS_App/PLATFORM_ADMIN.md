@@ -369,9 +369,11 @@ the sketch/certificate; final server validation remains required. Header summari
 mask Wi-Fi and tokens; the actual header is built privately by the worker. A matching
 prebuilt BIN for each board can use the separate BIN action. Approving headers
 stages signed images; the separate `INSTALL` confirmation authorizes the queue.
-Currently the sketch must exactly match the server-approved source and the
-experimental job runner is sequential and process-local; it is not yet a
-hosted durable queue and the popup does not make it one.
+Currently the sketch must exactly match the server-approved source. The optional
+durable queue can submit all approved devices atomically to separately hosted
+workers; the browser signs finished images and can recover pending builds later.
+The local runner remains sequential and process-local. Neither mode deploys or
+configures a hosted worker automatically.
 
 With `ASTRA_CREDENTIAL_VAULT_KEY` configured at enrollment, new UNO device
 tokens are encrypted into the vault immediately, before Wi-Fi sync. Existing

@@ -1,6 +1,7 @@
 """Durable build queue integration tests. Only a disposable localhost database."""
 import base64
 import os
+import sqlite3
 from pathlib import Path
 import threading
 import unittest
@@ -41,6 +42,9 @@ class DurableQueueTests(unittest.TestCase):
         image=b'synthetic BIN with private test credential'
         self.assertTrue(self.q.finish(claim,image))
         self.assertEqual(durable.Queue(self.connect).status(job)['status'],'ready')
+        listed=durable.Queue(self.connect).recent()
+        self.assertEqual((listed[0]['job'],listed[0]['status']),(job,'ready'))
+        self.assertNotIn('private test credential',str(listed))
         with self.connect(URL) as db:
             ciphertext=db.execute('SELECT image FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone()[0]
             self.assertNotIn(b'private test credential',bytes(ciphertext))
@@ -72,6 +76,33 @@ class DurableQueueTests(unittest.TestCase):
         new=self.q.claim(self.source,self.ca);self.assertEqual(new['id'],old['id'])
         self.assertFalse(self.q.finish(old,b'old'))
         self.assertTrue(self.q.finish(new,b'new'))
+    def test_batch_enqueue_is_atomic_and_recoverable(self):
+        entries=[dict(device='node'+str(i),revision=1,ping_host=None,ca_fingerprint=self.ca) for i in range(5)]
+        jobs=self.q.enqueue_batch('3.0.5',self.source,entries)
+        self.assertEqual(len(jobs),5);self.assertEqual(len(self.q.recent()),5)
+        bad=entries+[dict(device='invalid space',revision=1,ping_host=None,ca_fingerprint=self.ca)]
+        with self.assertRaises(sqlite3.OperationalError):self.q.enqueue_batch('3.0.5',self.source,bad)
+        self.assertEqual(len(self.q.recent()),5)
+
+    def test_batch_review_rechecks_before_all_or_nothing_enqueue(self):
+        import test_managed_build
+        fixture=test_managed_build.ManagedBuildTests(methodName='runTest')
+        fixture.setUp();self.addCleanup(fixture.doCleanups)
+        manager=durable.DurableBuilds(fixture.manager,self.q)
+        manager.configured=lambda: True
+        source=manager.source_digest()
+        review=manager.preview(fixture.fx.fleet,['node'],'3.0.5',source)['devices'][0]
+        entry=dict(device='node',revision=review['revision'],ping_host=review['ping_host'],ca_fingerprint=review['ca_fingerprint'])
+        with self.assertRaisesRegex(ValueError,'distinct'):
+            manager.start_batch(fixture.fx.fleet,'3.0.5',source,[entry,entry])
+        self.assertEqual(self.q.recent(),[])
+        with self.assertRaisesRegex(ValueError,'changed'):
+            manager.start_batch(fixture.fx.fleet,'3.0.5',source,[dict(entry,revision=999)])
+        self.assertEqual(self.q.recent(),[])
+        result=manager.start_batch(fixture.fx.fleet,'3.0.5',source,[entry])
+        self.assertEqual(result['jobs'][0]['device'],'node')
+        self.assertEqual(len(self.q.recent()),1)
+
     def test_wrong_key_cancel_and_worker_liveness(self):
         self.assertFalse(self.q.online(self.source,self.ca));self.q.heartbeat('worker',self.source,self.ca)
         self.assertTrue(self.q.online(self.source,self.ca));self.assertFalse(self.q.online('c'*64,self.ca))
