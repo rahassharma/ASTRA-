@@ -19,7 +19,13 @@ def replace_once(source, old, new):
 
 
 def generate(directory):
-    directory = Path(directory)
+    directory = Path(directory).resolve()
+    if directory == SOURCE.parent.resolve():
+        raise ValueError('Refusing to write into the production sketch.')
+    # Never overwrite existing files, especially an existing private header.
+    names = (directory.name + '.ino', 'identity_store.h', 'candidate_identity.h', 'arduino_secrets.h')
+    if any((directory / name).exists() or (directory / name).is_symlink() for name in names):
+        raise ValueError('Refusing to overwrite an existing candidate or header.')
     directory.mkdir(parents=True, exist_ok=True)
     sketch = SOURCE.read_text()
     sketch = replace_once(sketch, '#include <EEPROM.h>', '''#include <EEPROM.h>

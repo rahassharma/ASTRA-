@@ -62,9 +62,30 @@ not assert readiness. The server currently records this field; it does **not**
 yet use it to authorize common-image rollout. The candidate currently supports
 Core check-in only and fails closed if a Firebase ping host is present.
 
-These are build/test candidates, not a ready migration system. In particular, an
-interrupted first write may prevent the bootstrap from reconnecting because it
-intentionally refuses to adopt two corrupt records automatically. Recovery and
-RA4 data-flash survival during OTA have not been proven on real hardware. Until
+These are build/test candidates, not a ready migration system. In particular, the device-specific bootstrap only retries a torn first write when the remaining
+bytes are consistent with its own provisioned record; unrelated corruption still
+fails closed. That recovery and RA4 data-flash survival during OTA have not been
+proven on real hardware. Until
 both are addressed, do not flash these candidates or use their outputs. The build
 version is deliberately `0.0.0`; it is not a release.
+
+### OTA data-flash investigation
+
+Arduino's public Renesas bootloader source at commit
+`581a59d0d9aa8e9ad21a43d62ea6fd063bc5fe19` handles SAM-BA `X` by
+acknowledging it, while `Y` erases and writes at `SKETCH_FLASH_OFFSET + arg1`
+(`src/bossa.c`). The checked UNO R4 WiFi bridge BOSSA writer sends sketch-page
+offsets. This is evidence that this source's normal sketch programming targets
+code flash rather than the RA4 data-flash region at `0x40100000`.
+It is **not** proof that a particular board runs this exact bootloader revision,
+that every update/recovery path behaves the same, or that interrupted writes and
+actual credential records are preserved. The earlier physical OTA logs show the
+crop profile being loaded before and after the update, which is useful evidence
+for that test but not a qualification of this new identity store.
+
+The CI build compiled both candidate modes on UNO R4 WiFi and verified the
+bootstrap marker appears once and the common build has none. Host tests also
+run the actual candidate initializer against fake EEPROM across separate process
+restarts: two identities conflict rather than overwrite each other, and a
+single surviving slot does not assert redundant readiness. These are still not
+physical flash, power-loss, TLS, provisioning or OTA tests.

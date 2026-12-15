@@ -64,6 +64,15 @@ int main() {
     assert(load(f,out)==Result::OK && !memcmp(out.bytes,one.bytes,RECORD_SIZE));
     f.remaining=-1; assert(provision(f,one)==Result::OK);
   }
+  // Recovery must not adopt an unrelated corrupt record, even if authorized.
+  Fake unrelated;
+  unrelated.data[SLOT_A] = 0;
+  assert(provision(unrelated,one,true)==Result::CORRUPT);
+  assert(unrelated.writes==0);
+  // A partially programmed byte with desired zero bits still at one is recoverable.
+  Fake partial;
+  partial.data[SLOT_A] = uint8_t(one.bytes[0] | 0x80);
+  assert(provision(partial,one,true)==Result::OK);
   Fake small; small.data.resize(2100);
   assert(load(small,out)==Result::STORAGE_ERROR);
   assert(make(out,"bad id",token,"ssid","secret","")==Result::INVALID);

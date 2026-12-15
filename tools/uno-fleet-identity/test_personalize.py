@@ -57,6 +57,71 @@ int main() {
             subprocess.run(['g++','-std=c++17','-I',str(Path(__file__).resolve().parent),str(source),'-o',str(exe)],check=True)
             output = subprocess.check_output([exe])
             self.assertEqual(output, record(self.item('node-0001')))
+    def test_bootstrap_common_and_cross_identity_fail_closed(self):
+        # Real candidate initializer, with a fake Arduino EEPROM persisted across processes.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); folder=root/'candidate'; generate(folder)
+            (folder/'EEPROM.h').write_text(r"""#pragma once
+#include <cstdint>
+#include <cstring>
+#define FLASH_BLOCK_SIZE 1024
+struct FakeEEPROM {
+  uint8_t data[8192];
+  unsigned length() const { return sizeof data; }
+  template<class T> void get(int at,T& value) { memcpy(&value,data+at,sizeof value); }
+  template<class T> void put(int at,const T& value) { memcpy(data+at,&value,sizeof value); }
+};
+extern FakeEEPROM EEPROM;
+""")
+            (folder/'test.cpp').write_text(r"""#include <cstdio>
+#include <cstring>
+#include <EEPROM.h>
+FakeEEPROM EEPROM;
+#include "candidate_identity.h"
+int main(int argc,char** argv) {
+  if (argc!=2) return 9;
+  memset(EEPROM.data,0xff,sizeof EEPROM.data);
+  FILE *f=fopen(argv[1],"rb"); if(f) {fread(EEPROM.data,1,sizeof EEPROM.data,f); fclose(f);}
+  bool ready=initializeIdentity();
+  f=fopen(argv[1],"wb"); if(!f) return 8;
+  fwrite(EEPROM.data,1,sizeof EEPROM.data,f); fclose(f);
+  if(!ready) {puts("NO_ID");return 0;}
+  printf("%s:%d\n",identityDevice(),identityRedundant ? 1 : 0);
+  return 0;
+}
+""")
+            import make_candidate
+            template=(folder/'candidate_identity.h').read_text()
+            marker=','.join(str(v) for v in make_candidate.MARKER)
+            a=record(self.item('node-a')); b=record(self.item('node-b'))
+            def compile_exe(name, seed, bootstrap):
+                (folder/'candidate_identity.h').write_text(template.replace(marker,','.join(str(v) for v in seed)))
+                cmd=['g++','-std=c++17','-I',str(folder),str(folder/'test.cpp'),'-o',str(root/name)]
+                if bootstrap: cmd.insert(1,'-DASTRA_BOOTSTRAP_TEMPLATE=1')
+                subprocess.run(cmd,check=True)
+            compile_exe('bootstrap_a',a,True)
+            compile_exe('bootstrap_b',b,True)
+            compile_exe('common',bytes(len(a)),False)
+            flash=root/'flash.dat'
+            def run(name): return subprocess.check_output([root/name,flash],text=True).strip()
+            self.assertEqual(run('common'),'NO_ID')
+            self.assertEqual(run('bootstrap_a'),'node-a:1')
+            before=flash.read_bytes()
+            self.assertEqual(run('bootstrap_b'),'NO_ID')
+            self.assertEqual(flash.read_bytes(),before)
+            self.assertEqual(run('common'),'node-a:1')
+            contents=bytearray(flash.read_bytes()); contents[1024+20]^=1; flash.write_bytes(contents)
+            self.assertEqual(run('common'),'node-a:0')
+            self.assertEqual(run('bootstrap_a'),'node-a:1')
+            contents=bytearray(flash.read_bytes()); contents[1024+20]^=1; contents[2048+20]^=1; flash.write_bytes(contents)
+            self.assertEqual(run('common'),'NO_ID')
+    def test_generator_never_overwrites_private_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/'candidate'; folder.mkdir()
+            private=folder/'arduino_secrets.h'; private.write_text('private fixture')
+            with self.assertRaisesRegex(ValueError,'overwrite'): generate(folder)
+            self.assertEqual(private.read_text(),'private fixture')
+            self.assertFalse((folder/'candidate.ino').exists())
     def test_generator_isolated(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)/'candidate'; generate(folder)

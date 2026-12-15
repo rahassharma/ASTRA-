@@ -44,8 +44,9 @@ static bool initializeIdentity() {
   for (size_t i=0; i<RECORD_SIZE; ++i) seed.bytes[i]=astraSeed[i];
   // This first experiment is Core-only. Never silently ignore a Firebase host.
   if (!valid(seed) || seed.bytes[PING]) return false;
-  // No implicit recovery of two invalid, nonblank slots: fail closed.
-  if (provision(store,seed) != Result::OK) return false;
+  // Only a device-specific signed bootstrap may retry an initial torn write;
+  // provision rejects bytes inconsistent with this image's own seed.
+  if (provision(store,seed,true) != Result::OK) return false;
 #endif
   if (load(store,identityRecord) != Result::OK || identityRecord.bytes[PING]) return false;
   Record a, b;
