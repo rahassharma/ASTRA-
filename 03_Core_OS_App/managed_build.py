@@ -1,6 +1,7 @@
-"""Experimental single-worker in-process builder. Images never returned to Admin.
+"""Experimental single-worker builder. Images never returned to Admin.
 
-Process-local jobs are lost on restart. This is NOT an isolated hosted worker.
+Process-local jobs are lost on restart. Optional Docker compilation is local and
+is not a separately hosted scalable worker or durable queue.
 Only a digest is exposed for browser-side signing; staging verifies that signature.
 """
 import hashlib
@@ -25,12 +26,20 @@ if _worker_path.is_file():
 
 class ManagedBuilds:
     def __init__(self, build=None, thread_factory=None):
-        self.build=build or (_worker.build_one if _worker else None)
+        self.build=build
         self.thread_factory=thread_factory or threading.Thread
         self.lock=threading.Lock()
         self.jobs={}
+    def selected_builder(self):
+        if self.build:
+            return self.build
+        mode=os.getenv('ASTRA_MANAGED_BUILDER_MODE','inprocess')
+        if mode=='container':
+            from container_build import build_one
+            return build_one if re.fullmatch(r'sha256:[0-9a-f]{64}',os.getenv('ASTRA_WORKER_IMAGE','')) else None
+        return _worker.build_one if mode=='inprocess' and _worker else None
     def configured(self):
-        return bool(_worker and self.build and os.getenv('ASTRA_MANAGED_BUILDER')=='1' and os.getenv('ASTRA_OTA_CA_PEM'))
+        return bool(_worker and self.selected_builder() and os.getenv('ASTRA_MANAGED_BUILDER')=='1' and os.getenv('ASTRA_OTA_CA_PEM'))
     def source_digest(self):
         if not _worker: raise ValueError('Managed builder source is unavailable.')
         return hashlib.sha256(_worker.SKETCH.read_bytes()).hexdigest()
@@ -85,7 +94,7 @@ class ManagedBuilds:
             self.jobs[job]=dict(status='building',device=device,target=target,created=now,revision=config['revision'])
         def run():
             try:
-                raw=self.build(device=device,token=config['token'],ssid=config['ssid'],password=config['password'],
+                raw=self.selected_builder()(device=device,token=config['token'],ssid=config['ssid'],password=config['password'],
                                version=target,ca_pem=ca_pem,source_sha256=source_digest,
                                ping_host=config['ping_host'],timeout=900)
                 image=package(raw)

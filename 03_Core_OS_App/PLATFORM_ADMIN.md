@@ -266,6 +266,19 @@ downloaded. Existing firmware cannot yet change Wi-Fi via BLE or keep a durable
 credential revision, and has not been tested with this flow on a real board.
 Use synthetic credentials only for experimental builds.
 
+### Optional isolated compiler container
+
+The managed builder can opt into a per-build Docker sandbox by setting
+`ASTRA_MANAGED_BUILDER_MODE=container` and `ASTRA_WORKER_IMAGE` to a reviewed
+local immutable image ID. See `tools/uno-build-worker/README.md` for context and
+image construction. Builds run non-root, without network, with a read-only root,
+tmpfs, resource limits and no capabilities; no backend cloud keys are passed to
+the container. The backend and Docker daemon remain trusted, and Docker is not a
+VM. This is still a local, sequential, ephemeral job flow requiring the browser;
+it is **not** a separately hosted scalable queue, and is not automatically
+available on Render Free. It accepts only the approved checked-in sketch. A
+separate INSTALL and browser signature remain required.
+
 ### Experimental PostgreSQL fleet image (not enabled automatically)
 
 `supabase_fleet_image.sql` installs a private, RLS-enabled single-row image
