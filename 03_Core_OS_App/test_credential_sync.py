@@ -19,6 +19,13 @@ class CredentialSyncTests(unittest.TestCase):
         self.payload={'device':'node','revision':1,'ssid':'synthetic ssid','password':'synthetic password'}
     def post(self,payload,headers=None,expected=200):
         return self.fx.post('fleet/credentials',payload,{'Content-Type':'application/json',**(headers or self.headers)},expected)
+    def test_token_saved_encrypted_at_enrollment_before_wifi_sync(self):
+        with self.fx.fleet.connect(False) as db:
+            self.assertEqual(credential_vault.token_for_worker(db,self.key,'node'),self.headers['X-Device-Token'])
+            self.assertIsNone(db.execute("SELECT 1 FROM wifi_credential_vault WHERE device='node'").fetchone())
+        self.assertNotIn(self.headers['X-Device-Token'].encode(),Path(self.fx.fleet.path).read_bytes())
+        self.assertNotIn(self.headers['X-Device-Token'],json.dumps(self.fx.fleet.snapshot()))
+
     def test_authentication_revision_and_encrypted_storage(self):
         self.post(self.payload,{'X-Device-Token':'z'*43},403)
         self.assertEqual(self.post(self.payload),{'revision':1})

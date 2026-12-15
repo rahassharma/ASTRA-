@@ -540,39 +540,87 @@ function reviewBulkOTA({devices, target}) {
 
 // Test-only managed builds: secret-bearing BINs stay on the worker; the browser
 // signs a digest and still requires the separate INSTALL confirmation.
-function prepareManagedOTA(fleet, devices) {
-  if(preview || !fleet.ota_ready || !fleet.managed_builder || !fleet.wifi_sync_enabled)
-    return openPanel("Managed builder unavailable", "<p>Configure the experimental build worker, encrypted vault and signed OTA storage first.</p>");
-  if(!devices.length || devices.length>1000 || devices.some(d=>d.model!=="UNO R4 WiFi"))
-    return openPanel("Managed builder unavailable", "<p>Select 1–1000 UNO R4 WiFi devices.</p>");
-  fleetForm("Build device-specific OTA images", `
-    <p>One approved sketch, one version, separate builds. First review each generated header with private fields masked; then approve individually or all valid rows.</p>
-    <p><strong>Experimental:</strong> the current worker runs on the server without a separate sandbox; jobs are temporary and your browser must stay open. Do not use real credentials until the worker and storage are qualified.</p>
+function managedHeaderSummary(device, target, r) {
+  return `#define SECRET_SSID [hidden]\n#define SECRET_PASS [hidden]\n#define ASTRA_DEVICE_ID "${device}"\n#define ASTRA_DEVICE_TOKEN [hidden]\n#define ASTRA_FIRMWARE_VERSION "${target}"\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n${r.ping_host ? `#define ASTRA_FIREBASE_PING_HOST "${r.ping_host}"\n` : "// Core check-in\n"}// Wi-Fi settings revision: ${r.revision}\n// OTA certificate SHA-256: ${r.ca_fingerprint}`;
+}
+function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
+  if (!devices.length) return openPanel("Bulk update", "<p>No eligible UNO R4 WiFi devices. Enroll a device first.</p>");
+  if (devices.length > 1000) return openPanel("Bulk update", "<p>Select at most 1,000 UNO R4 WiFi devices from the device table, then choose Push update.</p>");
+  const farms = new Map((fleet.farms || []).map(f => [f.id,f]));
+  const accounts = new Map((fleet.users || []).map(u => [u.id,u.email || u.phone || u.id]));
+  const available = !preview && fleet.ota_ready && fleet.managed_builder && fleet.wifi_sync_enabled;
+  const pending = new Set((fleet.jobs || []).filter(j => pendingStates.includes(j.status)).map(j => j.device));
+  const rows = devices.map(d => {
+    const f = farms.get(d.farm) || {}, blocked = d.revoked || d.pending || pending.has(d.id) || d.model !== "UNO R4 WiFi";
+    const account=accounts.get(f.owner) || f.owner || "—";
+    return `<tr><td><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td>${esc(d.id)}</td><td>${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td>${esc(account)}</td><td>${blocked ? "Unavailable or update pending" : "Not checked"}<div class="managed-row-status" role="status"></div></td><td><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
+  }).join("");
+  fleetForm("Bulk firmware update", `
+    <p>Select the approved UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
+    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. The current builder is experimental and requires this window to remain open.</p>
+    ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
+    ${inputField("sketch","Select approved UNO sketch (.ino)",'type="file" accept=".ino"')}
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
-    ${inputField("sketch","Approved UNO sketch (.ino)",'type="file" accept=".ino"')}
     <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
-    <p>The selected file must exactly match the server-approved sketch. Firebase boards use their configured ping host. The CA comes from the worker configuration.</p>
-    <p id="managed-state" role="status" aria-live="polite"></p>`,"Review headers",async params=>{
-      const status=$("#managed-state");
-      if(!params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
-      const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",await params.sketch.arrayBuffer())));
-      if(hash!==fleet.managed_source_digest) throw Error("Selected sketch does not match the server-approved source.");
-      status.textContent="Checking private device settings…";
-      const review=await fleetCall("build_preview",{devices:devices.map(d=>d.id),target:params.target,source_digest:hash});
-      if(!Array.isArray(review.devices) || review.devices.length!==devices.length ||
-         review.target!==params.target || review.source_digest!==hash ||
-         new Set(review.devices.map(d=>d.device)).size!==devices.length ||
-         review.devices.some(d=>!devices.some(selected=>selected.id===d.device)))
-        throw Error("Invalid device review response. Refresh and try again.");
-      return {managedReview:true,devices,fleet,pem:params.pem,target:params.target,hash,review:review.devices};
+    <p>The current builder accepts only the exact server-approved sketch. A standard compiled BIN cannot be safely given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
+    <button type="button" id="managed-use-bins" class="button button--secondary">Use already-built device-specific BINs instead</button>
+    <div class="line"><button type="button" id="managed-select-all" class="button button--secondary">Select all eligible</button><button type="button" id="managed-select-none" class="button button--secondary">Clear selection</button></div>
+    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Farm / location</th><th>Account</th><th>Header status</th><th>Device actions</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p id="managed-state" role="status" aria-live="polite"></p>`,"Review selected headers",async params=>{
+      const selected=[...document.querySelectorAll('#fleet-form .managed-select:checked')].map(box=>box.value);
+      if (!selected.length) throw Error("Select at least one device.");
+      return getManagedReview(params,selected);
     });
+  const form=$("#fleet-form");
+  async function getManagedReview(params, ids) {
+    if(!available) throw Error("Configure the build worker, encrypted vault and signed OTA storage first.");
+    if(!params.sketch || !params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
+    const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",await params.sketch.arrayBuffer())));
+    if(hash!==fleet.managed_source_digest) throw Error("Selected sketch does not match the server-approved source.");
+    if (!form.isConnected || form.elements.target.value!==params.target || form.elements.sketch.files[0]!==params.sketch)
+      throw Error("Sketch or version changed. Review again.");
+    form.querySelector("#managed-state").textContent="Checking private device settings…";
+    const review=await fleetCall("build_preview",{devices:ids,target:params.target,source_digest:hash});
+    if (!form.isConnected || form.elements.target.value!==params.target || form.elements.sketch.files[0]!==params.sketch)
+      throw Error("Sketch or version changed. Review again.");
+    if(!Array.isArray(review.devices) || review.devices.length!==ids.length || review.target!==params.target || review.source_digest!==hash ||
+       new Set(review.devices.map(d=>d.device)).size!==ids.length || review.devices.some(d=>!ids.includes(d.device)))
+      throw Error("Invalid device review response. Refresh and try again.");
+    return {managedReview:true,devices:devices.filter(d=>ids.includes(d.id)),fleet,pem:params.pem,target:params.target,hash,review:review.devices};
+  }
+  form.querySelector('#managed-use-bins').onclick=()=>{
+    const ids=[...form.querySelectorAll('.managed-select:checked')].map(box=>box.value);
+    if (!ids.length) {form.querySelector('.error').textContent='Select at least one device first.';return;}
+    popup.close();prepareBulkOTA(fleet,devices.filter(d=>ids.includes(d.id)));
+  };
+  for (const name of ['sketch','target']) form.elements[name].addEventListener('change',()=>form.querySelectorAll('.managed-row-status').forEach(status=>status.replaceChildren()));
+  form.querySelector('#managed-select-all').onclick=()=>form.querySelectorAll('.managed-select:not(:disabled)').forEach(box=>box.checked=true);
+  form.querySelector('#managed-select-none').onclick=()=>form.querySelectorAll('.managed-select').forEach(box=>box.checked=false);
+  for (const button of form.querySelectorAll('.managed-check, .managed-single')) button.onclick=async()=>{
+    button.disabled=true;
+    const status=button.closest('tr').querySelector('.managed-row-status');
+    status.textContent='Checking…';
+    try {
+      const params=Object.fromEntries(new FormData(form));
+      const result=await getManagedReview(params,[button.dataset.device]);
+      if(!form.isConnected || !popup.open) return;
+      const r=result.review[0];
+      if(button.classList.contains('managed-single')) {popup.close();return reviewManagedHeaders(result);}
+      status.replaceChildren();
+      if(!r.ready) {status.textContent=r.error || 'Settings unavailable';return;}
+      const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+      summary.textContent='Validated .h summary (private values hidden)';pre.textContent=managedHeaderSummary(button.dataset.device,params.target,r);
+      details.append(summary,pre);details.open=true;status.append(details);
+    } catch(error) {status.textContent=error.message || 'Header check failed.';}
+    finally {if(button.isConnected)button.disabled=false;}
+  };
 }
 function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
   const farms=new Map(fleet.farms.map(f=>[f.id,f])), byId=new Map(review.map(r=>[r.device,r]));
   const rows=devices.map(d=>{
     const farm=farms.get(d.farm)||{}, r=byId.get(d.id);
-    const header=r.ready ? `#define SECRET_SSID [hidden]\n#define SECRET_PASS [hidden]\n#define ASTRA_DEVICE_ID "${d.id}"\n#define ASTRA_DEVICE_TOKEN [hidden]\n#define ASTRA_FIRMWARE_VERSION "${target}"\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n${r.ping_host ? `#define ASTRA_FIREBASE_PING_HOST "${r.ping_host}"\n` : "// Core check-in\n"}// Wi-Fi settings revision: ${r.revision}\n// OTA certificate SHA-256: ${r.ca_fingerprint}` : "";
-    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}</td><td>${esc(farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
+    const header=r.ready ? managedHeaderSummary(d.id,target,r) : "";
+    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
   }).join("");
   const invalid=review.filter(r=>!r.ready).length;
   fleetForm("Review device headers", `
@@ -1335,6 +1383,7 @@ async function loadPlatform() {
       description: `Registration lasts until de-enrollment or farm removal. After 12 minutes without a report, only the status changes to Offline. Registry: ${esc(f.enrollment_storage || (preview ? "Preview" : "Persistent storage required"))}.`,
       tools:
         actionButton("all-devices", "Show all") +
+        actionButton("bulk-build", "Bulk firmware update", "primary") +
         actionButton("enroll", "Enroll device", "primary"),
       columns: [
         "Device",
@@ -1384,6 +1433,7 @@ async function loadPlatform() {
           query.oninput();
           return;
         }
+        if (op === "bulk-build") return prepareManagedOTA(f, f.devices.filter(d=>!d.revoked && d.model==="UNO R4 WiFi"), {selectAll:false});
         if (op === "enroll")
           return f.farms.length
             ? enroll()
@@ -1459,6 +1509,7 @@ async function loadPlatform() {
         "OTA: Queued waits for a Wi-Fi poll. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
       tools:
         actionButton("upload-ota", "Prepare OTA", "primary") +
+        actionButton("bulk-build", "Bulk firmware update", "primary") +
         actionButton("devices", "Select devices"),
       columns: [
         "Device",
@@ -1496,6 +1547,7 @@ async function loadPlatform() {
       operate: (op, j) => {
         if (op === "studio") return openOTAStudio(f);
         if (op === "upload-ota") return uploadOTA(f);
+        if (op === "bulk-build") return prepareManagedOTA(f, f.devices.filter(d=>!d.revoked && d.model==="UNO R4 WiFi"), {selectAll:false});
         if (op === "devices") return go("devices");
         if (op === "ota-report") return showOtaReport(j.batch);
         if (op === "retry-ota")

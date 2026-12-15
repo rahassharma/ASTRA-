@@ -8,6 +8,7 @@ on:
       - 'tools/uno-build-worker/**'
       - 'tools/uno-credentials/**'
       - 'tools/uno-wifi-provisioning/**'
+      - 'tools/admin-ui/**'
       - '.github/workflows/platform-checks.yml'
 permissions:
   contents: read
@@ -100,6 +101,19 @@ jobs:
       - run: python ../tools/uno-build-worker/test_worker.py
       - run: python ../tools/uno-credentials/test_vault.py
       - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-wifi-provisioning/test_store.cpp -o /tmp/astra-wifi-store-test && /tmp/astra-wifi-store-test
+  admin-bulk-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'playwright>=1.49,<2'
+      - run: python -m playwright install --with-deps chromium
+      - run: python tools/admin-ui/test_bulk_popup.py -v
+        env:
+          ASTRA_TEST_CHROMIUM: auto
   android:
     runs-on: ubuntu-latest
     steps:

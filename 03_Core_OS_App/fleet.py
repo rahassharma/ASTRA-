@@ -835,12 +835,19 @@ class Fleet:
                 cloud = self.cloud if self.cloud and self.cloud.host and p.get("channel") != "core" else None
                 if p.get("channel") == "firebase" and not cloud:
                     raise ValueError("Configure Firebase before enrollment.")
+                vault_key = None
+                if model == "UNO R4 WiFi" and os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"):
+                    # Validate before any remote enrollment side effect. An absent
+                    # vault leaves legacy enrollment usable, but cannot support builds.
+                    vault_key = credential_vault.decode_key(os.environ["ASTRA_CREDENTIAL_VAULT_KEY"])
                 token = secrets.token_urlsafe(32)
                 digest = hashlib.sha256(token.encode()).hexdigest()
                 db.execute(
                     "INSERT INTO devices(id,farm,model,credential,enrolled) VALUES(?,?,?,?,?)",
                     (device, farm, model, None if cloud else digest, now),
                 )
+                if vault_key is not None:
+                    credential_vault.put_token(db, vault_key, device, token)
                 if cloud:
                     db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
                     cloud.enroll(device, assignment, model, digest, now)

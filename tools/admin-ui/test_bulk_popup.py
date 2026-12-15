@@ -1,0 +1,75 @@
+"""Browser test for the bulk sketch picker (synthetic data only).
+
+Run with Playwright installed and ASTRA_TEST_CHROMIUM set to a Chromium binary.
+The page and all API results are local mocks; no device or cloud is contacted.
+"""
+import hashlib
+import http.server
+import os
+from pathlib import Path
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+class EmptyHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type','text/html')
+        self.end_headers()
+        self.wfile.write(b'<html><body><main id="container"></main></body></html>')
+    def log_message(self,*args):
+        pass
+
+@unittest.skipUnless(sync_playwright and os.environ.get('ASTRA_TEST_CHROMIUM'), 'requires Playwright and ASTRA_TEST_CHROMIUM')
+class BulkPopupBrowserTest(unittest.TestCase):
+    def test_selection_masked_header_errors_and_build_review(self):
+        httpd=http.server.HTTPServer(('127.0.0.1',0),EmptyHandler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close);self.addCleanup(httpd.shutdown)
+        sketch=b'synthetic approved sketch'
+        digest=hashlib.sha256(sketch).hexdigest()
+        with sync_playwright() as p:
+            binary=os.environ['ASTRA_TEST_CHROMIUM']
+            browser=p.chromium.launch(executable_path=None if binary=='auto' else binary,args=['--no-sandbox'])
+            page=browser.new_page()
+            page.goto(f'http://127.0.0.1:{httpd.server_port}/')
+            page.evaluate('''() => {
+              window.$=s=>document.querySelector(s);window.esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+              window.preview=false;window.popup={open:true,close(){this.open=false}};
+              window.openPanel=(title,html)=>{popup.open=true;document.querySelector('#container').innerHTML=html};
+              window.toast=()=>{};window.refresh=()=>{};window.calls=[];
+              window.api=async(url,data)=>{calls.push(data);if(data.action==='build_preview') return {target:data.target,source_digest:data.source_digest,devices:data.devices.map(device=>device==='bad'?{device,ready:false,error:'Wi-Fi credentials missing'}:{device,ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)})};throw Error('Unexpected build action')};
+            }''')
+            page.add_script_tag(path=str(ROOT/'03_Core_OS_App/admin/ota.js'))
+            page.add_script_tag(path=str(ROOT/'03_Core_OS_App/admin/fleet.js'))
+            page.evaluate('''hash=>{
+              window.fixture={ota_ready:true,managed_builder:true,wifi_sync_enabled:true,managed_source_digest:hash,
+                farms:[{id:'farm',name:'North Field',district:'Jammu',owner:'owner'}],users:[{id:'owner',email:'farmer@example.test'}],jobs:[],
+                devices:[{id:'good',model:'UNO R4 WiFi',farm:'farm'},{id:'bad',model:'UNO R4 WiFi',farm:'farm'}]};
+              prepareManagedOTA(fixture,fixture.devices,{selectAll:false});
+            }''',digest)
+            self.assertIn('farmer@example.test',page.locator('#fleet-form').inner_text())
+            self.assertIn('Jammu',page.locator('#fleet-form').inner_text())
+            page.locator('input[name=target]').fill('3.0.5')
+            page.locator('input[name=sketch]').set_input_files({'name':'source.ino','mimeType':'text/plain','buffer':sketch})
+            page.locator('.managed-check').first.click()
+            page.locator('.managed-row-status pre').wait_for()
+            summary=page.locator('.managed-row-status pre').inner_text()
+            self.assertIn('[hidden]',summary);self.assertIn('ASTRA_DEVICE_ID "good"',summary)
+            page.locator('.managed-check').nth(1).click()
+            page.get_by_text('Wi-Fi credentials missing',exact=True).wait_for()
+            self.assertEqual(page.locator('.managed-select:checked').count(),0)
+            page.locator('.managed-select').first.check()
+            page.locator('#fleet-form [type=submit]').click()
+            page.locator('.approve-header').wait_for()
+            self.assertEqual(page.locator('.approve-header').count(),1)
+            self.assertTrue(page.evaluate("calls.every(c=>c.action==='build_preview')"))
+            browser.close()
+
+if __name__ == '__main__':
+    unittest.main()

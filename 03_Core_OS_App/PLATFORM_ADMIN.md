@@ -357,3 +357,20 @@ For candidate firmware compilation, install the Arduino `Crypto` library version
 0.4.0 in addition to the existing sketch libraries. The Wi-Fi settings popup is
 on **Device Connection & Health**, and also in **Initial Setup**. It is a test
 candidate, not evidence that an existing board supports provisioning.
+
+### Bulk firmware popup
+
+Admin → Devices or Updates → **Bulk firmware update** opens a single sketch
+selection with rows for enrolled UNO boards, farm/location, account, per-device
+`.h` validation and individual or batch selection. Header summaries mask Wi-Fi
+and tokens; the actual header is built privately by the worker. A matching
+prebuilt BIN for each board can use the separate BIN action. Approving headers
+stages signed images; the separate `INSTALL` confirmation authorizes the queue.
+Currently the sketch must exactly match the server-approved source and the
+experimental job runner is sequential and process-local; it is not yet a
+hosted durable queue and the popup does not make it one.
+
+With `ASTRA_CREDENTIAL_VAULT_KEY` configured at enrollment, new UNO device
+tokens are encrypted into the vault immediately, before Wi-Fi sync. Existing
+boards must authenticate and sync their original token; a one-way enrollment hash
+cannot be reversed. Missing keys or missing board sync appear as per-row errors.
