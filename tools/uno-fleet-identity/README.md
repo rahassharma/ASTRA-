@@ -43,3 +43,28 @@ storage atomicity, protect credentials and crop data, design a migration for
 already-installed builds without copying identities, add authenticated readiness
 and one-image Admin flow, and test staged rollouts and recovery. Until then,
 keep using device-specific images; do not flash a common or migration candidate.
+
+## Experimental migration-template generator (not for installation)
+
+`make_candidate.py` produces an isolated sketch from the checked-in production
+source, with a bootstrap build mode and a separate common build mode. In the
+bootstrap binary, a single fixed marker can be replaced locally with a
+checksummed per-device record. `personalize.py` can create 1000 different test
+outputs from that *one compiled template* and a private local manifest. It never
+uploads, signs, or contacts a service. The manifest and output contain plaintext
+Wi-Fi and device credentials, and require protected local storage. Existing
+credential hashes in Core are not enough to reconstruct these original secrets.
+
+The common-mode experiment contains no bootstrap marker and reads its settings
+from data flash. It reports an authenticated `identity_ready` boolean only if
+both records validate and match. One surviving record allows operation but does
+not assert readiness. The server currently records this field; it does **not**
+yet use it to authorize common-image rollout. The candidate currently supports
+Core check-in only and fails closed if a Firebase ping host is present.
+
+These are build/test candidates, not a ready migration system. In particular, an
+interrupted first write may prevent the bootstrap from reconnecting because it
+intentionally refuses to adopt two corrupt records automatically. Recovery and
+RA4 data-flash survival during OTA have not been proven on real hardware. Until
+both are addressed, do not flash these candidates or use their outputs. The build
+version is deliberately `0.0.0`; it is not a release.

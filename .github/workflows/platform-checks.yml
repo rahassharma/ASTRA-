@@ -24,6 +24,8 @@ jobs:
       - run: node --check admin/panel.js && node --check admin/fleet.js && node --check admin/ota.js
       - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-fleet-identity/test_identity.cpp -o /tmp/astra-identity-test && /tmp/astra-identity-test
       - run: python ../tools/uno-fleet-identity/test_shared_rollout.py
+      - run: python ../tools/uno-fleet-identity/test_personalize.py
+      - run: python ../tools/uno-fleet-identity/test_telemetry.py
   android:
     runs-on: ubuntu-latest
     steps:
@@ -73,6 +75,10 @@ jobs:
           done
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
           build --fqbn esp32:esp32:esp32 astra_node
+          python ../tools/uno-fleet-identity/make_candidate.py "$RUNNER_TEMP/astra_fleet_candidate"
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_BOOTSTRAP_TEMPLATE=1 --output-dir "$RUNNER_TEMP/astra_bootstrap" "$RUNNER_TEMP/astra_fleet_candidate"
+          build --fqbn arduino:renesas_uno:unor4wifi --output-dir "$RUNNER_TEMP/astra_common" "$RUNNER_TEMP/astra_fleet_candidate"
+          python ../tools/uno-fleet-identity/check_build.py "$RUNNER_TEMP/astra_bootstrap" "$RUNNER_TEMP/astra_common"
           for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
             echo '#define ASTRA_FIREBASE_PING_HOST "test.invalid"' >> "$board/arduino_secrets.h"
           done

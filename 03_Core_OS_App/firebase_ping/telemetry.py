@@ -74,6 +74,7 @@ def measurement(p):
         "ble_ready",
         "ota",
         "ble_connected",
+        "identity_ready",
     ):
         if type(p.get(k)) is bool:
             vitals[k] = p[k]
