@@ -88,6 +88,30 @@ class PostgresFleetTests(unittest.TestCase):
             with self.real_transaction('invalid',SCHEMA,freeze_due,connector=lambda _: (_ for _ in ()).throw(RuntimeError('secret'))):
                 pass
 
+    def test_synthetic_thousand_board_checkins(self):
+        # A correctness smoke test on a local disposable PostgreSQL service,
+        # not a throughput SLA or a Render/Supabase network load test.
+        import concurrent.futures
+        import hashlib
+        import time
+        self.fleet.member('alice', {'action':'sync','name':'Load test'})
+        devices=[(f'node_{i:04d}',f'synthetic-token-{i:04d}') for i in range(1000)]
+        with self.fleet.connect() as db:
+            db.executemany('INSERT INTO devices(id,farm,model,credential,enrolled,firmware) VALUES(?,?,?,?,?,?)',
+                [(device,'workflow-alice','UNO R4 WiFi',hashlib.sha256(token.encode()).hexdigest(),1,'3.0.4')
+                 for device,token in devices])
+        def check_in(pair):
+            device,token=pair
+            return Fleet().heartbeat(token,{'device':device,'firmware':'3.0.4','mode':'Auto','ota':True})
+        start=time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results=list(pool.map(check_in,devices))
+        self.assertEqual(results,[{}]*1000)
+        with self.fleet.connect(False) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM devices WHERE seen IS NOT NULL').fetchone()[0],1000)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM samples').fetchone()[0],1000)
+        print(f'1,000 synthetic check-ins, 8 workers, local disposable PostgreSQL: {time.monotonic()-start:.1f}s',flush=True)
+
     def test_signed_ota_grant_survives_restart_and_is_single_use(self):
         import hashlib
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
