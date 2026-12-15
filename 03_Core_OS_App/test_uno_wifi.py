@@ -24,6 +24,19 @@ class UnoRecoveryTests(unittest.TestCase):
         self.assertIn('if (!statusLine.startsWith("HTTP/")) return false;', block)
         self.assertIn("return false;", block[block.index("if (!client.connect(BACKEND_HOST") :])
 
+    def test_offer_precedes_other_network_uploads_and_defers_archive(self):
+        sketch = SKETCH.read_text()
+        block = sketch[sketch.index('bool reachedServer = true, reachedArchive'):
+                       sketch.index('if (scheduled) {\n      // Build JSON for snapshot')]
+        offer = block.index('if (pendingTicket.length())')
+        preflight = block.index('applyPendingRelease(phoneConnected)', offer)
+        archive = block.index('pushReadingToFirebase', offer)
+        decision = block.index('queryBackendDecisionAndLog', offer)
+        self.assertLess(preflight, archive)
+        self.assertLess(preflight, decision)
+        self.assertIn('finishReport(retrying, reachedServer, !archiveDue, false)', block[offer:preflight])
+        self.assertIn('return;', block[preflight:archive])
+
     def test_ota_stages(self):
         sketch = SKETCH.read_text()
         source = sketch[

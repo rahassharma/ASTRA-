@@ -670,7 +670,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "2.0.12"
+#define ASTRA_FIRMWARE_VERSION "2.0.13"
 #endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
@@ -1643,6 +1643,18 @@ void loop() {
       if (!retrying || retryFleet) {
         reachedServer = pushReadingOverWiFi(reading, phoneConnected, !snapSoilTempFallback, airOK, humidityOK, luxOK);
       }
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+      if (pendingTicket.length()) {
+        // The server's one-use grant expires 90 seconds after the offer. Do
+        // not spend that time on independent archive/decision network calls.
+        // Record an unsent archive as retryable before preflight: if it fails,
+        // recordOtaFailure can independently schedule an immediate fleet retry.
+        bool archiveDue = !retrying || retryArchive;
+        finishReport(retrying, reachedServer, !archiveDue, false);
+        applyPendingRelease(phoneConnected);
+        return; // reserve the modem while downloading; retry archive when idle
+      }
+#endif
       if (!retrying || retryArchive) {
         reachedArchive = pushReadingToFirebase(reading, phoneConnected, archiveStarted);
       }
