@@ -19,6 +19,26 @@ from firebase_fleet import configured_fleet
 from managed_build import ManagedBuilds
 from durable_build import DurableBuilds, Queue, serve, _key
 from container_build import build_one
+from postgres_fleet import open_postgres
+
+
+def check_databases(queue, fleet_url, connect_fleet=open_postgres):
+    """Fail before advertising readiness if either private store is unreadable.
+
+    This performs no writes and does not prove vault contents, write privileges,
+    worker throughput, or compatibility with every enrolled device.
+    """
+    try:
+        with queue.connect() as db:
+            db.execute('SELECT id FROM astra_private.uno_build_jobs WHERE false')
+            db.execute('SELECT id FROM astra_private.uno_build_workers WHERE false')
+        with connect_fleet(fleet_url) as db:
+            row=db.execute('SELECT octet_length(image) FROM astra_private.fleet_image WHERE singleton=true').fetchone()
+            if not row or not row[0]:
+                raise ValueError('Fleet image is uninitialized.')
+    except Exception:
+        # Driver errors can include URLs or server details; never print them.
+        raise SystemExit('Worker preflight failed: check private fleet and build database configuration and initialization.') from None
 
 
 def main():
@@ -37,10 +57,12 @@ def main():
     manager=DurableBuilds(ManagedBuilds())
     source,ca=manager._pins()
     fleet=Fleet(cloud=configured_fleet())
+    queue=Queue()
+    check_databases(queue,os.environ['ASTRA_FLEET_POSTGRES_URL'])
     stop=threading.Event()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stop.set())
     print('UNO build worker starting; no credentials or firmware are logged.',flush=True)
-    serve(Queue(),fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop)
+    serve(queue,fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop)
     print('UNO build worker stopped.',flush=True)
 
 if __name__=='__main__':main()

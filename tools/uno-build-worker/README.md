@@ -93,6 +93,9 @@ OTA/flash retention; do not use an unverified build on a field device.
    devices). Install dependencies, build the network-isolated worker container
    described above and set `ASTRA_WORKER_IMAGE` to its immutable local image ID.
    Start `python tools/uno-build-worker/run_durable_worker.py` under a supervisor.
+   Before advertising availability, the worker checks it can read both queue
+   tables and that the fleet image is initialized. This does not verify write
+   privileges, key compatibility, runtime availability or device credentials.
    Do not put the Docker socket in the web app. Keep credentials in a secret
    manager and worker access restricted; Docker is not a VM isolation boundary.
 4. Admin submits all approved devices as one atomic durable queue batch. Up to
