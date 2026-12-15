@@ -17,8 +17,31 @@ cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(
       .not_valid_before(datetime.datetime(2020,1,1)).not_valid_after(datetime.datetime(2030,1,1))
       .sign(key,hashes.SHA256())).public_bytes(serialization.Encoding.PEM).decode()
 sketch=Path(__file__).resolve().parents[2]/'03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino'
-image=container_build.build_one(device='CI-ISOLATED',token='z'*43,ssid='test-only',password='test-password',
+args=dict(device='CI-ISOLATED',token='z'*43,ssid='test-only',password='test-password',
     version='9.8.7',ca_pem=cert,source_sha256=hashlib.sha256(sketch.read_bytes()).hexdigest(),ping_host=None,timeout=900)
+try:
+    image=container_build.build_one(**args)
+except RuntimeError:
+    # CI-only diagnostic in a second disposable container. Everything in this
+    # script is synthetic; production worker output stays suppressed.
+    import base64 as b64
+    import subprocess
+    from worker import make_header
+    header=make_header(args['device'],args['token'],args['ssid'],args['password'],args['version'],args['ca_pem'])
+    script=("set -x; id; mkdir -p /tmp/check/astra_node_uno_r4_ble_PRODUCTION; "
+       "cp /opt/astra/03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/*.ino /tmp/check/astra_node_uno_r4_ble_PRODUCTION/; "
+       "echo "+b64.b64encode(header).decode()+" | base64 -d > /tmp/check/astra_node_uno_r4_ble_PRODUCTION/arduino_secrets.h; "
+       "arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --build-path /tmp/check/build --output-dir /tmp/check/out /tmp/check/astra_node_uno_r4_ble_PRODUCTION")
+    command=['docker','run','--rm','--pull=never','--network=none','--read-only','--user=65532:65532',
+       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128','--memory=1024m','--cpus=1',
+       '--tmpfs','/tmp:rw,nosuid,nodev,size=512m,mode=1777','--entrypoint','/bin/sh',os.environ['ASTRA_WORKER_IMAGE'],'-c',script]
+    try:
+        result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=900,check=False)
+        log=result.stdout.decode('utf-8',errors='replace')[-10000:]
+    except Exception as exc:
+        log='Diagnostic could not complete: '+type(exc).__name__
+    print('::error::Synthetic-only isolated diagnostic: '+log.replace('%','%25').replace('\n','%0A').replace('\r','%0D'),flush=True)
+    raise
 assert b'CI-ISOLATED' in image and b'z'*43 in image and b'9.8.7' in image
 print('Network-isolated container compiled a synthetic UNO firmware; image was not saved or uploaded.')
 
