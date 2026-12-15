@@ -1,0 +1,45 @@
+# Common-image identity: research prototype only
+
+**Do not flash this prototype.** It is not integrated with the UNO sketch or
+Admin and does not prove an existing board can be safely migrated. Existing
+firmware embeds a board's ASTRA ID, token, SSID and password in code flash.
+Installing one of those images on another board copies its credentials.
+
+The intended destination is one common application plus separately provisioned
+per-board identity/network configuration. A *trusted, device-specific migration*
+must save and read back the credentials before any common image can be offered.
+The device must then report readiness over an authenticated check-in; older
+firmware must be refused a common image. This reported capability is operational
+evidence, not hardware attestation. No credential should be logged or sent to a
+new service; never use an Arduino Cloud credential as an ASTRA credential.
+
+`identity_store.h` is an isolated experiment for two checksummed identity copies
+in RA4 data flash, designed to leave the crop profile's first 1024-byte block
+untouched. Arduino Renesas core 1.5.3 declares 8 KiB data flash and 1024-byte
+logical blocks for UNO R4 WiFi; the production core and actual board must be
+verified before any use. The records contain **plaintext secrets**, like current
+application binaries; a CRC detects accidental corruption, not tampering, and
+provides no confidentiality. Never output records or credentials in logs.
+
+The abstract storage wrapper is intentionally not supplied: `EEPROM.put` alone
+does not prove durable writes or power-loss safety. The C++ fake models block
+erasure/interruption and tests invalid/corrupt/conflicting slots, explicit
+recovery of a torn *initial* write, read-back, and crop-block isolation. Those
+are simulations, not Arduino driver or hardware proof. A common build must fail
+closed on missing/conflicting/corrupt records; it must not fabricate an identity.
+
+`test_shared_rollout.py` signs the **same synthetic bytes** separately for 1000
+simulated device IDs and stages them with the current backend. This demonstrates
+that per-device signatures can bind one common digest and that authentication
+remains per device. The server currently has a 500-device queue limit, so the
+test uses two separately confirmed batches. Staging currently duplicates the
+image per device, including on Supabase; this test does not prove economical
+Render Free performance, persistent history, scalability in production, safe
+migration, or a real firmware update.
+
+Before this can ship: establish exact OTA RA4 data-flash preservation by source
+and real-board tests (including interrupted programming), independently verify
+storage atomicity, protect credentials and crop data, design a migration for
+already-installed builds without copying identities, add authenticated readiness
+and one-image Admin flow, and test staged rollouts and recovery. Until then,
+keep using device-specific images; do not flash a common or migration candidate.
