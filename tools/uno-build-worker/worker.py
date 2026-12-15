@@ -1,0 +1,121 @@
+"""Isolated UNO per-device build primitive; not a network service or production worker.
+
+Calling code must authenticate requests, protect credentials and the returned BIN,
+provide sandboxing and pin the toolchain/source. Never run user-supplied sketches
+in a privileged service. A successful compile is not permission to install.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+
+from cryptography import x509
+
+ROOT = Path(__file__).resolve().parents[2]
+SKETCH = ROOT / '03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino'
+FQBN = 'arduino:renesas_uno:unor4wifi'
+MAX_IMAGE = 0x40000 - 0x4000
+
+
+def _c_string(value: str, maximum: int, *, empty=False) -> str:
+    if not isinstance(value, str) or '\0' in value:
+        raise ValueError('Invalid configuration field.')
+    try:
+        raw = value.encode('utf-8')
+    except UnicodeEncodeError:
+        raise ValueError('Invalid configuration encoding.') from None
+    if len(raw) > maximum or (not raw and not empty):
+        raise ValueError('Invalid configuration field length.')
+    # Octal escape every byte to prevent preprocessor injection and avoid C's
+    # variable-length hexadecimal escapes. Never return secrets in exceptions.
+    return '"' + ''.join('\\%03o' % c for c in raw) + '"'
+
+
+def make_header(device, token, ssid, password, version, ca_pem):
+    if not isinstance(device, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', device):
+        raise ValueError('Invalid device ID.')
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+        raise ValueError('Invalid enrollment token.')
+    if not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})', version):
+        raise ValueError('Invalid firmware version.')
+    if not isinstance(ca_pem, str) or len(ca_pem) > 8192:
+        raise ValueError('Invalid OTA trust certificate.')
+    try:
+        # A parseable certificate is not proof that it trusts the OTA endpoint.
+        x509.load_pem_x509_certificate(ca_pem.encode('ascii'))
+    except (ValueError, UnicodeEncodeError):
+        raise ValueError('Invalid OTA trust certificate.') from None
+    lines = [
+        '#pragma once',
+        '#define SECRET_SSID ' + _c_string(ssid, 32),
+        '#define SECRET_PASS ' + _c_string(password, 64, empty=True),
+        '#define ASTRA_DEVICE_ID ' + _c_string(device, 64),
+        '#define ASTRA_DEVICE_TOKEN ' + _c_string(token, 43),
+        '#define ASTRA_FIRMWARE_VERSION ' + _c_string(version, 32),
+        '#define ASTRA_ENABLE_OTA 1',
+        'static const char ASTRA_ROOT_CA[] = ' + _c_string(ca_pem, 8192) + ';',
+    ]
+    return ('\n'.join(lines) + '\n').encode('ascii')
+
+
+def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
+              arduino_cli='arduino-cli', timeout=300):
+    """Build fixed trusted checked-in sketch in a private temporary directory.
+
+    Result is raw application BIN containing secrets. Caller must isolate this
+    process and handle output as secret. The compiler and its libraries are
+    trusted local configuration, never a value supplied by a remote requester.
+    """
+    header = make_header(device, token, ssid, password, version, ca_pem)
+    source = SKETCH.read_bytes()
+    if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
+        raise ValueError('Approved sketch digest does not match the worker source.')
+    if not 1 <= timeout <= 1800:
+        raise ValueError('Invalid build timeout.')
+    with tempfile.TemporaryDirectory(prefix='astra-build-') as tmp:
+        root = Path(tmp)
+        sketch = root / SKETCH.stem
+        sketch.mkdir(mode=0o700)
+        (sketch / SKETCH.name).write_bytes(source)
+        secret = sketch / 'arduino_secrets.h'
+        fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(header)
+        out = root / 'output'
+        out.mkdir(mode=0o700)
+        build = root / 'build'
+        build.mkdir(mode=0o700)
+        cmd = [arduino_cli, 'compile', '--fqbn', FQBN, '--build-path', str(build), '--output-dir', str(out), str(sketch)]
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            raise RuntimeError('Arduino build worker could not start.') from None
+        try:
+            status = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise RuntimeError('Arduino build timed out.') from None
+        if status != 0:
+            raise RuntimeError('Arduino build failed; inspect sanitized worker diagnostics.')
+        result = out / (SKETCH.name + '.bin')
+        if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_IMAGE:
+            raise RuntimeError('Arduino build did not produce a valid application BIN.')
+        image = result.read_bytes()
+        if len(image) < 64:
+            raise RuntimeError('Arduino build did not produce a valid application BIN.')
+        sp = int.from_bytes(image[:4], 'little')
+        entry = int.from_bytes(image[4:8], 'little')
+        if not (0x20000000 < sp <= 0x20008000 and sp % 4 == 0 and entry & 1 and 0x4001 <= entry < 0x4000 + len(image)):
+            raise RuntimeError('Arduino build has an invalid application vector table.')
+        return image
