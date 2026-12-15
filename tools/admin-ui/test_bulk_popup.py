@@ -74,6 +74,22 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.locator('.approve-header').wait_for()
             self.assertEqual(page.locator('.approve-header').count(),1)
             self.assertTrue(page.evaluate("calls.every(c=>c.action==='build_preview')"))
+            # Actual dialog layout at desktop, laptop and phone widths.
+            page.add_style_tag(path=str(ROOT/'03_Core_OS_App/admin/tokens.css'))
+            page.add_style_tag(path=str(ROOT/'03_Core_OS_App/admin/components.css'))
+            page.add_style_tag(path=str(ROOT/'03_Core_OS_App/admin/panel.css'))
+            page.evaluate("""() => {
+              document.body.innerHTML='<dialog id="popup"></dialog>';
+              window.popup=document.querySelector('#popup');
+              window.openPanel=(title,html)=>{popup.classList.remove('bulk-update-popup');popup.innerHTML=html;if(!popup.open)popup.showModal()};
+              prepareManagedOTA(fixture,fixture.devices,{selectAll:false});
+            }""")
+            page.locator('#managed-prelim').click()
+            for width in (1440,1280,1024,390):
+                page.set_viewport_size({'width':width,'height':900})
+                dims=page.locator('.managed-device-table').evaluate("table=>{let w=table.parentElement;return [w.clientWidth,w.scrollWidth]}")
+                self.assertLessEqual(dims[1],dims[0]+1, f'horizontal overflow at {width}px')
+            self.assertTrue(page.locator('#popup').evaluate("e=>e.classList.contains('bulk-update-popup')"))
             browser.close()
 
 if __name__ == '__main__':
