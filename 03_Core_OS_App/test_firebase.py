@@ -92,6 +92,11 @@ class FirebaseTests(unittest.TestCase):
         self.cloud.next_sync = 0
         self.cloud.refresh(first)
         later = restart("long-offline.db")
+        restored = next(d for d in later.snapshot()["devices"] if d["id"] == "core")
+        self.assertEqual(restored["seen"], 1000)
+        self.assertIsNone(restored["firmware"])
+        self.assertIsNone(restored["mode"])
+        self.assertEqual(restored["vitals"], {})
         report = later.admin(dict(action="analytics", sensor="moisture_pct"))
         self.assertEqual(len(report["nodes"]), 2)
         self.assertEqual(report["nodes"][0]["seen"], 1000)
@@ -99,6 +104,11 @@ class FirebaseTests(unittest.TestCase):
         self.assertEqual(len(later.member("alice", dict(action="inbox"))["devices"]), 2)
         self.assertEqual(later.member("bob", dict(action="inbox"))["devices"], [])
         later.heartbeat(token, payload)
+        restored = next(d for d in later.snapshot()["devices"] if d["id"] == "core")
+        self.assertEqual(restored["firmware"], payload["firmware"])
+        self.assertEqual(restored["mode"], payload["mode"])
+        self.assertEqual(restored["vitals"]["moisture_pct"], payload["moisture_pct"])
+        self.assertTrue(restored["vitals"]["ota"])
         later.admin(dict(action="revoke", device="core", reason="Retired"))
         retired = restart("retired.db")
         with self.assertRaises(PermissionError):

@@ -325,8 +325,10 @@ function otaDiagnostic(j) {
 }
 
 function otaStatus(d) {
+  if (!d.firmware && !Object.keys(d.vitals || {}).length)
+    return "Unknown · awaiting a full check-in";
   if (!d.seen) return "Waiting for first report";
-  if (!d.vitals?.ota) return "Not advertised · USB setup required";
+  if (!d.vitals?.ota) return "Not advertised in last report";
   if (d.vitals.relay || d.vitals.ble_connected)
     return "Enabled · waiting for idle";
   return "Enabled";
@@ -495,7 +497,7 @@ function uploadOTA(fleet, selected) {
         ? ".bin"
         : ".ota";
     $("#ota-state").textContent = d
-      ? `OTA: ${otaStatus(d)}. ${d.vitals?.ota ? "" : "Install an OTA-enabled build by USB before queuing."}`
+      ? `OTA: ${otaStatus(d)}. ${d.vitals?.ota ? "" : "A full report advertising OTA is required before queuing; verify the running firmware before USB setup."}`
       : "";
   };
   picker.onchange();
@@ -508,7 +510,7 @@ function reviewOTA({ staged, board }) {
     return openPanel(
       "Release staged",
       info +
-        "<p>Not queued. This device must first advertise OTA support. Flash the starter firmware by USB and check Vitals.</p>",
+        "<p>Not queued. A full check-in advertising OTA support is required. Check Vitals and the running firmware before deciding whether USB setup is needed.</p>",
     );
   fleetForm(
     "Queue Wi-Fi installation?",
