@@ -995,7 +995,13 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   StaticJsonDocument<1536> doc;
 #ifdef ASTRA_FLEET_NODE
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  // Never request an OTA offer before the latest local Wi-Fi revision is
+  // acknowledged; otherwise a pre-change queued image could be installed.
+  doc["ota"] = initialCredentialsSynced;
+#else
   doc["ota"] = true;
+#endif
   const char *bridge = WiFi.firmwareVersion();
   snprintf(otaModem, sizeof(otaModem), "%s", bridge ? bridge : "");
   addOtaTelemetry(doc, false);
@@ -1110,7 +1116,13 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   doc["device"] = ASTRA_DEVICE_ID;
   doc["firmware"] = ASTRA_FIRMWARE_VERSION;
   doc["mode"] = "OTA poll";
+#ifdef ASTRA_HAS_WIFI_PROVISIONING
+  // Never request an OTA offer before the latest local Wi-Fi revision is
+  // acknowledged; otherwise a pre-change queued image could be installed.
+  doc["ota"] = initialCredentialsSynced;
+#else
   doc["ota"] = true;
+#endif
   doc["relay"] = false;
   doc["ble_connected"] = false;
   if (lastFleetOffer.length()) doc["ack"] = lastFleetOffer;
