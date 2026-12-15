@@ -39,6 +39,7 @@ jobs:
           python3 -m pip install 'esptool==4.8.1'
           python3 tools/uno-bridge-ota/test_esptool_scope.py
           python3 tools/uno-bridge-ota/test_preservation.py
+          python3 tools/uno-bridge-ota/test_boot_recovery.py
           python3 tools/uno-bridge-ota/test_read_only_check.py
           python3 tools/uno-bridge-ota/package_bridge.py "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/bench-package"
           cp tools/uno-bridge-ota/BENCH-TEST.md "$RUNNER_TEMP/bench-package/"
