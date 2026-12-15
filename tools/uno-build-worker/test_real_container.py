@@ -28,7 +28,7 @@ except RuntimeError:
     import subprocess
     from worker import make_header
     header=make_header(args['device'],args['token'],args['ssid'],args['password'],args['version'],args['ca_pem'])
-    script=("set -x; id; mkdir -p /tmp/check/astra_node_uno_r4_ble_PRODUCTION; "
+    script=("set -e; id; mkdir -p /tmp/check/astra_node_uno_r4_ble_PRODUCTION; "
        "cp /opt/astra/03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/*.ino /tmp/check/astra_node_uno_r4_ble_PRODUCTION/; "
        "echo "+b64.b64encode(header).decode()+" | base64 -d > /tmp/check/astra_node_uno_r4_ble_PRODUCTION/arduino_secrets.h; "
        "arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi --build-path /tmp/check/build --output-dir /tmp/check/out /tmp/check/astra_node_uno_r4_ble_PRODUCTION")
