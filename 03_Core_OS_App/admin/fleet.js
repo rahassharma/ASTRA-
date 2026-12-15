@@ -1265,7 +1265,8 @@ async function loadPlatform() {
           d.backed_up ? "Firebase registered" : "Local registry",
         ),
         esc(d.mode),
-        subtitle(d.firmware || "—", "OTA: " + otaStatus(d)),
+        subtitle(d.firmware || "—", "OTA: " + otaStatus(d)) +
+          (!d.revoked ? `<br><small>Credentials: ${d.wifi_sync_revision && d.wifi_sync_key_present ? `stored · revision ${esc(d.wifi_sync_revision)}` : "not synced"}${f.wifi_sync_enabled ? "" : " · vault not configured"}</small>` : ""),
         when(lastActivity(d)),
         actionButton("vitals", "Vitals") +
           (!preview && !d.revoked

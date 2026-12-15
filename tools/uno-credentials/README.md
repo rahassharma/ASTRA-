@@ -1,6 +1,6 @@
 # Credential vault primitive (experimental, disconnected)
 
-The primitive is now used by a Core-only authenticated sync endpoint; it is **not a complete or production-ready provisioning service**. It
+The primitive is now used by an authenticated Core and Firebase-device sync endpoint; it is **not a complete or production-ready provisioning service**. It
 stores device Wi-Fi credentials using AES-256-GCM with a fresh random nonce and
 authenticated device ID and revision. Within a caller-owned serialized write
 transaction, updates reject stale and conflicting revisions, allow identical

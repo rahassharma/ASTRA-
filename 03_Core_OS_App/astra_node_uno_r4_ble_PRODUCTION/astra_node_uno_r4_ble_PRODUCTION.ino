@@ -672,7 +672,7 @@ static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character e
 #ifndef ASTRA_FIRMWARE_VERSION
 #define ASTRA_FIRMWARE_VERSION "3.0.2"
 #endif
-#if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC && !defined(ASTRA_FIREBASE_PING_HOST)
+#if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
 // Initial, header-provisioned credentials only. A later BLE provisioning protocol
 // must supply its own monotonically increasing, durable revision; never reset it
 // to 1 after a farmer changes networks. No secrets are printed or in telemetry.
@@ -1719,7 +1719,7 @@ void loop() {
         return; // reserve the modem while downloading; retry archive when idle
       }
 #endif
-#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC && !defined(ASTRA_FIREBASE_PING_HOST)
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
       // Keep OTA grants and time-sensitive relay/BLE operation ahead of this
       // separate credential request. A failed sync does not report a ping failure.
       if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();

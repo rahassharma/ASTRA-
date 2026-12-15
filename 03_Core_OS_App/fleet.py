@@ -597,13 +597,21 @@ class Fleet:
                 db,
                 """SELECT id,farm,model,enrolled,revoked,seen,firmware,mode,vitals,
                                   id IN (SELECT device FROM firebase_links) AS firebase,
-                                  id IN (SELECT device FROM durable_devices) AS backed_up
+                                  id IN (SELECT device FROM durable_devices) AS backed_up,
+                                  (SELECT revision FROM wifi_credential_vault v WHERE v.device=devices.id) AS wifi_sync_revision,
+                                  EXISTS(SELECT 1 FROM device_token_vault t WHERE t.device=devices.id) AS wifi_sync_key_present
                                   FROM devices WHERE farm IN (SELECT id FROM active_farms) ORDER BY enrolled DESC""",
             )
             for d in devices:
                 d["vitals"] = json.loads(d["vitals"] or "{}")
             ota_error = ota_configuration_error()
+            try:
+                credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
+                wifi_sync_enabled = True
+            except ValueError:
+                wifi_sync_enabled = False
             return dict(
+                wifi_sync_enabled=wifi_sync_enabled,
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,
                 shared_ota_experimental=os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") == "1",
@@ -916,13 +924,32 @@ class Fleet:
             raise PermissionError("Device credential required.")
         device = identifier(p, "device")
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        # Firebase tokens are checked against the current authoritative record,
+        # without holding a SQLite write lock during the network request.
+        with self.connect(False) as db:
+            linked = bool(db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone())
+        remote = None
+        if linked:
+            if not self.cloud:
+                raise PermissionError("Device enrollment invalid or unavailable.")
+            remote = self.cloud.request("GET", "nodes/d_" + device)
+            if (not isinstance(remote, dict) or remote.get("revoked") or
+                not isinstance(remote.get("credential"), str) or
+                not secrets.compare_digest(remote["credential"], digest)):
+                raise PermissionError("Device enrollment invalid or unavailable.")
         with self.connect() as db:
-            node = db.execute("""SELECT d.credential,d.model FROM devices d JOIN active_farms f ON f.id=d.farm
-                                 WHERE d.id=? AND d.revoked IS NULL""", (device,)).fetchone()
-            # Firebase-linked devices do not have a locally verifiable token; do
-            # not silently fall back to another authority or unauthenticated data.
-            if not node or not node["credential"] or not secrets.compare_digest(node["credential"], digest):
-                raise PermissionError("Device enrollment invalid or unsupported channel.")
+            node = db.execute("""SELECT d.credential,d.model,d.farm,
+                         d.id IN (SELECT device FROM firebase_links) AS firebase
+                         FROM devices d JOIN active_farms f ON f.id=d.farm
+                         WHERE d.id=? AND d.revoked IS NULL""", (device,)).fetchone()
+            if not node or bool(node["firebase"]) != linked:
+                raise PermissionError("Device enrollment invalid or unavailable.")
+            if linked:
+                if (not isinstance(remote.get("farm"), dict) or remote["farm"].get("id") != node["farm"] or
+                    remote.get("model") != node["model"]):
+                    raise PermissionError("Device enrollment invalid or unavailable.")
+            elif not node["credential"] or not secrets.compare_digest(node["credential"], digest):
+                raise PermissionError("Device enrollment invalid or unavailable.")
             if node["model"] != "UNO R4 WiFi":
                 raise ValueError("Credential sync is supported only for UNO R4 WiFi.")
             revision = credential_vault.put(db, key, device, p.get("revision"), p.get("ssid"), p.get("password"))

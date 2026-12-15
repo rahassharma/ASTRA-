@@ -93,6 +93,7 @@ jobs:
             echo '#define ASTRA_FIREBASE_PING_HOST "test.invalid"' >> "$board/arduino_secrets.h"
           done
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 astra_node_uno_r4_ble_PRODUCTION
           build --fqbn esp32:esp32:esp32 astra_node
           sed -i '/#define ASTRA_ENABLE_OTA/d' astra_node*/arduino_secrets.h
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
