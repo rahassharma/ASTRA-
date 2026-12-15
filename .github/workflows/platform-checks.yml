@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest test_admin test_fleet test_live test_firebase test_uno_wifi test_startup test_legacy_version test_ota_admin
+      - run: python -m unittest test_admin test_fleet test_live test_firebase test_uno_wifi test_startup test_legacy_version test_ota_admin test_common_ota test_common_ota_http
       - run: node --check admin/panel.js && node --check admin/fleet.js && node --check admin/ota.js
       - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-fleet-identity/test_identity.cpp -o /tmp/astra-identity-test && /tmp/astra-identity-test
       - run: python ../tools/uno-fleet-identity/test_shared_rollout.py

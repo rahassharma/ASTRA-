@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import zlib
 from pathlib import Path
 
 
@@ -30,6 +31,71 @@ def signed_message(device, model, target, digest):
 
 
 MAX_IMAGE = 8 * 1024 * 1024
+
+
+# This marker identifies our experimental format, not firmware attestation.
+# Shared rollout is separately disabled by default and requires live readiness.
+COMMON_UNO_MARKER = b"ASTRA-COMMON-IDENTITY-V1:CORE\0"
+UNO_LIMIT = 0x40000 - 0x4000
+# Store only hashes of confirmed common images, never device-specific binaries
+# which may contain credentials. This cache is an optimization, not authority.
+_common_digests = set()
+
+def inspect_shared_uno(content):
+    """Identify a tagged common build in a bounded valid UNO OTA container."""
+    if not isinstance(content, bytes):
+        return False
+    if len(content)<12 or content[8:12] != b'\x02\x10\x41\x23':
+        if COMMON_UNO_MARKER in content:
+            raise ValueError("Common UNO images must use the validated OTA container.")
+        return False
+    if not 20 < len(content) <= 300000:
+        raise ValueError("Invalid shared UNO OTA package size.")
+    digest = hashlib.sha256(content).digest()
+    if digest in _common_digests:
+        return True
+    result = _inspect_shared_uno(content)
+    if result:
+        if len(_common_digests) >= 64: _common_digests.clear()
+        _common_digests.add(digest)
+    return result
+
+def _inspect_shared_uno(content):
+    if (int.from_bytes(content[:4], 'little') != len(content)-8 or
+        int.from_bytes(content[8:12], 'little') != 0x23411002 or
+        content[12:19] != bytes(7) or content[19] != 64 or
+        int.from_bytes(content[4:8], 'little') != zlib.crc32(content[8:])):
+        raise ValueError("Invalid shared UNO OTA header or CRC.")
+    packed=content[20:]; bits=len(packed)*8; pos=0
+    ring=bytearray(b' '*2031 + bytes(17)); raw=bytearray()
+    def read(n):
+        nonlocal pos
+        if bits-pos < n: raise ValueError("Incomplete UNO OTA stream.")
+        value=0
+        for _ in range(n):
+            value=(value<<1)|((packed[pos>>3]>>(7-(pos&7)))&1); pos+=1
+        return value
+    def append(value):
+        if len(raw)>=UNO_LIMIT: raise ValueError("UNO OTA expands beyond application flash.")
+        ring[(2031+len(raw)) & 2047]=value; raw.append(value)
+    while bits-pos>=9:
+        if read(1): append(read(8))
+        else:
+            start=read(11); count=read(4)+2
+            for j in range(count): append(ring[(start+j)&2047])
+    if read(bits-pos)!=0: raise ValueError("Invalid UNO OTA padding.")
+    if len(raw)<64: raise ValueError("Invalid UNO application image.")
+    sp=int.from_bytes(raw[:4],'little'); entry=int.from_bytes(raw[4:8],'little')
+    if not (0x20000000 < sp <= 0x20008000 and not sp%4 and entry&1 and 0x4001 <= entry < 0x4000+len(raw)):
+        raise ValueError("Invalid UNO application vector table.")
+    count=raw.count(COMMON_UNO_MARKER)
+    if count>1: raise ValueError("Invalid repeated common-identity marker.")
+    return count==1
+
+def verify_shared_uno(content):
+    if not inspect_shared_uno(content):
+        raise ValueError("Not a tagged experimental common-identity build.")
+    return True
 
 
 def ota_configuration_error():

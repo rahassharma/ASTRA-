@@ -3291,8 +3291,12 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 image = self.rfile.read(content_length)
                 if len(image) != content_length:
                     raise ValueError('Incomplete image.')
+                mode = self.headers.get('X-OTA-Mode', '')
+                if mode not in ('', 'shared'):
+                    raise ValueError('Invalid OTA mode.')
                 result = FLEET.upload(self.headers.get('X-Device-ID', ''),
-                                      self.headers.get('X-Firmware-Version', ''), image, signature)
+                                      self.headers.get('X-Firmware-Version', ''), image, signature,
+                                      shared=(mode == 'shared'))
             except ValueError as error:
                 return self._send_json_error(400, str(error))
             except (OSError, sqlite3.Error):

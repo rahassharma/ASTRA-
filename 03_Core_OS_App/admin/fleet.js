@@ -210,6 +210,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       popup.close();
       if (result?.staged) return reviewOTA(result);
       if (result?.bulkStaged) return reviewBulkOTA(result);
+      if (result?.sharedStaged) return reviewSharedOTA(result);
       if (result?.credential) {
         const search = $("#tab-devices input[type=search]"),
           status = $("#tab-devices select");
@@ -531,8 +532,155 @@ function prepareBulkOTA(fleet, devices) {
     });
 }
 function reviewBulkOTA({devices, target}) {
-  fleetForm("Queue batch installation?", `<p>${devices.length} separate releases staged for version ${esc(target)}. Each board will restart after download.</p><details><summary>Review targets</summary>${devices.map(d => esc(d.id)).join(", ")}</details><p>Confirm each image was built with the correct credentials and tested. The server rejects the batch if a target is ineligible or has a pending job.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
-    "Queue installation", ({confirm}) => fleetCall("update", {kind:"OTA", devices:devices.map(d=>d.id), target, confirm}), true);
+  return reviewBatchOTA({devices, target, shared:false});
+}
+
+// Experimental Core-only bootstrap personalization. Input stays in browser;
+// personalized signed firmware sent to private storage contains these secrets.
+function prepareMigrationOTA(fleet, devices) {
+  if (preview || !fleet.ota_ready || !fleet.shared_ota_experimental)
+    return openPanel("Migration unavailable", "<p>The experimental migration workflow is disabled until hardware and recovery tests are complete.</p>");
+  if (!devices.length || devices.some(d=>d.model!=="UNO R4 WiFi"))
+    return openPanel("Migration unavailable", "<p>Only UNO R4 WiFi devices are supported by this experiment.</p>");
+  fleetForm("Experimental identity migration", `
+    <p><strong>Do not install on production boards.</strong> Hardware recovery and data-flash preservation have not been qualified.</p>
+    <p>Select one bootstrap template and a private JSON list containing <code>device</code>, <code>token</code>, <code>ssid</code>, and <code>password</code> for each selected device. Core check-in only. Existing credential hashes cannot recover lost tokens.</p>
+    <p>Manifest is read locally, but personalized firmware containing these secrets is sent to private release storage. Protect that storage and do not share the manifest.</p>
+    ${inputField("target","Version compiled into the bootstrap template",'maxlength="32" placeholder="3.0.5"')}
+    ${inputField("template","One experimental bootstrap application BIN",'type="file" accept=".bin"')}
+    ${inputField("manifest","Private device manifest JSON",'type="file" accept=".json,application/json"')}
+    <label>Signing PEM (only if not already saved on this browser)<input name="pem" type="file" accept=".pem"></label>
+    <label><input name="confirmMigration" type="checkbox" required> I understand this is experimental and each firmware package will contain that board’s credentials.</label>
+    <p>Signing key ID: <code>${esc(fleet.ota_key_id || "not configured")}</code>. Staged files do not install until explicitly confirmed. Failed staging may leave partial results.</p>
+    <p id="migration-state" role="status" aria-live="polite"></p>`, "Prepare migration batch", async params => {
+      const form=$("#fleet-form"), status=$("#migration-state");
+      if(!params.confirmMigration || !params.template.size || params.template.size>245760 ||
+         !/\.bin$/i.test(params.template.name) || !params.manifest.size || params.manifest.size>4000000)
+        throw Error("Choose a bootstrap BIN and a private JSON manifest within the size limits.");
+      const show=async text=>{if(status)status.textContent=text;await new Promise(r=>setTimeout(r,0));};
+      await show("Validating private manifest and template…");
+      let manifest;
+      try {manifest=JSON.parse(await params.manifest.text());} catch {throw Error("The private manifest is not valid JSON.");}
+      if(!Array.isArray(manifest) || manifest.length!==devices.length) throw Error("Manifest must contain exactly one entry per selected device.");
+      const byId=new Map();
+      for(const entry of manifest) {
+        AstraOta.identityRecord(entry); // validation only; do not print values
+        if(byId.has(entry.device) || !devices.some(d=>d.id===entry.device)) throw Error("Manifest has an unknown or duplicate device ID.");
+        byId.set(entry.device,entry);
+      }
+      const patch=await AstraOta.prepareBootstrap(new Uint8Array(await params.template.arrayBuffer()));
+      await show("Checking signing key…");
+      const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      // Check every token against the existing enrollment before any uploads.
+      for(let i=0;i<devices.length;i++) {
+        const d=devices[i], entry=byId.get(d.id);
+        await show(`Checking enrollment ${i+1}/${devices.length}: ${d.id}…`);
+        if(!form.isConnected || !popup.open) throw Error("Cancelled before upload.");
+        const info=await fleetCall("setup_check",{device:d.id});
+        if(info.ping_host) throw Error(`Firebase check-in is not supported by this experiment: ${d.id}.`);
+        if((await AstraOta.setupFingerprint(d.id,entry.token))!==info.fingerprint) throw Error(`Enrollment token mismatch for ${d.id}.`);
+      }
+      let staged=0;
+      try {
+        for(const d of devices) {
+          await show(`Personalizing and staging ${staged+1}/${devices.length}: ${d.id}…`);
+          if(!form.isConnected || !popup.open) throw Error("Cancelled before the next upload.");
+          const image=AstraOta.packageImage("UNO R4 WiFi","bootstrap.bin",patch(byId.get(d.id)));
+          const signed=await AstraOta.sign(key,d.id,d.model,params.target,image);
+          const response=await fetch("/api/admin/ota-upload",{method:"POST",redirect:"error",headers:{
+            "X-Admin-Token":session.getItem(TOKEN_KEY),"X-Device-ID":d.id,"X-Firmware-Version":params.target,
+            "X-Release-Signature":AstraOta.hex(signed.signature),"Content-Type":"application/octet-stream"
+          },body:image});
+          const result=await response.json().catch(()=>({}));
+          if(!response.ok || result.digest!==signed.digest) throw Error(result.error || `Upload failed (${response.status}).`);
+          staged++;
+        }
+        return {bulkStaged:true,devices,target:params.target};
+      } catch(error) {throw Error(`${error.message} ${staged}/${devices.length} confirmed staged; last upload may be unknown. Nothing was queued.`);}
+    });
+}
+
+// Disabled on the server unless explicitly enabled for an isolated experiment.
+// One application is signed for each authenticated, migrated device; the
+// current backend still stores a copy per device and limits each queue to 500.
+function prepareSharedOTA(fleet, devices) {
+  if (preview || !fleet.ota_ready || !fleet.shared_ota_experimental)
+    return openPanel("Common-image rollout unavailable", "<p>This experimental workflow is disabled until migration and hardware recovery are verified. No board was updated.</p>");
+  const missing = devices.filter(d => d.model !== "UNO R4 WiFi" || d.vitals?.identity_ready !== true);
+  if (missing.length) return openPanel("Migration required", `<p>All selected devices need a verified common-identity readiness report before a shared image can be staged.</p><p>${missing.map(d=>esc(d.id)).join(", ")}</p>`);
+  fleetForm("Experimental common-image rollout", `
+    <p><strong>Experimental only:</strong> migration, recovery and hardware preservation are not yet qualified. Do not enable for production devices.</p>
+    <p>${devices.length} selected. One tagged common UNO image will be signed and staged independently for each device. The backend rechecks readiness.</p>
+    ${inputField("target", "Version compiled into the image", 'maxlength="32" placeholder="3.0.5"')}
+    ${inputField("image", "Common UNO firmware (.bin or .ota)", 'type="file" accept=".bin,.ota"')}
+    <label>Signing PEM (only if not already saved on this browser)<input name="pem" type="file" accept=".pem"></label>
+    <label><input name="confirmCommon" type="checkbox" required> I understand a format marker is not attestation, and have verified this image does not contain a board’s credentials.</label>
+    <p>Key ID <code>${esc(fleet.ota_key_id || "not configured")}</code>; saved in this browser and origin. Back it up securely. Storage currently duplicates the image per device.</p>
+    <p>Staging is sequential. Failure leaves any earlier releases staged, not queued. Installation will require a separate confirmation.</p>
+    <p id="shared-ota-state" role="status" aria-live="polite"></p>`, "Stage common image", async (params) => {
+      const form=$("#fleet-form"), status=$("#shared-ota-state");
+      if (!params.confirmCommon || !params.image.size || params.image.size>300000) throw Error("Select a valid common application image.");
+      const show=async text=>{if(status)status.textContent=text;await new Promise(r=>setTimeout(r,0));};
+      await show("Checking key and image…");
+      const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      const bytes=new Uint8Array(await params.image.arrayBuffer());
+      const image=AstraOta.packageImage("UNO R4 WiFi",params.image.name,bytes);
+      AstraOta.checkSharedUno(params.image.name,bytes);
+      let staged=0, digest="";
+      try {
+        for(const device of devices) {
+          await show(`Signing and staging ${staged+1}/${devices.length}: ${device.id}…`);
+          if (!form.isConnected || !popup.open) throw Error("Cancelled before the next upload.");
+          const signed=await AstraOta.sign(key,device.id,device.model,params.target,image);
+          if (digest && signed.digest!==digest) throw Error("Common image digest changed.");
+          digest=signed.digest;
+          const response=await fetch("/api/admin/ota-upload",{method:"POST",redirect:"error",headers:{
+            "X-Admin-Token":session.getItem(TOKEN_KEY), "X-Device-ID":device.id, "X-OTA-Mode":"shared",
+            "X-Firmware-Version":params.target, "X-Release-Signature":AstraOta.hex(signed.signature),
+            "Content-Type":"application/octet-stream"
+          },body:image});
+          const result=await response.json().catch(()=>({}));
+          if(!response.ok || result.digest!==digest) throw Error(result.error || `Upload failed (${response.status}).`);
+          staged++;
+        }
+        return {sharedStaged:true,devices,target:params.target,digest};
+      } catch(error) { throw Error(`${error.message} ${staged}/${devices.length} confirmed staged; the last outcome may be unknown. Nothing was queued.`); }
+    });
+}
+function reviewSharedOTA({devices,target,digest}) {
+  return reviewBatchOTA({devices,target,digest,shared:true});
+}
+function reviewBatchOTA({devices,target,digest,shared}) {
+  const chunks=[];
+  for(let i=0;i<devices.length;i+=500) chunks.push(devices.slice(i,i+500));
+  openPanel(shared ? "Queue experimental common rollout?" : "Queue device-specific rollout?", `<form id="shared-queue-form">
+    <p>${devices.length} targets, ${chunks.length} separate batch transaction(s), version ${esc(target)}.</p>
+    ${shared ? `<pre>SHA-256\n${esc(digest)}</pre>` : ""}
+    <p>Each batch is atomic, but batches are not atomic together. A failure can leave earlier batches queued or the last batch outcome unknown. Inspect update history before retrying.</p>
+    ${inputField("confirm","Type INSTALL to authorize",'pattern="INSTALL"')}
+    <p id="shared-queue-state" role="status" aria-live="polite"></p><p class="error" role="alert"></p>
+    <button type="button" id="cancel-shared" class="button button--secondary">Cancel</button><button type="submit" class="button button--danger">Queue batches</button></form>`);
+  const form=$("#shared-queue-form");
+  form.querySelector("#cancel-shared").onclick=()=>popup.close();
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]'); if(button.disabled)return; button.disabled=true;
+    let done=0;
+    try {
+      for(const chunk of chunks) {
+        if(!form.isConnected || !popup.open) return;
+        $("#shared-queue-state").textContent=`Queuing batch ${done+1}/${chunks.length}…`;
+        await fleetCall("update",{kind:"OTA",...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target,confirm:"INSTALL"});
+        done++;
+      }
+      if(form.isConnected && popup.open) openPanel(shared ? "Common rollout queued" : "Rollout queued", `<p>${done} batches queued for ${devices.length} devices. Monitor individual results in Update history.</p>`);
+      refresh();
+    } catch(error) {
+      if(form.isConnected) form.querySelector(".error").textContent=`${error.message} ${done}/${chunks.length} batches confirmed queued; the last outcome may be unknown. Inspect history before retrying.`;
+      // Do not enable automatic retry: the last transaction may have succeeded.
+      refresh();
+    }
+  };
 }
 
 function reviewOTA({ staged, board }) {
@@ -584,10 +732,30 @@ function rollout(devices) {
     }
     $("#update-fields").innerHTML =
       isOta
-        ? `${type.value === "Restore" ? '<div class="notice notice--warning">Restore requires a known-good source revision rebuilt with a NEWER version and the correct identity for each board. This is not a direct downgrade. Stage each board’s image before queuing.</div>' : ''}<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release. Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div><button type="button" id="prepare-ota" class="button button--secondary">${devices.length === 1 ? "Prepare from firmware" : "Prepare device-specific batch"}</button>${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
+        ? `${type.value === "Restore" ? '<div class="notice notice--warning">Restore requires a known-good source revision rebuilt with a NEWER version and the correct identity for each board. This is not a direct downgrade. Stage each board’s image before queuing.</div>' : ''}<div class="notice">${preview ? "Simulation only. " : ""}Uses a previously staged release. Installs a signed, device-specific release and restarts each OTA-enabled board. UNO boards wait for relay off and BLE disconnect. Confirm the release was tested and the hardware is safe to restart.</div><button type="button" id="prepare-ota" class="button button--secondary">${devices.length === 1 ? "Prepare from firmware" : "Prepare device-specific batch"}</button>${devices.length > 1 ? '<button type="button" id="prepare-shared" class="button button--secondary">Common image (experimental)</button><button type="button" id="prepare-migration" class="button button--secondary">Migrate identities (experimental)</button>' : ''}${inputField("target", "Staged version", 'placeholder="2.0.1" maxlength="32"')}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`
         : type.value === "Diagnostics"
           ? `<label>Reporting level<select name="target"><option>Extended</option><option>Standard</option></select></label><p>Extended adds buffer counts on UNO or free heap on ESP32. This does not change pump control.</p>`
           : `<div class="notice">Firmware delivery sends a release manifest to the board’s serial monitor. A technician must verify the digest and flash via USB. No unattended flashing.</div>${inputField("target", "Release version", 'maxlength="32" placeholder="1.2.0"')}${inputField("url", "HTTPS release URL", 'type="url" pattern="https://.+" maxlength="220"')}${inputField("digest", "SHA-256 digest", 'pattern="[a-fA-F0-9]{64}"')}`;
+    const migration=$("#prepare-migration");
+    if(migration) migration.onclick=async()=>{
+      migration.disabled=true;
+      try {
+        const fleet=await fleetCall("snapshot",{});
+        if(migration.isConnected && popup.open) prepareMigrationOTA(fleet,devices);
+      } catch(e) {
+        if(migration.isConnected) {$("#fleet-form .error").textContent=e.message;migration.disabled=false;}
+      }
+    };
+    const common = $("#prepare-shared");
+    if (common) common.onclick = async () => {
+      common.disabled=true;
+      try {
+        const fleet=await fleetCall("snapshot",{});
+        if (common.isConnected && popup.open) prepareSharedOTA(fleet,devices);
+      } catch(e) {
+        if (common.isConnected) {$("#fleet-form .error").textContent=e.message;common.disabled=false;}
+      }
+    };
     const prepare = $("#prepare-ota");
     if (prepare) prepare.onclick = async () => {
       prepare.disabled = true;

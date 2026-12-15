@@ -196,6 +196,50 @@ const AstraOta = (() => {
     if (!await crypto.subtle.verify("Ed25519", key.publicKey, signature, message)) fail("Signature verification failed.");
     return { signature, digest:hash };
   }
+  async function bootstrapMarker() {
+    const chunks=[];
+    for(let i=0;i<11;++i) chunks.push(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(`ASTRA identity template ${i}`))));
+    const marker=new Uint8Array(344);
+    for(let i=0;i<marker.length;i++) marker[i]=chunks[Math.floor(i/32)][i%32];
+    return marker;
+  }
+  function identityRecord(entry) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+      Object.keys(entry).sort().join(",") !== "device,password,ssid,token") fail("Each manifest entry must contain only device, token, ssid and password.");
+    const {device,token,ssid,password}=entry;
+    if (![device,token,ssid,password].every(x=>typeof x==="string" && !x.includes("\0")) ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(device) || !/^[A-Za-z0-9_-]{43}$/.test(token)) fail("Invalid identity manifest entry.");
+    const enc=new TextEncoder(), ssidBytes=enc.encode(ssid), passBytes=enc.encode(password);
+    if (!ssidBytes.length || ssidBytes.length>32 || passBytes.length>64) fail("Invalid Wi-Fi credential byte length.");
+    const data=new Uint8Array(344);
+    data.set([65,83,73,1]);data.set(enc.encode(device),4);data.set(enc.encode(token),69);
+    data.set(ssidBytes,113);data.set(passBytes,146);
+    new DataView(data.buffer).setUint32(340,crc32(data.subarray(0,340)),true);
+    return data;
+  }
+  async function prepareBootstrap(template) {
+    checkUno(template);
+    const marker=await bootstrapMarker(); let found=-1;
+    for (let i=0;i+marker.length<=template.length;++i) {
+      if (template[i]===marker[0] && marker.every((x,j)=>template[i+j]===x)) {
+        if(found!==-1) fail("Bootstrap marker is duplicated."); found=i;
+      }
+    }
+    if(found<8) fail("Select a valid experimental bootstrap application template.");
+    return (entry) => { const result=template.slice(); result.set(identityRecord(entry),found); return result; };
+  }
+  async function setupFingerprint(device, token) {
+    const tokenHash=await digest(new TextEncoder().encode(token));
+    return digest(new TextEncoder().encode(`astra-setup-v1:${device}:${tokenHash}`));
+  }
+  function checkSharedUno(fileName, image) {
+    const raw = /\.ota$/i.test(fileName) ? checkOta(image) : image;
+    const marker = new TextEncoder().encode("ASTRA-COMMON-IDENTITY-V1:CORE\0");
+    let found = 0;
+    for (let i=0; i+marker.length<=raw.length; ++i)
+      if (marker.every((byte,j) => raw[i+j] === byte)) ++found;
+    if (found !== 1) fail("Select a tagged common-identity UNO build, not a device-specific image.");
+  }
   function checkEmbeddedUnoId(fileName, image, device) {
     // A consistency check, not authentication: strings can be copied or spoofed,
     // and this cannot verify the corresponding secret token.
@@ -214,5 +258,5 @@ const AstraOta = (() => {
     fail("Select a valid application image for the chosen board.");
   }
   const forgetKey = () => storage("readwrite", null, true);
-  return { importPem, getKey, forgetKey, sign, packageImage, checkEmbeddedUnoId, hex };
+  return { importPem, getKey, forgetKey, sign, packageImage, checkEmbeddedUnoId, checkSharedUno, identityRecord, prepareBootstrap, setupFingerprint, hex };
 })();

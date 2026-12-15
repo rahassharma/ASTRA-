@@ -6,6 +6,8 @@ from releases import (
     ReleaseVerificationError,
     verified_release,
     version,
+    verify_shared_uno,
+    inspect_shared_uno,
     stage_release,
     ota_configuration_error,
     ota_key_id,
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS jobs(
 CREATE INDEX IF NOT EXISTS by_device ON jobs(device,status);
 CREATE TABLE IF NOT EXISTS ota_transfer(
  job TEXT PRIMARY KEY REFERENCES jobs(id),size INTEGER,modem TEXT,bytes INTEGER,elapsed INTEGER,phase TEXT);
+CREATE TABLE IF NOT EXISTS ota_shared_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id));
 CREATE TABLE IF NOT EXISTS ota_diagnostics(
  job TEXT PRIMARY KEY REFERENCES jobs(id),code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
 CREATE INDEX IF NOT EXISTS release_history ON jobs(device,digest);
@@ -574,6 +577,7 @@ class Fleet:
             return dict(
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,
+                shared_ota_experimental=os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") == "1",
                 ota_error=ota_error,
                 ota_key_id=ota_key_id(),
                 enrollment_storage=self.enrollment_storage(),
@@ -802,17 +806,26 @@ class Fleet:
                 raise ValueError("Unknown fleet operation.")
         return {}
 
-    def upload(self, device, target, image, signature):
+    def upload(self, device, target, image, signature, shared=False):
         version(target)
         if len(target) > 32:
             raise ValueError("Version must be at most 32 characters.")
         with self.connect() as db:
             node = db.execute(
-                "SELECT model,firmware FROM devices WHERE id=? AND revoked IS NULL",
+                "SELECT model,firmware,vitals FROM devices WHERE id=? AND revoked IS NULL",
                 (device,),
             ).fetchone()
             if not node:
                 raise ValueError("Select an enrolled device.")
+            is_common = node["model"] == "UNO R4 WiFi" and inspect_shared_uno(image)
+            if is_common and not shared:
+                raise ValueError("Common image requires the guarded shared rollout path.")
+            if shared:
+                if os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") != "1":
+                    raise ValueError("Experimental common-image rollout is disabled.")
+                if node["model"] != "UNO R4 WiFi" or json.loads(node["vitals"] or "{}").get("identity_ready") is not True:
+                    raise ValueError(f"{device} has not reported a ready common identity.")
+                verify_shared_uno(image)
             if node["firmware"] and reported_ota_version(device, node["firmware"]) >= version(target):
                 raise ValueError("Choose a newer major.minor.patch version.")
             check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
@@ -882,6 +895,12 @@ class Fleet:
             raise ValueError("Unknown update type or value.")
         batch = uid()
         models = set()
+        shared = p.get("shared") is True
+        verified_common = set()
+        if shared and (kind != "OTA" or os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") != "1"):
+            raise ValueError("Experimental common-image rollout is disabled.")
+        if shared and (not isinstance(p.get("digest"), str) or not re.fullmatch(r"[0-9a-f]{64}", p["digest"])):
+            raise ValueError("A reviewed common-image digest is required.")
         for device in set(targets):
             if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
                 if not self.cloud or kind != "OTA":
@@ -900,12 +919,19 @@ class Fleet:
             if kind == "OTA":
                 if not json.loads(node["vitals"] or "{}").get("ota"):
                     raise ValueError(f"{device} has not reported OTA support.")
+                if shared and (node["model"] != "UNO R4 WiFi" or json.loads(node["vitals"] or "{}").get("identity_ready") is not True):
+                    raise ValueError(f"{device} has not reported a ready common identity.")
                 if version(target) <= reported_ota_version(device, node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, image = verified_release(device, node["model"], target)
                 check_release_history(db, device, target, digest)
                 if "digest" in p and p["digest"] != digest:
                     raise ValueError("Release changed. Review the signed image again.")
+                if node["model"] == "UNO R4 WiFi" and inspect_shared_uno(image) and not shared:
+                    raise ValueError("Common image requires the guarded shared rollout path.")
+                if shared and digest not in verified_common:
+                    verify_shared_uno(image)
+                    verified_common.add(digest)
                 bind_queued_release(device, node["model"], target, digest)
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
@@ -919,6 +945,8 @@ class Fleet:
                     "INSERT INTO ota_transfer(job,size) VALUES(?,?)",
                     (job_id, len(image)),
                 )
+                if shared:
+                    db.execute("INSERT INTO ota_shared_jobs(job) VALUES(?)", (job_id,))
             audit(db, "Update queued", device, f"{kind} → {target} · {batch}")
         return {"batch": batch}
 
@@ -948,6 +976,10 @@ class Fleet:
                 return {}
             status = "Failed"
             ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
+        elif (db.execute("SELECT 1 FROM ota_shared_jobs WHERE job=?", (job["id"],)).fetchone()
+              and (os.getenv("ASTRA_EXPERIMENTAL_SHARED_OTA") != "1" or vitals.get("identity_ready") is not True)):
+            # A queued shared release must still report identity readiness at offer time.
+            return {}
         elif not vitals.get("ota") or vitals.get("relay") or vitals.get("ble_connected"):
             return {}
         elif reported_ota_version(job["device"], firmware) >= version(job["target"]):

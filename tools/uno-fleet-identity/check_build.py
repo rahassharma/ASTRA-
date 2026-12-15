@@ -15,7 +15,7 @@ def image(folder):
 if __name__ == '__main__':
     boot_path, common_path = map(image, sys.argv[1:])
     boot, common = boot_path.read_bytes(), common_path.read_bytes()
-    if boot.count(MARKER) != 1 or common.count(MARKER) != 0:
+    if boot.count(MARKER) != 1 or common.count(MARKER) != 0 or common.count(b'ASTRA-COMMON-IDENTITY-V1:CORE') != 1:
         raise SystemExit('Candidate marker missing, duplicated, or present in common image.')
     manifest = [dict(device=name, token='x'*43, ssid='ci-only', password='fixture') for name in ('ci-one','ci-two')]
     with tempfile.TemporaryDirectory() as tmp:

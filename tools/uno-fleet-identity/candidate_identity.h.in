@@ -13,6 +13,9 @@
 // Volatile prevents constant folding: the offline personalizer replaces this exact
 // byte sequence with a serialized per-device record before OTA packaging/signing.
 __attribute__((used)) static const volatile uint8_t astraSeed[astra_identity::RECORD_SIZE] = {@MARKER@};
+#else
+// A format tag, not proof or attestation. Requires trusted signing plus migration.
+__attribute__((used)) static const volatile char astraCommonTag[] = "ASTRA-COMMON-IDENTITY-V1:CORE";
 #endif
 static astra_identity::Record identityRecord;
 static bool identityReady = false;
@@ -39,6 +42,9 @@ static bool initializeIdentity() {
   using namespace astra_identity;
   static_assert(FLASH_BLOCK_SIZE == BLOCK, "Unexpected UNO data-flash block size");
   IdentityEEPROM store;
+#if !ASTRA_BOOTSTRAP_TEMPLATE
+  if (astraCommonTag[0] != 'A') return false;
+#endif
 #if ASTRA_BOOTSTRAP_TEMPLATE
   Record seed;
   for (size_t i=0; i<RECORD_SIZE; ++i) seed.bytes[i]=astraSeed[i];

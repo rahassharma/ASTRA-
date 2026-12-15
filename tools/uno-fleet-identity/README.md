@@ -1,7 +1,7 @@
 # Common-image identity: research prototype only
 
-**Do not flash this prototype.** It is not integrated with the UNO sketch or
-Admin and does not prove an existing board can be safely migrated. Existing
+**Do not flash this prototype.** Experimental integration exists in an isolated generated sketch and a disabled-by-default
+Admin workflow; it does not prove an existing board can be safely migrated. Existing
 firmware embeds a board's ASTRA ID, token, SSID and password in code flash.
 Installing one of those images on another board copies its credentials.
 
@@ -41,7 +41,7 @@ Before this can ship: establish exact OTA RA4 data-flash preservation by source
 and real-board tests (including interrupted programming), independently verify
 storage atomicity, protect credentials and crop data, design a migration for
 already-installed builds without copying identities, add authenticated readiness
-and one-image Admin flow, and test staged rollouts and recovery. Until then,
+and a true one-upload Admin flow, and test staged rollouts and recovery. Until then,
 keep using device-specific images; do not flash a common or migration candidate.
 
 ## Experimental migration-template generator (not for installation)
@@ -58,8 +58,8 @@ credential hashes in Core are not enough to reconstruct these original secrets.
 The common-mode experiment contains no bootstrap marker and reads its settings
 from data flash. It reports an authenticated `identity_ready` boolean only if
 both records validate and match. One surviving record allows operation but does
-not assert readiness. The server currently records this field; it does **not**
-yet use it to authorize common-image rollout. The candidate currently supports
+not assert readiness. The experimental server path checks this field at staging, queueing and offer;
+it is disabled by default and the report is not hardware attestation. The candidate currently supports
 Core check-in only and fails closed if a Firebase ping host is present.
 
 These are build/test candidates, not a ready migration system. In particular, the device-specific bootstrap only retries a torn first write when the remaining
@@ -89,3 +89,25 @@ run the actual candidate initializer against fake EEPROM across separate process
 restarts: two identities conflict rather than overwrite each other, and a
 single surviving slot does not assert redundant readiness. These are still not
 physical flash, power-loss, TLS, provisioning or OTA tests.
+
+### Experimental Admin workflows
+
+Both Admin experiment buttons require `ASTRA_EXPERIMENTAL_SHARED_OTA=1`, but
+do not enable it on a production deployment or flash the resulting images.
+Migration accepts one bootstrap BIN and a private JSON array with `device`,
+`token`, `ssid`, and `password` per selected device. The browser validates
+enrollment fingerprints before upload, personalizes and signs each image,
+and requires a separate queue confirmation. Tokens cannot be recovered from
+server hashes; Firebase check-in is not supported by this candidate. The
+manifest stays in the browser, **but each uploaded personalized release
+contains plaintext device and Wi-Fi secrets**; protect release storage.
+The candidate is deliberately built as version `0.0.0`, so the prototype is
+not an installable upgrade.
+
+The common workflow checks a format marker and authenticated readiness, and
+signs the same digest separately for every device. The marker is only a hint,
+not proof that an image is safe or credential-free. Staging still uploads and
+stores the image once per device; therefore it does **not** meet the target of
+one fleet upload. Queuing is transactional only within each 500-device chunk;
+partial batches must be reviewed after a failure. Storage and queue operations
+are not collectively atomic and Render-local SQLite is not durable.

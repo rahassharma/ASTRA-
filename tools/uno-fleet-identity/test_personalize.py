@@ -1,4 +1,6 @@
 import os
+import json
+import hashlib
 import subprocess
 from pathlib import Path
 import tempfile
@@ -41,6 +43,24 @@ class CandidateTests(unittest.TestCase):
             image.write_bytes(self.template()+MARKER)
             with self.assertRaisesRegex(ValueError,'exactly one'): personalize(image,[self.item('ok')],out)
             self.assertFalse(out.exists())
+    def test_browser_record_patcher_and_fingerprint_match_python(self):
+        item=self.item('node-0001')
+        script=r"""const fs=require('fs'),vm=require('vm');
+global.crypto=require('crypto').webcrypto;
+vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8')+'\nglobalThis.ota=AstraOta;');
+(async()=>{
+ const item=JSON.parse(process.argv[2]);
+ const parts=[];for(let i=0;i<11;i++)parts.push(Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`ASTRA identity template ${i}`))));
+ const marker=Buffer.concat(parts).subarray(0,344),buf=new Uint8Array(2048),view=new DataView(buf.buffer);
+ view.setUint32(0,0x20007000,true);view.setUint32(4,0x4009,true);buf.set(marker,500);
+ const patch=await ota.prepareBootstrap(buf), value=patch(item);
+ process.stdout.write(JSON.stringify({record:Buffer.from(value.subarray(500,844)).toString('hex'),fingerprint:await ota.setupFingerprint(item.device,item.token)}));
+})().catch(e=>{console.error(e);process.exitCode=1});"""
+        output=subprocess.check_output(['node','-e',script,str(Path(__file__).resolve().parents[2]/'03_Core_OS_App/admin/ota.js'),json.dumps(item)],text=True)
+        result=json.loads(output)
+        self.assertEqual(bytes.fromhex(result['record']), record(item))
+        token_hash=hashlib.sha256(item['token'].encode()).hexdigest()
+        self.assertEqual(result['fingerprint'],hashlib.sha256(f"astra-setup-v1:{item['device']}:{token_hash}".encode()).hexdigest())
     def test_python_record_matches_cpp_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

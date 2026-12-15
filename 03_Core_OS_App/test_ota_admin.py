@@ -65,6 +65,11 @@ vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8') + '\nglobalThis.ota
   v.setUint32(0, 0x20007000, true); v.setUint32(4, 0x4009, true);
   for (let i=8;i<bin.length;i++) bin[i] = i % 23;
   bin.set(new TextEncoder().encode('node1\0'), 300);
+  assert.throws(() => ota.checkSharedUno('app.bin', bin), /tagged/);
+  const common = bin.slice(); common.set(new TextEncoder().encode('ASTRA-COMMON-IDENTITY-V1:CORE\0'), 500);
+  ota.checkSharedUno('app.bin', common);
+  const commonOta = ota.packageImage('UNO R4 WiFi', 'app.bin', common);
+  ota.checkSharedUno('app.ota', commonOta);
   ota.checkEmbeddedUnoId('app.bin', bin, 'node1');
   assert.throws(() => ota.checkEmbeddedUnoId('app.bin', bin, 'node2'), /not found/);
   const image = ota.packageImage('UNO R4 WiFi', 'app.bin', bin);
