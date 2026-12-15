@@ -3,9 +3,9 @@
 // Experimental until independently verified on physical UNO R4 hardware,
 // including OTA preservation, power loss and BLE interoperability.
 #include <EEPROM.h>
-#include <SSLClient.h>  // links the Renesas core's mbedcrypto library
-#include <mbedtls/gcm.h>
-#include <mbedtls/sha256.h>
+#include <AES.h>
+#include <GCM.h>
+#include <SHA256.h>
 #include "wifi_store.h"
 extern "C" {
 #include "common_data.h"
@@ -72,18 +72,18 @@ static bool decryptAndSave(){
   const char keyLabel[]="ASTRA-BLE-WIFI-KEY/1\0", aadLabel[]="ASTRA-WIFI/1\0";
   uint8_t keyInput[sizeof(keyLabel)-1+43],key[32],aad[sizeof(aadLabel)-1+64+1+12+4];
   memcpy(keyInput,keyLabel,sizeof(keyLabel)-1);memcpy(keyInput+sizeof(keyLabel)-1,ASTRA_DEVICE_TOKEN,43);
-  if(mbedtls_sha256(keyInput,sizeof keyInput,key,0)!=0){memset(keyInput,0,sizeof keyInput);return false;}
+  SHA256 hash;hash.update(keyInput,sizeof keyInput);hash.finalize(key,sizeof key);hash.clear();
   memset(keyInput,0,sizeof keyInput);
   size_t n=0;memcpy(aad+n,aadLabel,sizeof(aadLabel)-1);n+=sizeof(aadLabel)-1;
   const size_t idLen=strlen(ASTRA_DEVICE_ID);
   if(!idLen || idLen>64){memset(key,0,sizeof key);return false;}
   memcpy(aad+n,ASTRA_DEVICE_ID,idLen);n+=idLen;aad[n++]=0;memcpy(aad+n,challenge,12);n+=12;
   memcpy(aad+n,packet,4);n+=4;
-  uint8_t plain[98]={};mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
-  int rc=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256);
-  if(!rc)rc=mbedtls_gcm_auth_decrypt(&ctx,sizeof plain,packet+4,12,aad,n,packet+114,16,packet+16,plain);
-  mbedtls_gcm_free(&ctx);memset(key,0,sizeof key);memset(aad,0,sizeof aad);
-  if(rc){memset(plain,0,sizeof plain);return false;}
+  uint8_t plain[98]={};GCM<AES256> cipher;
+  bool ok=cipher.setKey(key,sizeof key) && cipher.setIV(packet+4,12);
+  if(ok){cipher.addAuthData(aad,n);cipher.decrypt(plain,packet+16,sizeof plain);ok=cipher.checkTag(packet+114,16);}
+  cipher.clear();memset(key,0,sizeof key);memset(aad,0,sizeof aad);
+  if(!ok){memset(plain,0,sizeof plain);return false;}
   const size_t sl=plain[0],pl=plain[33];
   if(!sl||sl>32||pl>64||memchr(plain+1,0,sl)||memchr(plain+34,0,pl)){
     memset(plain,0,sizeof plain);return false;

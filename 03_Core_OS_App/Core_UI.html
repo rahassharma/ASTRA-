@@ -1279,6 +1279,7 @@
                 <span class="badge warn" id="setupConnectionBadge">Offline</span>
               </div>
               <button class="btn" id="connectSetupBtn" data-i18n="btn.connect_device">Connect Device</button>
+              <button class="ghost-btn" id="wifiProvisionSetupOpen" type="button">Change device Wi-Fi</button>
             </div>
           </div>
 
@@ -1802,13 +1803,6 @@
             <p>Requests are reviewed by support. Sending a ticket never removes an account or device.</p>
             <button class="btn primary">Submit ticket</button>
           </form>
-          <h3>Device Wi-Fi</h3>
-          <p>Connect the board with Bluetooth, then choose your enrolled board. Your phone needs internet to authorize the change. Passwords are not shown to Admin. The board reconnects and syncs after Bluetooth disconnects and irrigation is idle.</p>
-          <label>Board<select id="wifiProvisionDevice"><option value="">Select your board</option></select></label>
-          <label>Wi-Fi network<input id="wifiProvisionSsid" autocomplete="off" maxlength="32"></label>
-          <label>Wi-Fi password<input id="wifiProvisionPassword" type="password" autocomplete="new-password" maxlength="64"></label>
-          <button type="button" class="btn secondary" id="wifiProvisionSend">Save Wi-Fi to connected board</button>
-          <p role="status" id="wifiProvisionStatus"></p>
           <h3>Priority alerts</h3>
           <p>Enable push on this device to receive generic update alerts, even when ASTRA is closed. Open ASTRA and sign in to read the details. Availability depends on your browser and notification settings.</p>
           <button type="button" class="btn secondary" id="pushEnable">Enable push alerts</button>
@@ -1983,6 +1977,11 @@
           <h2 data-i18n="device.title">Device Connection & Health</h2>
           <p data-i18n="device.subtitle">Manage your ASTRA sensors and connection status.</p>
         </header>
+        <div class="card" style="margin-bottom:18px;">
+          <div class="section-head"><div><h3>Device Wi-Fi</h3><p>Change the network saved on your enrolled UNO R4 WiFi board.</p></div></div>
+          <button class="btn primary" id="wifiProvisionOpen" type="button">Change device Wi-Fi</button>
+          <p>Requires sign-in, internet on this phone and compatible provisioning firmware on the board. Existing firmware cannot accept this change yet.</p>
+        </div>
         <div class="grid">
           <div class="card">
             <h3 data-i18n="device.status.title">Connection Status</h3>
@@ -2009,6 +2008,19 @@
       </section>
     </main>
   </div>
+
+  <dialog id="wifiProvisionDialog" aria-labelledby="wifiProvisionTitle" style="width:min(92vw,520px);max-height:85vh;overflow:auto;border:0;border-radius:18px;padding:24px;box-shadow:0 18px 60px #0005;">
+    <div class="section-head"><h3 id="wifiProvisionTitle">Change device Wi-Fi</h3><button type="button" class="ghost-btn" id="wifiProvisionClose" aria-label="Close Wi-Fi settings">Close</button></div>
+    <p><strong>Test candidate:</strong> This requires compatible firmware, which is not yet ready for deployment. Do not reflash a board to use this form.</p>
+    <div class="list">
+          <p>Connect the board with Bluetooth, then choose your enrolled board. Your phone needs internet to authorize the change. Passwords are not shown to Admin. The board reconnects and syncs after Bluetooth disconnects and irrigation is idle.</p>
+          <label>Board<select id="wifiProvisionDevice"><option value="">Select your board</option></select></label>
+          <label>Wi-Fi network<input id="wifiProvisionSsid" autocomplete="off" maxlength="32"></label>
+          <label>Wi-Fi password<input id="wifiProvisionPassword" type="password" autocomplete="new-password" maxlength="64"></label>
+          <button type="button" class="btn secondary" id="wifiProvisionSend">Save Wi-Fi to connected board</button>
+          <p role="status" id="wifiProvisionStatus"></p>
+    </div>
+  </dialog>
 
   <div class="modal" id="modal">
     <div class="modal-card">
@@ -4982,6 +4994,15 @@ const crops = {
         status.textContent = 'Priority push alerts disabled on this device.';
       } catch (error) { status.textContent = error.message || 'Could not disable push alerts.'; }
     });
+    function openWifiProvision() {
+      el('wifiProvisionStatus').textContent = state.loggedIn ? '' : 'Sign in to your account to load your enrolled boards.';
+      el('wifiProvisionDialog').showModal();
+      if (state.loggedIn) syncMember();
+    }
+    el('wifiProvisionOpen').addEventListener('click', openWifiProvision);
+    el('wifiProvisionSetupOpen').addEventListener('click', openWifiProvision);
+    el('wifiProvisionClose').addEventListener('click', () => el('wifiProvisionDialog').close());
+    el('wifiProvisionDialog').addEventListener('close', () => { el('wifiProvisionPassword').value=''; });
     el('wifiProvisionSend').addEventListener('click', async () => {
       const button=el('wifiProvisionSend'), status=el('wifiProvisionStatus');
       button.disabled=true;

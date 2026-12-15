@@ -37,7 +37,7 @@ def generate(directory):
     sketch = replace_once(sketch, 'const char* ssid = SECRET_SSID;', 'const char* ssid = "";')
     sketch = replace_once(sketch, 'const char* password = SECRET_PASS;', 'const char* password = "";')
     sketch = replace_once(sketch, '  if (!ENABLE_WIFI_LOGGING) return;', '  if (!ENABLE_WIFI_LOGGING || !identityReady) return;')
-    sketch = replace_once(sketch, '  doc["ota"] = true;\n  const char *bridge', '  doc["ota"] = true;\n  doc["identity_ready"] = identityRedundant;\n  const char *bridge')
+    sketch = replace_once(sketch, '  const char *bridge = WiFi.firmwareVersion();', '  doc["identity_ready"] = identityRedundant;\n  const char *bridge = WiFi.firmwareVersion();')
     sketch = replace_once(sketch, 'static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");', '// Device token is validated at runtime by the experimental identity store.')
     sketch = replace_once(sketch, '  Serial.println("\\nASTRA Node - UNO R4 WiFi / automatic recovery");', '''  if (initializeIdentity()) {
     ssid = identitySSID();

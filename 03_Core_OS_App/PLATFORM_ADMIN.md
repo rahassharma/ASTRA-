@@ -350,3 +350,8 @@ these stored settings. The managed builder does not enable the flag by default.
 A successful synthetic compile or simulated torn write is not hardware proof.
 Core reports a missing provisioning characteristic on older firmware. Use only
 synthetic credentials and do not full-flash or deploy based on this candidate.
+
+For candidate firmware compilation, install the Arduino `Crypto` library version
+0.4.0 in addition to the existing sketch libraries. The Wi-Fi settings popup is
+on **Device Connection & Health**, and also in **Initial Setup**. It is a test
+candidate, not evidence that an existing board supports provisioning.

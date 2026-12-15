@@ -139,7 +139,7 @@ jobs:
           }
           arduino-cli core update-index
           arduino-cli core install arduino:renesas_uno esp32:esp32
-          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 WebSockets
+          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 'Crypto@0.4.0' WebSockets
           python ../tools/uno-build-worker/test_real_build.py
           for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
             cat > "$board/arduino_secrets.h" <<'HEADER'
