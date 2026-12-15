@@ -233,7 +233,13 @@ updates, persistent revision tracking, automatic build jobs. Do not flash it as 
 
 Admin > Devices > Push update > Signed OTA > **Build from sketch** accepts the
 checked-in UNO `.ino` only when its SHA-256 matches the server-approved copy.
-Select a version and approve the per-device rows. The in-process worker reads
+Select a version to validate each selected device. The review lists farm, account,
+header errors and a masked `.h` summary, with individual approvals and an
+approve-all-valid shortcut. The signing key is checked only after review. The
+reviewed Wi-Fi revision, check-in host, certificate fingerprint and source digest
+are rechecked before each build; a mismatch requires a fresh review. A certificate
+fingerprint identifies a certificate but does not establish trust in the server.
+The in-process worker reads
 the device's encrypted Wi-Fi settings and token, preserves its Core or Firebase
 ping channel, builds a separate UNO BIN, packages it, and exposes only its
 digest to the browser. The existing browser key signs each digest; the server

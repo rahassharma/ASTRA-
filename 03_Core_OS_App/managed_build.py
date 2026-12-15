@@ -14,6 +14,8 @@ import time
 
 from uno_pack import package
 from releases import version
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 
 _worker_path=Path(__file__).resolve().parents[1]/'tools/uno-build-worker/worker.py'
 _worker = None
@@ -32,15 +34,48 @@ class ManagedBuilds:
     def source_digest(self):
         if not _worker: raise ValueError('Managed builder source is unavailable.')
         return hashlib.sha256(_worker.SKETCH.read_bytes()).hexdigest()
-    def start(self, fleet, device, target, source_digest):
+    def validate_request(self, target, source_digest):
         if not self.configured():raise ValueError('Experimental build worker is not configured.')
         version(target)
         if not re.fullmatch(r'(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})',target):
             raise ValueError('Managed builds require a numeric major.minor.patch version.')
         if not isinstance(source_digest,str) or not secrets.compare_digest(source_digest,self.source_digest()):
             raise ValueError('Selected sketch does not match the server-approved UNO source.')
+        ca_pem=os.getenv('ASTRA_OTA_CA_PEM','')
+        try:
+            cert=x509.load_pem_x509_certificate(ca_pem.encode('ascii'))
+        except (ValueError,UnicodeEncodeError):
+            raise ValueError('The configured OTA certificate is invalid.') from None
+        return ca_pem,cert.fingerprint(hashes.SHA256()).hex()
+    def preview(self, fleet, devices, target, source_digest):
+        ca_pem,ca_fingerprint=self.validate_request(target,source_digest)
+        if (not isinstance(devices,list) or not 1<=len(devices)<=1000 or
+            not all(isinstance(d,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',d) for d in devices) or
+            len(set(devices))!=len(devices)):
+            raise ValueError('Select 1–1000 distinct enrolled devices.')
+        rows=[]
+        for device in devices:
+            config=None
+            try:
+                config=fleet.managed_build_config(device,target)
+                # Validate the actual header generation but never return its private bytes.
+                _worker.make_header(device,config['token'],config['ssid'],config['password'],target,ca_pem,config['ping_host'])
+                rows.append(dict(device=device,ready=True,revision=config['revision'],
+                                 ping_host=config['ping_host'],ca_fingerprint=ca_fingerprint))
+            except ValueError as error:
+                rows.append(dict(device=device,ready=False,error=str(error)))
+            finally:
+                if config is not None:config.clear()
+        return dict(target=target,source_digest=source_digest,devices=rows)
+    def start(self, fleet, device, target, source_digest, approved_revision, approved_host, approved_ca):
+        ca_pem,ca_fingerprint=self.validate_request(target,source_digest)
         # Retrieve/check before creating a job; never return any secret to caller.
         config=fleet.managed_build_config(device,target)
+        if (type(approved_revision) is not int or config['revision'] != approved_revision or
+            config['ping_host'] != approved_host or not isinstance(approved_ca,str) or
+            not secrets.compare_digest(ca_fingerprint,approved_ca)):
+            config.clear()
+            raise ValueError('The reviewed settings changed. Review the header again.')
         with self.lock:
             now=time.time()
             self.jobs={k:v for k,v in self.jobs.items() if now-v['created']<1800 or v['status']=='building'}
@@ -51,7 +86,7 @@ class ManagedBuilds:
         def run():
             try:
                 raw=self.build(device=device,token=config['token'],ssid=config['ssid'],password=config['password'],
-                               version=target,ca_pem=os.environ['ASTRA_OTA_CA_PEM'],source_sha256=source_digest,
+                               version=target,ca_pem=ca_pem,source_sha256=source_digest,
                                ping_host=config['ping_host'],timeout=900)
                 image=package(raw)
                 with self.lock:

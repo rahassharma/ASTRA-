@@ -678,10 +678,13 @@ class Fleet:
 
     def admin(self, p):
         action = p.get("action", "snapshot")
-        if action in ("build_start", "build_status", "build_discard", "build_stage"):
+        if action in ("build_preview", "build_start", "build_status", "build_discard", "build_stage"):
             from managed_build import MANAGED_BUILDS
+            if action == "build_preview":
+                return MANAGED_BUILDS.preview(self, p.get("devices"), text(p,"target",32), p.get("source_digest"))
             if action == "build_start":
-                return MANAGED_BUILDS.start(self, identifier(p,"device"), text(p,"target",32), p.get("source_digest"))
+                return MANAGED_BUILDS.start(self, identifier(p,"device"), text(p,"target",32), p.get("source_digest"),
+                                            p.get("approved_revision"),p.get("approved_host"),p.get("approved_ca"))
             job = identifier(p,"job")
             if action == "build_status": return MANAGED_BUILDS.status(job)
             if action == "build_discard": return MANAGED_BUILDS.discard(job)

@@ -1,14 +1,20 @@
 """Synthetic tests for the managed build/sign/stage flow. No Arduino or cloud."""
 import base64
+import datetime
 import hashlib
 import json
 import os
 import unittest
 from unittest.mock import patch
 import managed_build
+import credential_vault
 from releases import signed_message, inspect_shared_uno
 import test_live
 import uno_pack
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 class ImmediateThread:
     def __init__(self, target, **kwargs):self.target=target
@@ -18,7 +24,11 @@ class ManagedBuildTests(unittest.TestCase):
     def setUp(self):
         self.fx=test_live.LiveTests(methodName='runTest');self.fx.setUp();self.addCleanup(self.fx.doCleanups)
         self.key=os.urandom(32)
-        self.enterContext(patch.dict(os.environ,{'ASTRA_MANAGED_BUILDER':'1','ASTRA_OTA_CA_PEM':'test-only','ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(self.key).decode()}))
+        signing=Ed25519PrivateKey.generate(); name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'test.invalid')])
+        cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(signing.public_key()).serial_number(1)
+              .not_valid_before(datetime.datetime(2020,1,1)).not_valid_after(datetime.datetime(2030,1,1)).sign(signing,None))
+        ca=cert.public_bytes(serialization.Encoding.PEM).decode()
+        self.enterContext(patch.dict(os.environ,{'ASTRA_MANAGED_BUILDER':'1','ASTRA_OTA_CA_PEM':ca,'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(self.key).decode()}))
         self.headers=self.fx.enroll();self.token=self.headers['X-Device-Token']
         self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
         self.fx.fleet.sync_wifi_credentials(self.token,{'device':'node','revision':1,'ssid':'private ssid','password':'private pass'})
@@ -29,8 +39,13 @@ class ManagedBuildTests(unittest.TestCase):
             return bytes(data)
         self.manager=managed_build.ManagedBuilds(build=build,thread_factory=ImmediateThread)
         self.enterContext(patch.object(managed_build,'MANAGED_BUILDS',self.manager))
+    def preview(self):
+        return self.fx.fleet.admin({'action':'build_preview','devices':['node'],'target':'3.0.5','source_digest':self.manager.source_digest()})['devices'][0]
     def start(self):
-        return self.fx.fleet.admin({'action':'build_start','device':'node','target':'3.0.5','source_digest':self.manager.source_digest()})['job']
+        reviewed=self.preview()
+        return self.fx.fleet.admin({'action':'build_start','device':'node','target':'3.0.5','source_digest':self.manager.source_digest(),
+                                    'approved_revision':reviewed.get('revision'), 'approved_host':reviewed.get('ping_host'),
+                                    'approved_ca':reviewed.get('ca_fingerprint')})['job']
     def status(self,job):return self.fx.fleet.admin({'action':'build_status','job':job})
     def signature(self,digest,device='node'):
         return self.fx.key.sign(signed_message(device,'UNO R4 WiFi','3.0.5',digest)).hex()
@@ -74,6 +89,32 @@ class ManagedBuildTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.fx.fleet.download(offer['ticket'])
         row=self.fx.fleet.snapshot()['jobs'][0]
         self.assertEqual((row['status'],row['ota_error']),('Failed','OTA_CREDENTIALS_CHANGED'))
+    def test_preview_one_thousand_enrolled_boards_without_secrets(self):
+        devices=['node']
+        with self.fx.fleet.connect() as db:
+            for i in range(999):
+                device=f'n{i:04d}'; token=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
+                db.execute("INSERT INTO devices(id,farm,model,credential,enrolled,firmware) VALUES(?,?,?,?,?,?)",
+                           (device,'workflow-alice','UNO R4 WiFi',hashlib.sha256(token.encode()).hexdigest(),1,'3.0.4'))
+                credential_vault.put(db,self.key,device,1,'private ssid','private pass')
+                credential_vault.put_token(db,self.key,device,token)
+                devices.append(device)
+        review=self.fx.fleet.admin({'action':'build_preview','devices':devices,'target':'3.0.5','source_digest':self.manager.source_digest()})
+        self.assertEqual(len(review['devices']),1000);self.assertTrue(all(row['ready'] for row in review['devices']))
+        self.assertNotIn('private pass',json.dumps(review));self.assertNotIn('private ssid',json.dumps(review))
+        with self.assertRaisesRegex(ValueError,'1000'):
+            self.fx.fleet.admin({'action':'build_preview','devices':devices+['another'],'target':'3.0.5','source_digest':self.manager.source_digest()})
+    def test_per_device_preview_masks_secrets_and_pins_review(self):
+        reviewed=self.preview();self.assertTrue(reviewed['ready'])
+        for secret in (self.token,'private ssid','private pass'):self.assertNotIn(secret,json.dumps(reviewed))
+        start={'action':'build_start','device':'node','target':'3.0.5','source_digest':self.manager.source_digest(),
+               'approved_revision':reviewed['revision'],'approved_host':reviewed['ping_host'],'approved_ca':reviewed['ca_fingerprint']}
+        self.update_wifi()
+        with self.assertRaisesRegex(ValueError,'reviewed settings changed'):self.fx.fleet.admin(start)
+        latest=self.preview();start.update(approved_revision=latest['revision'],approved_ca='0'*64)
+        with self.assertRaisesRegex(ValueError,'reviewed settings changed'):self.fx.fleet.admin(start)
+        start.update(approved_ca=latest['ca_fingerprint'],approved_host='wrong.invalid')
+        with self.assertRaisesRegex(ValueError,'reviewed settings changed'):self.fx.fleet.admin(start)
     def test_failures_do_not_expose_secrets_and_discard_releases_slot(self):
         def fail(**kwargs):raise RuntimeError('private pass')
         self.manager.build=fail
@@ -82,7 +123,9 @@ class ManagedBuildTests(unittest.TestCase):
         self.fx.fleet.admin({'action':'build_discard','job':job})
         with self.assertRaises(ValueError):self.status(job)
     def test_http_build_actions_require_admin(self):
-        start={'action':'build_start','device':'node','target':'3.0.5','source_digest':self.manager.source_digest()}
+        reviewed=self.preview()
+        start={'action':'build_start','device':'node','target':'3.0.5','source_digest':self.manager.source_digest(),
+               'approved_revision':reviewed['revision'],'approved_host':reviewed['ping_host'],'approved_ca':reviewed['ca_fingerprint']}
         self.fx.post('admin/fleet',start,expected=401)
         job=self.fx.post('admin/fleet',start,self.fx.admin)['job']
         status=self.fx.post('admin/fleet',{'action':'build_status','job':job},self.fx.admin)
@@ -96,6 +139,7 @@ class ManagedBuildTests(unittest.TestCase):
         with patch.dict(os.environ,{'ASTRA_MANAGED_BUILDER':'0'}):
             with self.assertRaisesRegex(ValueError,'not configured'):self.start()
         with self.fx.fleet.connect() as db:db.execute('DELETE FROM wifi_credential_vault')
+        self.assertIn('No stored',self.preview()['error'])
         with self.assertRaisesRegex(ValueError,'No stored'):self.start()
 
 class UnoPackTests(unittest.TestCase):

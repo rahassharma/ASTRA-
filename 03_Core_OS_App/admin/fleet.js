@@ -194,10 +194,10 @@ function deviceVitals(d, now) {
 function fleetForm(title, fields, submit, run, danger = false) {
   openPanel(
     title,
-    `<form id="fleet-form">${fields}<p role="alert" class="error"></p><div class="line"><button class="button button--secondary" type="button">Cancel</button><button type="submit" class="button button--${danger ? "danger" : "primary"}">${submit}</button></div></form>`,
+    `<form id="fleet-form">${fields}<p role="alert" class="error"></p><div class="line"><button class="button button--secondary" type="button" data-fleet-cancel>Cancel</button><button type="submit" class="button button--${danger ? "danger" : "primary"}">${submit}</button></div></form>`,
   );
   const form = $("#fleet-form");
-  form.querySelector("button").onclick = () => popup.close();
+  form.querySelector("[data-fleet-cancel]").onclick = () => popup.close();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.submitter || form.querySelector("[type=submit]");
@@ -210,6 +210,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       popup.close();
       if (result?.staged) return reviewOTA(result);
       if (result?.bulkStaged) return reviewBulkOTA(result);
+      if (result?.managedReview) return reviewManagedHeaders(result);
       if (result?.sharedStaged) return reviewSharedOTA(result);
       if (result?.credential) {
         const search = $("#tab-devices input[type=search]"),
@@ -542,55 +543,81 @@ function reviewBulkOTA({devices, target}) {
 function prepareManagedOTA(fleet, devices) {
   if(preview || !fleet.ota_ready || !fleet.managed_builder || !fleet.wifi_sync_enabled)
     return openPanel("Managed builder unavailable", "<p>Configure the experimental build worker, encrypted vault and signed OTA storage first.</p>");
-  if(!devices.length || devices.some(d=>d.model!=="UNO R4 WiFi"))
-    return openPanel("Managed builder unavailable", "<p>Only UNO R4 WiFi devices are supported.</p>");
-  const farms=new Map(fleet.farms.map(f=>[f.id,f]));
-  const rows=devices.map(d=>{
-    const farm=farms.get(d.farm)||{};
-    const ready=d.wifi_sync_revision && d.wifi_sync_key_present;
-    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm)}</td><td>${esc(farm.owner||"—")}</td><td>${ready ? `Settings stored · revision ${esc(d.wifi_sync_revision)}` : "Missing synced settings or device token"}</td></tr>`;
-  }).join("");
+  if(!devices.length || devices.length>1000 || devices.some(d=>d.model!=="UNO R4 WiFi"))
+    return openPanel("Managed builder unavailable", "<p>Select 1–1000 UNO R4 WiFi devices.</p>");
   fleetForm("Build device-specific OTA images", `
-    <p>One approved sketch, one version, separate builds. The generated header contains each board’s own private settings; secrets are not displayed here.</p>
+    <p>One approved sketch, one version, separate builds. First review each generated header with private fields masked; then approve individually or all valid rows.</p>
     <p><strong>Experimental:</strong> the current worker runs on the server without a separate sandbox; jobs are temporary and your browser must stay open. Do not use real credentials until the worker and storage are qualified.</p>
-    <div class="data-table-wrap"><table><thead><tr><th>Device</th><th>Farm</th><th>Account</th><th>Header check</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
     ${inputField("sketch","Approved UNO sketch (.ino)",'type="file" accept=".ino"')}
     <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
-    <label><input name="approve" type="checkbox" required> I approve these per-device settings and the selected source. No installation is authorized yet.</label>
     <p>The selected file must exactly match the server-approved sketch. Firebase boards use their configured ping host. The CA comes from the worker configuration.</p>
-    <p id="managed-state" role="status" aria-live="polite"></p>`,"Build and stage",async params=>{
-      const form=$("#fleet-form"),status=$("#managed-state");
-      if(devices.some(d=>!d.wifi_sync_revision || !d.wifi_sync_key_present)) throw Error("Every selected board must first sync its private settings.");
-      if(!params.approve || !params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch and approve the configuration.");
+    <p id="managed-state" role="status" aria-live="polite"></p>`,"Review headers",async params=>{
+      const status=$("#managed-state");
+      if(!params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
       const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",await params.sketch.arrayBuffer())));
       if(hash!==fleet.managed_source_digest) throw Error("Selected sketch does not match the server-approved source.");
-      const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      status.textContent="Checking private device settings…";
+      const review=await fleetCall("build_preview",{devices:devices.map(d=>d.id),target:params.target,source_digest:hash});
+      if(!Array.isArray(review.devices) || review.devices.length!==devices.length ||
+         review.target!==params.target || review.source_digest!==hash ||
+         new Set(review.devices.map(d=>d.device)).size!==devices.length ||
+         review.devices.some(d=>!devices.some(selected=>selected.id===d.device)))
+        throw Error("Invalid device review response. Refresh and try again.");
+      return {managedReview:true,devices,fleet,pem:params.pem,target:params.target,hash,review:review.devices};
+    });
+}
+function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
+  const farms=new Map(fleet.farms.map(f=>[f.id,f])), byId=new Map(review.map(r=>[r.device,r]));
+  const rows=devices.map(d=>{
+    const farm=farms.get(d.farm)||{}, r=byId.get(d.id);
+    const header=r.ready ? `#define SECRET_SSID [hidden]\n#define SECRET_PASS [hidden]\n#define ASTRA_DEVICE_ID "${d.id}"\n#define ASTRA_DEVICE_TOKEN [hidden]\n#define ASTRA_FIRMWARE_VERSION "${target}"\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n${r.ping_host ? `#define ASTRA_FIREBASE_PING_HOST "${r.ping_host}"\n` : "// Core check-in\n"}// Wi-Fi settings revision: ${r.revision}\n// OTA certificate SHA-256: ${r.ca_fingerprint}` : "";
+    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}</td><td>${esc(farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
+  }).join("");
+  const invalid=review.filter(r=>!r.ready).length;
+  fleetForm("Review device headers", `
+    <p>Version ${esc(target)} · ${devices.length} device(s). Private fields are masked; this is a summary, not the downloadable header.</p>
+    <p>Certificate fingerprints show the configured certificate, not proof it trusts the endpoint. Approving headers does not install firmware.</p>
+    <div class="data-table-wrap"><table><thead><tr><th>Device</th><th>Farm</th><th>Account</th><th>Header / validation</th><th>Approval</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p>${invalid ? `${invalid} device(s) have errors. Correct them and reopen this review.` : ""}</p>
+    <button type="button" id="approve-all-headers" class="button button--secondary">Approve all valid headers</button>
+    <p>Each approved revision, check-in host, certificate and source is rechecked before building. Staged images contain the private settings.</p>
+    <p id="managed-state" role="status" aria-live="polite"></p>`,"Build and stage",async ()=>{
+      const form=$("#fleet-form"),status=$("#managed-state");
+      if(invalid || [...form.querySelectorAll('.approve-header')].length!==devices.length ||
+         [...form.querySelectorAll('.approve-header')].some(box=>!box.checked)) throw Error("Approve every valid device header and fix all errors first.");
+      status.textContent="Checking signing key…";
+      const key=pem && pem.size ? await AstraOta.importPem(pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
       let done=0,job=null;
       try {
         for(const device of devices) {
           if(!form.isConnected || !popup.open) throw Error("Stopped before the next build.");
+          const r=byId.get(device.id);
           status.textContent=`Starting ${done+1}/${devices.length}: ${device.id}…`;
-          job=(await fleetCall("build_start",{device:device.id,target:params.target,source_digest:hash})).job;
+          job=(await fleetCall("build_start",{device:device.id,target,source_digest:hash,
+            approved_revision:r.revision,approved_host:r.ping_host,approved_ca:r.ca_fingerprint})).job;
           let current;
           do {
-            await new Promise(r=>setTimeout(r,1500));
+            await new Promise(resolve=>setTimeout(resolve,1500));
             current=await fleetCall("build_status",{job});
             if(form.isConnected) status.textContent=`${device.id}: ${current.status} · ${done}/${devices.length} staged`;
           } while(current.status==="building");
           if(current.status!=="ready") {await fleetCall("build_discard",{job});job=null;throw Error(current.error||"Build did not finish.");}
           if(!form.isConnected || !popup.open) {await fleetCall("build_discard",{job});return;}
-          const signed=await AstraOta.signDigest(key,device.id,device.model,params.target,current.digest);
+          const signed=await AstraOta.signDigest(key,device.id,device.model,target,current.digest);
           const result=await fleetCall("build_stage",{job,signature:AstraOta.hex(signed.signature)});
           if(result.digest!==current.digest) throw Error("Staged digest did not match the signed build.");
           job=null;done++;
         }
-        return {bulkStaged:true,devices,target:params.target};
+        return {bulkStaged:true,devices,target};
       } catch(error) {
         if(job) { try { await fleetCall("build_discard",{job}); } catch {} }
         throw Error(`${error.message} ${done}/${devices.length} confirmed staged; inspect history before retrying. Build job ${job||"none"} may still be running. Nothing was queued.`);
       }
     });
+  const form=$("#fleet-form");
+  form.querySelector("#approve-all-headers").onclick=()=>form.querySelectorAll(".approve-header").forEach(box=>box.checked=true);
+  if(invalid) form.querySelector('[type="submit"]').disabled=true;
 }
 
 // Experimental Core-only bootstrap personalization. Input stays in browser;

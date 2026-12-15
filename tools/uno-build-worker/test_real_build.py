@@ -54,7 +54,9 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-') as tmp:
         assert args['device']=='CI-01' and args['token']==token and args['ssid']=='test-wifi'
         return images[0]
     manager=managed_build.ManagedBuilds(build=use_compiled,thread_factory=ImmediateThread)
-    job=manager.start(fleet,'CI-01','9.8.7',source)['job']
+    reviewed=manager.preview(fleet,['CI-01'],'9.8.7',source)['devices'][0]
+    assert reviewed['ready']
+    job=manager.start(fleet,'CI-01','9.8.7',source,reviewed['revision'],reviewed['ping_host'],reviewed['ca_fingerprint'])['job']
     status=manager.status(job)
     assert status['status']=='ready' and 'image' not in status
     signature=signing.sign(signed_message('CI-01','UNO R4 WiFi','9.8.7',status['digest'])).hex()
