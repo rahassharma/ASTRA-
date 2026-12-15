@@ -37,6 +37,7 @@ class PostgresFleetTests(unittest.TestCase):
         postgres_fleet.initialize(TEST_URL, SCHEMA, connector=self.connect)
         self.enterContext(patch.dict(os.environ, {'ASTRA_FLEET_POSTGRES_URL':TEST_URL}))
         real = postgres_fleet.transaction
+        self.real_transaction = real
         @contextmanager
         def injected(url, schema, freeze, write=True):
             with real(url, schema, freeze, write, connector=self.connect) as db:
@@ -84,7 +85,7 @@ class PostgresFleetTests(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.OperationalError, 'not initialized'):
             self.fleet.snapshot()
         with self.assertRaisesRegex(sqlite3.OperationalError, 'unavailable'):
-            with postgres_fleet.transaction('invalid',SCHEMA,freeze_due,connector=lambda _: (_ for _ in ()).throw(RuntimeError('secret'))):
+            with self.real_transaction('invalid',SCHEMA,freeze_due,connector=lambda _: (_ for _ in ()).throw(RuntimeError('secret'))):
                 pass
 
     def test_signed_ota_grant_survives_restart_and_is_single_use(self):
