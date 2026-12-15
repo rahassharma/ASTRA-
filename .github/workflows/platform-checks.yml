@@ -29,15 +29,26 @@ jobs:
       - name: Build sandbox and compile synthetic device
         shell: bash
         run: |
-          set -euo pipefail
-          python tools/uno-build-worker/make_context.py \
-            --context "$RUNNER_TEMP/astra-worker-context" \
-            --arduino-cli "$(command -v arduino-cli)" \
-            --arduino-data "$HOME/.arduino15" \
-            --arduino-libraries "$HOME/Arduino/libraries"
-          docker build -t astra-uno-worker-ci "$RUNNER_TEMP/astra-worker-context"
-          export ASTRA_WORKER_IMAGE="$(docker image inspect astra-uno-worker-ci --format '{{.Id}}')"
-          python tools/uno-build-worker/test_real_container.py
+          set -uo pipefail
+          (
+            set -e
+            echo 'Preparing synthetic worker context'
+            python tools/uno-build-worker/make_context.py \
+              --context "$RUNNER_TEMP/astra-worker-context" \
+              --arduino-cli "$(command -v arduino-cli)" \
+              --arduino-data "$HOME/.arduino15" \
+              --arduino-libraries "$HOME/Arduino/libraries"
+            echo 'Building worker image'
+            docker build -t astra-uno-worker-ci "$RUNNER_TEMP/astra-worker-context"
+            export ASTRA_WORKER_IMAGE="$(docker image inspect astra-uno-worker-ci --format '{{.Id}}')"
+            echo 'Testing isolated synthetic compile'
+            python tools/uno-build-worker/test_real_container.py
+          ) 2>&1 | tee /tmp/astra-isolated-ci.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python -c "from pathlib import Path; text='\n'.join(Path('/tmp/astra-isolated-ci.log').read_text(errors='replace').splitlines()[-40:]); print('::error::'+text.replace('%','%25').replace('\n','%0A').replace('\r','%0D'))"
+          fi
+          exit "$result"
   postgres-fleet:
     runs-on: ubuntu-latest
     services:
