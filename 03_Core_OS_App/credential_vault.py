@@ -116,3 +116,47 @@ def get_for_worker(db, key, device):
     except (ValueError, TypeError, KeyError):
         raise ValueError('Credential record cannot be decrypted; check key and storage.') from None
     return {'revision':revision,**result}
+
+TOKEN_SCHEMA = '''CREATE TABLE IF NOT EXISTS device_token_vault(
+    device TEXT PRIMARY KEY, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL)'''
+
+
+def put_token(db, key, device, token):
+    """Save a token already authenticated by the caller; never return it to Admin."""
+    device = _device(device)
+    if not db.in_transaction:
+        raise ValueError('Credential update requires a serialized write transaction.')
+    if not isinstance(key, bytes) or len(key) != 32:
+        raise ValueError('Credential encryption key is not configured.')
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+        raise ValueError('Invalid device credential.')
+    aad = ('ASTRA-DEVICE-TOKEN/1\n' + device).encode('ascii')
+    row = db.execute('SELECT nonce,ciphertext FROM device_token_vault WHERE device=?', (device,)).fetchone()
+    if row:
+        try:
+            existing = AESGCM(key).decrypt(bytes(row[0]), bytes(row[1]), aad)
+        except (InvalidTag, ValueError, TypeError):
+            raise ValueError('Credential record cannot be decrypted; check key and storage.') from None
+        if not hmac.compare_digest(existing, token.encode('ascii')):
+            raise ValueError('Conflicting device token record.')
+        return
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(key).encrypt(nonce, token.encode('ascii'), aad)
+    db.execute('INSERT INTO device_token_vault VALUES(?,?,?)', (device, nonce, ciphertext))
+
+
+def token_for_worker(db, key, device):
+    device = _device(device)
+    if not isinstance(key, bytes) or len(key) != 32:
+        raise ValueError('Credential encryption key is not configured.')
+    row = db.execute('SELECT nonce,ciphertext FROM device_token_vault WHERE device=?', (device,)).fetchone()
+    if not row:
+        raise ValueError('No stored device credential.')
+    try:
+        plaintext = AESGCM(key).decrypt(bytes(row[0]), bytes(row[1]), ('ASTRA-DEVICE-TOKEN/1\n' + device).encode('ascii'))
+        token = plaintext.decode('ascii')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+            raise ValueError()
+        return token
+    except (InvalidTag, ValueError, UnicodeError, TypeError):
+        raise ValueError('Credential record cannot be decrypted; check key and storage.') from None

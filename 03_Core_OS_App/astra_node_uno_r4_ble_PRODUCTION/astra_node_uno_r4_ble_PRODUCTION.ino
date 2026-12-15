@@ -672,6 +672,58 @@ static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character e
 #ifndef ASTRA_FIRMWARE_VERSION
 #define ASTRA_FIRMWARE_VERSION "3.0.2"
 #endif
+#if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC && !defined(ASTRA_FIREBASE_PING_HOST)
+// Initial, header-provisioned credentials only. A later BLE provisioning protocol
+// must supply its own monotonically increasing, durable revision; never reset it
+// to 1 after a farmer changes networks. No secrets are printed or in telemetry.
+bool initialCredentialsSynced = false;
+void syncInitialCredentials() {
+  if (initialCredentialsSynced || !wifiLoggingReady) return;
+  StaticJsonDocument<256> request;
+  request["device"] = ASTRA_DEVICE_ID;
+  request["revision"] = 1;
+  request["ssid"] = ssid;
+  request["password"] = password;
+  String body;
+  if (serializeJson(request, body) == 0) return;
+  WiFiSSLClient client;
+  client.setTimeout(500);
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) { body = ""; return; }
+  client.println("POST /api/fleet/credentials HTTP/1.0");
+  client.print("Host: "); client.println(BACKEND_HOST);
+  client.println("Content-Type: application/json");
+  client.print("X-Device-Token: "); client.println(ASTRA_DEVICE_TOKEN);
+  client.print("Content-Length: "); client.println(body.length());
+  client.println("Connection: close"); client.println(); client.print(body);
+  body = ""; request.clear();
+  const unsigned long start = millis();
+  while (client.connected() && !client.available() && millis()-start < 5000) delay(10);
+  String line = client.available() ? client.readStringUntil('\n') : "";
+  const bool ok = line.indexOf(" 200 ") >= 0;
+  // HTTP headers and a small bounded JSON acknowledgment; no response bytes are logged.
+  bool headersDone = false;
+  while ((client.connected() || client.available()) && millis()-start < 5000) {
+    if (!client.available()) { delay(10); continue; }
+    line = client.readStringUntil('\n');
+    if (line == "\r" || line.length() == 0) { headersDone = true; break; }
+    if (line.length() > 512) break;
+  }
+  String reply;
+  while (headersDone && millis()-start < 5000 && reply.length() < 128) {
+    if (client.available()) reply += (char)client.read();
+    else if (!client.connected()) break;
+    else delay(10);
+  }
+  client.stop();
+  StaticJsonDocument<128> ack;
+  if (ok && !deserializeJson(ack, reply) && ack["revision"].is<unsigned long>() && ack["revision"].as<unsigned long>() == 1) {
+    initialCredentialsSynced = true;
+    Serial.println("[FLEET] Initial Wi-Fi settings synced.");
+  } else {
+    Serial.println("[FLEET] Wi-Fi settings not acknowledged; will retry when idle.");
+  }
+}
+#endif
 #if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
 // Only the configured Core host may deliver a server-verified, device-specific
 // .ota file. Do not accept URLs from manifests, or update during irrigation.
@@ -1666,6 +1718,11 @@ void loop() {
         applyPendingRelease(phoneConnected);
         return; // reserve the modem while downloading; retry archive when idle
       }
+#endif
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC && !defined(ASTRA_FIREBASE_PING_HOST)
+      // Keep OTA grants and time-sensitive relay/BLE operation ahead of this
+      // separate credential request. A failed sync does not report a ping failure.
+      if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();
 #endif
       if (!retrying || retryArchive) {
         reachedArchive = pushReadingToFirebase(reading, phoneConnected, archiveStarted);

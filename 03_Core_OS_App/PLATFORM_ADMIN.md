@@ -210,3 +210,22 @@ Reports and messages use the existing fleet SQLite database, not Supabase
 transactional storage. On Render Free they can be lost on restart or redeploy;
 the PDF is not reliably available forever. Do not rely on this for production
 history until durable job and report storage is implemented and verified.
+
+### Initial Wi-Fi credential sync (test implementation)
+
+`ASTRA_CREDENTIAL_VAULT_KEY` can configure an AES-256 key for the device-only
+`/api/fleet/credentials` endpoint. Only active Core-channel UNO enrollments can
+sync, authenticated with their existing device token. Revisions reject stale or
+conflicting retries; Wi-Fi credentials and the original token are encrypted in
+the fleet database and are not returned to Admin. Revoking a device removes its
+encrypted records. If a key is changed without migration, existing records cannot
+be decrypted. The database is still **ephemeral on Render Free**: neither its
+records nor the revision counter are guaranteed to survive a restart. Never use
+a live farmer's credentials to test this.
+
+The UNO sketch has an opt-in `ASTRA_ENABLE_CREDENTIAL_SYNC=1` path which sends
+only the initial header credentials as revision 1 after a successful connection,
+when idle and with no pending OTA. It checks the server acknowledgement and
+retries later. It is not yet hardware-tested and does not implement BLE Wi-Fi
+updates, persistent revision tracking, automatic build jobs or Firebase-channel
+sync. Do not flash it as a finished provisioning solution.

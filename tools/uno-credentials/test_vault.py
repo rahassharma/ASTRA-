@@ -7,7 +7,7 @@ import tempfile
 import threading
 import unittest
 
-spec=importlib.util.spec_from_file_location('vault',Path(__file__).with_name('vault.py'))
+spec=importlib.util.spec_from_file_location('vault',Path(__file__).resolve().parents[2] / '03_Core_OS_App/credential_vault.py')
 vault=importlib.util.module_from_spec(spec);spec.loader.exec_module(vault)
 
 class VaultTests(unittest.TestCase):

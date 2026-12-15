@@ -3177,7 +3177,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         try:
             if not isinstance(p, dict):
                 raise ValueError('Expected a JSON object.')
-            if path == '/api/fleet/ota':
+            if path == '/api/fleet/credentials':
+                result = FLEET.sync_wifi_credentials(self.headers.get('X-Device-Token'), p)
+            elif path == '/api/fleet/ota':
                 result = FLEET.poll_ota(self.headers.get('X-Device-Token'), p)
             elif path == '/api/fleet/check-in':
                 try:
@@ -3302,6 +3304,11 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             except (OSError, sqlite3.Error):
                 return self._send_json_error(503, 'Private release storage unavailable.')
             return self._send_private(result)
+        if urllib.parse.urlparse(self.path).path == '/api/fleet/credentials':
+            if not 0 < content_length <= 4096:
+                return self._send_json_error(413, 'Invalid credential-sync request size.')
+            if self.headers.get_content_type() != 'application/json':
+                return self._send_json_error(415, 'Expected JSON.')
         if not 0 <= content_length <= 1024*1024:
             return self._send_json_error(413, 'Request too large.')
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
@@ -3332,7 +3339,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return self._send_json_error(400, str(error))
             except sqlite3.Error:
                 return self._send_json_error(503, 'Account storage unavailable.')
-        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member', '/api/fleet/ota'):
+        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member', '/api/fleet/ota', '/api/fleet/credentials'):
             return self._fleet_request(parsed_path, payload)
         # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
         # Every /api/admin/* route is POST-only (login included) and, except login

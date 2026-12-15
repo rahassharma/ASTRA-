@@ -2,6 +2,7 @@
 
 from firebase_ping.telemetry import identifier, text, number, measurement
 import ota_reports
+import credential_vault
 from releases import (
     bind_queued_release,
     ReleaseVerificationError,
@@ -25,6 +26,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS wifi_credential_vault(
+ device TEXT PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision > 0),nonce BLOB NOT NULL,ciphertext BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS device_token_vault(
+ device TEXT PRIMARY KEY,nonce BLOB NOT NULL,ciphertext BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS core_sessions(
  owner TEXT PRIMARY KEY, id TEXT, days INTEGER, started REAL, collected INTEGER, samples TEXT);
 CREATE TABLE IF NOT EXISTS farms(
@@ -36,6 +41,11 @@ CREATE TABLE IF NOT EXISTS devices(
  id TEXT PRIMARY KEY, farm TEXT NOT NULL REFERENCES farms(id), model TEXT NOT NULL,
  credential TEXT UNIQUE, enrolled INTEGER NOT NULL, revoked INTEGER,
  seen INTEGER, firmware TEXT, mode TEXT, vitals TEXT);
+CREATE TRIGGER IF NOT EXISTS purge_revoked_device_credentials
+ AFTER UPDATE OF revoked ON devices WHEN NEW.revoked IS NOT NULL BEGIN
+ DELETE FROM wifi_credential_vault WHERE device=NEW.id;
+ DELETE FROM device_token_vault WHERE device=NEW.id;
+ END;
 CREATE TABLE IF NOT EXISTS firebase_links(device TEXT PRIMARY KEY REFERENCES devices(id),seq INTEGER);
 CREATE TABLE IF NOT EXISTS core_backups(device TEXT PRIMARY KEY REFERENCES devices(id));
 CREATE VIEW IF NOT EXISTS durable_devices AS SELECT device FROM firebase_links UNION SELECT device FROM core_backups;
@@ -896,6 +906,29 @@ class Fleet:
             digest = stage_release(device, node["model"], target, image, signature)
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
+
+    def sync_wifi_credentials(self, token, p):
+        """Authenticated device-only credential update; never include plaintext in results or audit."""
+        key = credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
+        if not isinstance(p, dict) or set(p) != {"device", "revision", "ssid", "password"}:
+            raise ValueError("Expected device, revision, ssid and password only.")
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            raise PermissionError("Device credential required.")
+        device = identifier(p, "device")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self.connect() as db:
+            node = db.execute("""SELECT d.credential,d.model FROM devices d JOIN active_farms f ON f.id=d.farm
+                                 WHERE d.id=? AND d.revoked IS NULL""", (device,)).fetchone()
+            # Firebase-linked devices do not have a locally verifiable token; do
+            # not silently fall back to another authority or unauthenticated data.
+            if not node or not node["credential"] or not secrets.compare_digest(node["credential"], digest):
+                raise PermissionError("Device enrollment invalid or unsupported channel.")
+            if node["model"] != "UNO R4 WiFi":
+                raise ValueError("Credential sync is supported only for UNO R4 WiFi.")
+            revision = credential_vault.put(db, key, device, p.get("revision"), p.get("ssid"), p.get("password"))
+            credential_vault.put_token(db, key, device, token)
+            audit(db, "Device Wi-Fi credentials synced", device, f"revision {revision}")
+            return {"revision": revision}
 
     def poll_ota(self, token, p):
         """Firebase boards poll for releases separately. This never records a heartbeat."""
