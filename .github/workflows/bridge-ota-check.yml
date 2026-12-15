@@ -34,3 +34,17 @@ jobs:
           python3 get.py
           cd "$RUNNER_TEMP/bridge"
           bash compile.sh
+      - name: Assemble and validate experimental full-flash image
+        run: |
+          python3 -m pip install 'cryptography>=42,<47'
+          cd "$RUNNER_TEMP/bridge"
+          python3 "$GITHUB_WORKSPACE/tools/uno-bridge-ota/package_bridge.py"
+          mkdir -p "$RUNNER_TEMP/bench-package"
+          cp UNOR4USBBridge/build/esp32-patched.esp32.arduino_unor4wifi_usb_bridge/{S3-ALL.bin,ASTRA-BENCH-METADATA.json} "$RUNNER_TEMP/bench-package/"
+          cp "$GITHUB_WORKSPACE/tools/uno-bridge-ota/BENCH-TEST.md" "$RUNNER_TEMP/bench-package/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EXPERIMENTAL-UNO-R4-BRIDGE-BENCH-ONLY
+          path: ${{ runner.temp }}/bench-package/
+          if-no-files-found: error
+          retention-days: 14
