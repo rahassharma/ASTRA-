@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS ota_report_nodes(
  job TEXT PRIMARY KEY REFERENCES jobs(id),before TEXT NOT NULL,farm TEXT,owner TEXT,district TEXT);
 CREATE TABLE IF NOT EXISTS ota_report_notices(
  batch TEXT NOT NULL,owner TEXT NOT NULL,ticket TEXT NOT NULL,PRIMARY KEY(batch,owner));
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+ id TEXT PRIMARY KEY,owner TEXT NOT NULL,endpoint TEXT NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS push_subscriptions_owner ON push_subscriptions(owner);
+CREATE TABLE IF NOT EXISTS push_deliveries(
+ ticket TEXT NOT NULL,subscription TEXT NOT NULL,owner TEXT NOT NULL,status TEXT NOT NULL,
+ attempts INTEGER NOT NULL,next_attempt INTEGER NOT NULL,lease_until INTEGER NOT NULL,
+ PRIMARY KEY(ticket,subscription));
+CREATE INDEX IF NOT EXISTS push_delivery_due ON push_deliveries(status,next_attempt,lease_until);
 CREATE TABLE IF NOT EXISTS ota_diagnostics(
  job TEXT PRIMARY KEY REFERENCES jobs(id),code TEXT NOT NULL,source TEXT NOT NULL,native INTEGER);
 CREATE TABLE IF NOT EXISTS ota_diagnostic_events(
@@ -727,10 +735,13 @@ class Fleet:
                                          WHERE d.id=? AND d.revoked IS NULL""", (item["device"],)).fetchone()
                     if node and node["owner"] == item["owner"]:
                         grouped.setdefault(item["owner"], []).append(item["device"])
-                sent = already = 0
+                from push_notifications import enqueue
+                sent = already = push_queued = 0
                 for owner, devices in grouped.items():
-                    if db.execute("SELECT 1 FROM ota_report_notices WHERE batch=? AND owner=?", (batch, owner)).fetchone():
+                    notice = db.execute("SELECT ticket FROM ota_report_notices WHERE batch=? AND owner=?", (batch, owner)).fetchone()
+                    if notice:
                         already += 1
+                        push_queued += enqueue(db, owner, notice['ticket'], now)
                         continue
                     ticket = uid()
                     names = ", ".join(devices[:8])
@@ -745,8 +756,9 @@ class Fleet:
                     ticket_event(db, ticket, "Admin", message, "Sent", now)
                     db.execute("INSERT INTO ota_report_notices VALUES(?,?,?)", (batch, owner, ticket))
                     sent += 1
+                    push_queued += enqueue(db, owner, ticket, now)
                 audit(db, "OTA in-app notices", batch, f"{sent} new · {already} already sent")
-                return dict(sent=sent, already_sent=already, channel="in-app", push_sent=False)
+                return dict(sent=sent, already_sent=already, channel="in-app", push_sent=False, push_queued=push_queued)
             if action == "ota_report":
                 batch = identifier(p, "batch")
                 row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
@@ -1374,6 +1386,15 @@ class Fleet:
         now = int(time.time())
         with self.connect() as db:
             action = p.get("action")
+            if action == "push_config":
+                from push_notifications import public_key
+                return {'public_key':public_key()}
+            if action == "push_subscribe":
+                from push_notifications import subscribe
+                return subscribe(db, owner, p.get('subscription'), now)
+            if action == "push_unsubscribe":
+                from push_notifications import unsubscribe
+                return unsubscribe(db, owner, p.get('subscription'))
             removed = bool(db.execute("SELECT 1 FROM removed_farms WHERE id=?", (farm,)).fetchone())
             if removed and action == "sync":
                 action = "inbox"

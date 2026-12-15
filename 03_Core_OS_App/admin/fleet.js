@@ -747,9 +747,9 @@ async function showOtaReport(batch) {
       <p>Report history currently uses the server fleet database; on Render Free it can be lost on restart. Separate queue chunks produce separate reports.</p>
       <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
       <button id="notify-ota-report" type="button" class="button button--secondary">Notify affected accounts</button><p id="report-error" role="alert"></p>`);
-    $("#notify-ota-report").onclick=()=>fleetForm("Notify affected accounts?", `<p>Send a priority in-app support message to accounts whose devices were marked Failed in this report. Retired or reassigned devices are excluded. Repeating this action will not send duplicates.</p><p><strong>Push delivery is not configured:</strong> this sends in-app messages only.</p>${inputField("confirm","Type SEND to confirm",'pattern="SEND"')}`, "Send in-app messages", async ({confirm})=>{
+    $("#notify-ota-report").onclick=()=>fleetForm("Notify affected accounts?", `<p>Send a priority in-app support message to accounts whose devices were marked Failed in this report. Retired or reassigned devices are excluded. Repeating this action will not send duplicates.</p><p>Push alerts are queued for accounts that enabled them on a device; queued does not mean delivered. Push requires server configuration.</p>${inputField("confirm","Type SEND to confirm",'pattern="SEND"')}`, "Send notices", async ({confirm})=>{
       const result=await fleetCall("ota_report_notify",{batch,confirm});
-      setTimeout(()=>openPanel("In-app notifications", `<p>${result.sent} account(s) notified; ${result.already_sent} already notified. Push notifications were not sent.</p>`),0);
+      setTimeout(()=>openPanel("In-app notifications", `<p>${result.sent} account(s) notified; ${result.already_sent} already notified. ${result.push_queued || 0} push alert(s) queued, not confirmed delivered.</p>`),0);
       return {};
     });
     $("#download-ota-report").onclick=async()=>{

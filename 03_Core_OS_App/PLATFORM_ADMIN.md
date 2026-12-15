@@ -136,7 +136,7 @@ Open **Research** beside Overview (or `/admin#research`). The trend averages val
 
 ## Help & support and password recovery
 
-Open the Core account menu → **Help & support**, also accessible during setup. Farmers can link their own farm/device, reply, and mark notifications read. Foreground inbox polling runs about once per minute, not OS push. Super Admin → **Support** lists tickets and status history. Farmer replies reopen unresolved or resolved threads; closed threads are read-only. Deletion, replacement and de-enrollment tickets are requests only. Independently verify identity before taking separate action. Never request passwords, recovery links or device credentials.
+Open the Core account menu → **Help & support**, also accessible during setup. Farmers can link their own farm/device, reply, and mark notifications read. Foreground inbox polling runs about once per minute; optional Web Push requires the configuration below and explicit user permission. Super Admin → **Support** lists tickets and status history. Farmer replies reopen unresolved or resolved threads; closed threads are read-only. Deletion, replacement and de-enrollment tickets are requests only. Independently verify identity before taking separate action. Never request passwords, recovery links or device credentials.
 
 Set Supabase Auth Site URL and allowlisted redirect to the exact production HTTPS Core root (e.g. `https://astra-1-uf7q.onrender.com/`), not `/admin`. Configure SMTP and the standard recovery template using `{{ .ConfirmationURL }}`. The browser handles the implicit `type=recovery` fragment; a custom PKCE/code template is not interchangeable. Test **Forgot password?** and the administrator email action with a staging mailbox, including expired links. On Android the email can open the HTTPS site in the system browser; return to the app to sign in after resetting. Confirm no recovery links are captured by analytics or logs.
 
@@ -204,8 +204,10 @@ and is not a durable scheduler. Old batches are not retroactively tracked. Separ
 After completion Admin can type **SEND** to create one priority in-app support
 message per affected account for devices marked Failed. This is idempotent per
 batch/account and skips retired or reassigned devices. These messages describe
-the frozen report; a later device state can differ. **Push notifications are not
-implemented or sent.**
+the frozen report; a later device state can differ. Opted-in browser subscriptions
+also receive a queued generic Web Push alert when configured. Queueing is not
+proof of delivery. The worker retries transient failures and removes expired
+subscriptions; delivery is at least once and can duplicate after a crash.
 
 Reports and messages use the existing fleet SQLite database, not Supabase
 transactional storage. On Render Free they can be lost on restart or redeploy;
@@ -262,7 +264,7 @@ If Wi-Fi revision changes during a build, before queuing, or before download,
 that generated release is rejected; it cannot recall an image already
 downloaded. Existing firmware cannot yet change Wi-Fi via BLE or keep a durable
 credential revision, and has not been tested with this flow on a real board.
-No push notifications are implemented. Use synthetic credentials only.
+Use synthetic credentials only for experimental builds.
 
 ### Experimental PostgreSQL fleet image (not enabled automatically)
 
@@ -291,3 +293,22 @@ Initialization refuses to replace an existing image. Do not start old SQLite
 writers afterward or allow multiple independently initialized stores. Validate
 using synthetic boards and test outage/recovery before any real rollout. This
 migration does not deploy the app or perform a cutover.
+
+### Optional priority Web Push
+
+Configure `ASTRA_PUSH_VAPID_PRIVATE_KEY` as an unencrypted PEM-encoded P-256
+private key and `ASTRA_PUSH_VAPID_SUBJECT` as a `mailto:` contact or HTTPS URL
+in the server environment. Persist and protect the key: changing it requires
+users to disable and re-enable subscriptions. Farmers opt in or out under
+**Help & support → Priority alerts** in an HTTPS browser with Push and service
+worker support; device/OS browser behavior varies. No secrets or device IDs
+appear in push payloads. Push endpoints are restricted to supported Google,
+Mozilla and Apple services; redirects are forbidden. The user must be signed in
+when registering or removing a subscription. Web Push is not native Android
+FCM; WebView/iOS availability must be tested on each target device.
+
+The push outbox shares the fleet store, so it is lost with ephemeral SQLite.
+It only sends while the server is awake and configured; with a durable store it
+retries later. Admin sees queued counts, not proof of delivery. A crash between
+sending and recording success can produce a duplicate. This has automated tests
+with synthetic subscriptions and encrypted messages, not real-device delivery.

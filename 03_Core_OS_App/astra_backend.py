@@ -2961,6 +2961,22 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(asset)
             return
+        if path == '/astra-push-sw.js':
+            import os
+            try:
+                with open(os.path.join(os.path.dirname(__file__), 'astra-push-sw.js'), 'rb') as f:
+                    asset = f.read()
+            except OSError:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Length', str(len(asset)))
+            self.end_headers()
+            self.wfile.write(asset)
+            return
         # -- Super Admin Portal page: a plain static page, not linked from anywhere a
         # consumer or staff user would find it. All of its actual admin API calls are
         # gated by the admin secret/session logic in MODULE 7C above -- this route only
@@ -4121,6 +4137,9 @@ def _initialize_server(stop=None):
                          kwargs={'on_error': lambda kind: print(
                              f"[OTA reports] Storage unavailable ({kind}); will retry.", flush=True)},
                          daemon=True).start()
+    if stop is not None and not stop.is_set():
+        from push_notifications import scheduler as push_scheduler
+        threading.Thread(target=push_scheduler, args=(FLEET, stop), daemon=True).start()
     if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
         threading.Thread(target=_workflow_loop, daemon=True).start()
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()

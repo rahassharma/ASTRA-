@@ -1802,6 +1802,11 @@
             <p>Requests are reviewed by support. Sending a ticket never removes an account or device.</p>
             <button class="btn primary">Submit ticket</button>
           </form>
+          <h3>Priority alerts</h3>
+          <p>Enable push on this device to receive generic update alerts, even when ASTRA is closed. Open ASTRA and sign in to read the details. Availability depends on your browser and notification settings.</p>
+          <button type="button" class="btn secondary" id="pushEnable">Enable push alerts</button>
+          <button type="button" class="btn secondary" id="pushDisable">Disable push alerts on this device</button>
+          <p role="status" id="pushStatus"></p>
           <h3>My tickets</h3>
           <p role="status" id="memberNotice"></p><div class="list" id="memberInbox"></div>
           <h3>My enrolled devices</h3><p>Last Wi-Fi reports, not a local Bluetooth connection.</p><div class="list" id="memberDevices"></div>
@@ -4923,6 +4928,47 @@ const crops = {
       if (!state.loggedIn || token !== state.integrations.supabaseAccessToken) throw Error('Account changed.');
       return result;
     }
+    function pushSubscriptionData(subscription) {
+      const data = subscription.toJSON();
+      return {endpoint: data.endpoint, keys: {p256dh: data.keys.p256dh, auth: data.keys.auth}};
+    }
+    function decodePushKey(value) {
+      const data = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4));
+      return Uint8Array.from(data, c => c.charCodeAt(0));
+    }
+    el('pushEnable').addEventListener('click', async () => {
+      const status = el('pushStatus');
+      try {
+        if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window))
+          throw Error('Push is unavailable in this browser. Use a supported browser over HTTPS.');
+        const {public_key} = await memberCall('push_config');
+        const registration = await navigator.serviceWorker.register('/astra-push-sw.js', {scope:'/'});
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') throw Error('Notification permission was not granted.');
+        let subscription = await registration.pushManager.getSubscription();
+        if (subscription && subscription.options.applicationServerKey) {
+          const existing = new Uint8Array(subscription.options.applicationServerKey), expected = decodePushKey(public_key);
+          if (existing.length !== expected.length || existing.some((v,i) => v !== expected[i]))
+            throw Error('Push configuration changed. Disable alerts on this device, then enable them again.');
+        }
+        if (!subscription) subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:decodePushKey(public_key)});
+        await memberCall('push_subscribe', {subscription:pushSubscriptionData(subscription)});
+        status.textContent = 'Priority push alerts enabled for this account on this device.';
+      } catch (error) { status.textContent = error.message || 'Could not enable push alerts.'; }
+    });
+    el('pushDisable').addEventListener('click', async () => {
+      const status = el('pushStatus');
+      try {
+        if (!('serviceWorker' in navigator)) throw Error('Push is unavailable in this browser.');
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        const subscription = registration && await registration.pushManager.getSubscription();
+        if (subscription) {
+          await memberCall('push_unsubscribe', {subscription:pushSubscriptionData(subscription)});
+          await subscription.unsubscribe();
+        }
+        status.textContent = 'Priority push alerts disabled on this device.';
+      } catch (error) { status.textContent = error.message || 'Could not disable push alerts.'; }
+    });
     function memberButton(parent, label, run) {
       const button = document.createElement('button');
       button.className = 'btn secondary';

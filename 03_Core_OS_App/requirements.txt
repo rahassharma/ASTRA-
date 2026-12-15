@@ -11,3 +11,4 @@ reportlab>=4.2,<5
 
 # Optional PostgreSQL fleet image driver; configured only via server environment.
 psycopg[binary]>=3.2,<4
+pywebpush>=2,<3
