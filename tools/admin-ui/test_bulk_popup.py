@@ -83,7 +83,8 @@ class BulkPopupBrowserTest(unittest.TestCase):
                 if(data.action==='build_start_batch')return {jobs:data.devices.map((d,i)=>{let job=String(i+1).padStart(32,'0');jobDevices[job]=d.device;return {job,device:d.device}})};
                 if(data.action==='build_status')return {status:'ready',device:jobDevices[data.job] || 'good',target:'3.0.5',digest:'a'.repeat(64)};
                 if(data.action==='build_stage')return {digest:'a'.repeat(64)};
-                if(data.action==='build_list')return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)}]};
+                if(data.action==='build_list')return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)},{job:'b'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Build failed'}]};
+                if(data.action==='build_discard')return {discarded:true};
                 throw Error('Unexpected action '+data.action);
               };
               popup.querySelector=s=>document.querySelector('#container '+s);
@@ -97,6 +98,15 @@ class BulkPopupBrowserTest(unittest.TestCase):
             self.assertEqual(len(page.evaluate("calls[0].devices")),2)
             page.wait_for_timeout(100)
             self.assertEqual(page.locator('input[name=confirm]').count(),1)
+            page.evaluate("recoverDurableBuilds(fixture)")
+            page.locator('.recover-select').wait_for()
+            page.locator('.recover-discard').nth(1).click()
+            page.locator('#fleet-form [type=submit]').click()
+            self.assertIn('Type DISCARD',page.locator('#fleet-form .error').inner_text())
+            self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_discard').length"),0)
+            page.locator('input[name=confirm]').fill('DISCARD')
+            page.locator('#fleet-form [type=submit]').click()
+            page.wait_for_function("calls.some(c=>c.action==='build_discard' && c.job==='b'.repeat(32))")
             page.evaluate("recoverDurableBuilds(fixture)")
             page.locator('.recover-select').wait_for()
             page.locator('.recover-select').check()

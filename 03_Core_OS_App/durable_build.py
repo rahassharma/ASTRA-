@@ -107,9 +107,10 @@ class Queue:
     def discard(self,job):
         with self.transaction() as db:
             # Fences running workers. An already staged image is never deleted.
-            db.execute('''UPDATE astra_private.uno_build_jobs SET state='discarded',image=NULL,nonce=NULL,
+            changed=db.execute('''UPDATE astra_private.uno_build_jobs SET state='discarded',image=NULL,nonce=NULL,
                        lease_id=NULL,lease_until=NULL,updated_at=now()
-                       WHERE id=%s AND state IN ('queued','building','ready','failed')''',(job,))
+                       WHERE id=%s AND state IN ('queued','building','ready','failed')''',(job,)).rowcount
+        return {'discarded':changed==1}
     def claim(self, source, ca):
         lease=secrets.token_hex(16)
         with self.transaction() as db:

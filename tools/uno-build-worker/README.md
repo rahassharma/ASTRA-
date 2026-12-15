@@ -102,7 +102,12 @@ OTA/flash retention; do not use an unverified build on a field device.
    after a lease timeout; a killed worker's job may be retried after 20 minutes,
    up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL
    until signed/staged or discarded; staging removes its encrypted bytes. The
-   queue contains no plaintext device token, Wi-Fi settings or header.
+   queue contains no plaintext device token, Wi-Fi settings or header. Admin may
+   explicitly discard queued, running, ready or failed builds in Recover builds.
+   Discard fences a running worker's result and removes any encrypted ready image;
+   it does not terminate an already running compiler immediately or cancel an OTA
+   that was already staged. There is no automatic expiry or secure-erasure
+   guarantee for database storage/backups: plan retention and protect backups.
 5. Back up the vault key securely: losing or changing it makes the encrypted
    credentials and pending build images unreadable. Database access and backups
    remain sensitive. Rotate keys only with a verified migration procedure.

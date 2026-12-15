@@ -751,10 +751,10 @@ async function recoverDurableBuilds(fleet) {
     if(!loading.isConnected || !popup.open)return;
     if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
     const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
-    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td></tr>`).join('');
+    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td><button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button></td></tr>`).join('');
     popup.close();
     fleetForm('Recover builds',`<p>Completed images remain encrypted until signed and staged. Select ready builds for one version; this does not install them.</p>
-      <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No pending builds.</td></tr>'}</tbody></table></div>
+      <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No pending builds.</td></tr>'}</tbody></table></div>
       <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
       <p id="recover-state" role="status"></p>`, 'Sign and stage selected',async params=>{
         const form=$('#fleet-form'),ids=[...form.querySelectorAll('.recover-select:checked')].map(box=>box.value);
@@ -776,7 +776,20 @@ async function recoverDurableBuilds(fleet) {
         }
         return {bulkStaged:true,devices:selected.map(j=>byId.get(j.device)),target:selected[0].target};
       });
-    $('#fleet-form').closest('dialog')?.classList.add('bulk-update-popup');
+    const form=$('#fleet-form');
+    form.closest('dialog')?.classList.add('bulk-update-popup');
+    form.querySelectorAll('.recover-discard').forEach(button=>button.addEventListener('click',()=>{
+      const job=result.jobs.find(j=>j.job===button.dataset.job);
+      if(!job)return;
+      fleetForm('Discard build',`<p>Discard build for <strong>${esc(job.device)}</strong>, version ${esc(job.target)}?</p>
+        <p>A queued job will not start; an active job’s result will be rejected. A ready encrypted image will be removed. This does not cancel an OTA already staged or installed.</p>
+        <label>Type DISCARD to confirm<input name="confirm" autocomplete="off"></label>`, 'Discard build',async params=>{
+        if(params.confirm!=='DISCARD')throw Error('Type DISCARD to confirm.');
+        const outcome=await fleetCall('build_discard',{job:job.job});
+        if(outcome.discarded!==true)throw Error('The build was already staged or discarded. Refresh recovery before retrying.');
+        return {};
+      },true);
+    }));
   } catch(error) {if(loading.isConnected)loading.textContent=error.message || 'Could not load builds.';}
 }
 

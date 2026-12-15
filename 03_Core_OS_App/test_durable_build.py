@@ -116,6 +116,17 @@ class DurableQueueTests(unittest.TestCase):
         with patch.dict(os.environ,{'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode()}):
             with self.assertRaisesRegex(ValueError,'cannot be decrypted'):self.q.stage(Fleet(),job,'aa'*64)
         self.assertEqual(self.q.status(job)['status'],'ready')
+    def test_discard_reports_races_and_clears_encrypted_image(self):
+        job=self.enqueue();claim=self.q.claim(self.source,self.ca)
+        self.assertTrue(self.q.finish(claim,b'synthetic private image'))
+        self.assertEqual(self.q.discard(job),{'discarded':True})
+        self.assertEqual(self.q.discard(job),{'discarded':False})
+        with self.connect(URL) as db:
+            self.assertEqual(db.execute('SELECT state,image,nonce FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone(),('discarded',None,None))
+        job=self.enqueue();claim=self.q.claim(self.source,self.ca)
+        self.assertEqual(self.q.discard(job),{'discarded':True})
+        self.assertFalse(self.q.finish(claim,b'late image'))
+
     def test_worker_rechecks_revision_and_does_not_expose_credentials(self):
         job=self.enqueue()
         class Fleet:
