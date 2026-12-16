@@ -29,12 +29,12 @@ class WorkerPreflightTests(unittest.TestCase):
     def test_checks_both_databases_without_writes(self):
         queue=Connection();fleet=Connection()
         worker.check_databases(Queue(queue),'private-url',lambda _:fleet)
-        self.assertEqual(len(queue.queries),2)
+        self.assertEqual(len(queue.queries),3)
         self.assertEqual(len(fleet.queries),1)
-        self.assertTrue(all(q.startswith('SELECT ') for q in queue.queries+fleet.queries))
+        self.assertTrue(all(q.split()[0]=='SELECT' for q in queue.queries+fleet.queries))
 
     def test_empty_or_unavailable_storage_fails_closed_without_details(self):
-        for queue,fleet in ((Connection(),Connection(None)),(Connection(fail=True),Connection()),(Connection(),Connection(fail=True))):
+        for queue,fleet in ((Connection(),Connection(None)),(Connection(fail=True),Connection()),(Connection(),Connection(fail=True)),(Connection(row=(False,)),Connection())):
             with self.subTest(queue=queue,fleet=fleet):
                 with self.assertRaises(SystemExit) as error:
                     worker.check_databases(Queue(queue),'private-url',lambda _:fleet)

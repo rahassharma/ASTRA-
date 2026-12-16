@@ -25,13 +25,22 @@ from postgres_fleet import open_postgres
 def check_databases(queue, fleet_url, connect_fleet=open_postgres):
     """Fail before advertising readiness if either private store is unreadable.
 
-    This performs no writes and does not prove vault contents, write privileges,
+    This performs no writes and does not prove RLS policies, vault contents,
     worker throughput, or compatibility with every enrolled device.
     """
     try:
         with queue.connect() as db:
             db.execute('SELECT id FROM astra_private.uno_build_jobs WHERE false')
             db.execute('SELECT id FROM astra_private.uno_build_workers WHERE false')
+            privileges=db.execute("""SELECT
+                has_schema_privilege(current_user,'astra_private','USAGE') AND
+                has_table_privilege(current_user,'astra_private.uno_build_jobs','SELECT') AND
+                has_table_privilege(current_user,'astra_private.uno_build_jobs','UPDATE') AND
+                has_table_privilege(current_user,'astra_private.uno_build_workers','SELECT') AND
+                has_table_privilege(current_user,'astra_private.uno_build_workers','INSERT') AND
+                has_table_privilege(current_user,'astra_private.uno_build_workers','UPDATE')""").fetchone()
+            if not privileges or not privileges[0]:
+                raise ValueError('Insufficient queue privileges.')
         with connect_fleet(fleet_url) as db:
             row=db.execute('SELECT octet_length(image) FROM astra_private.fleet_image WHERE singleton=true').fetchone()
             if not row or not row[0]:
