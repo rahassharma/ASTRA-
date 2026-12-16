@@ -747,19 +747,21 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
 
 // Resume signing completed durable jobs after a browser disconnect. The worker
 // never holds the private signing key and this does not authorize installation.
-async function recoverDurableBuilds(fleet) {
+async function recoverDurableBuilds(fleet,cursor=null) {
   if(preview || fleet.managed_builder_mode!=='durable')
     return openPanel('Recover builds','<p>Durable worker mode is not configured.</p>');
   openPanel('Recover builds','<p role="status">Loading build jobs…</p>');
   const loading=popup.querySelector('p');
   try {
-    const result=await fleetCall('build_list');
+    const result=await fleetCall('build_list',cursor ? {cursor} : {});
     if(!loading.isConnected || !popup.open)return;
     if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
     const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
     const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td><button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button></td></tr>`).join('');
     popup.close();
     fleetForm('Recover builds',`<p>Completed images remain encrypted until signed and staged. Select ready builds for one version; this does not install them.</p>
+      <p>Showing up to 200 jobs, newest first. Refresh to see newly queued builds.</p>
+      <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear selection</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
       <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No pending builds.</td></tr>'}</tbody></table></div>
       <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
       <p id="recover-state" role="status"></p>`, 'Sign and stage selected',async params=>{
@@ -784,6 +786,11 @@ async function recoverDurableBuilds(fleet) {
       });
     const form=$('#fleet-form');
     form.closest('dialog')?.classList.add('bulk-update-popup');
+    form.querySelector('#recover-select-all').onclick=()=>form.querySelectorAll('.recover-select').forEach(box=>box.checked=true);
+    form.querySelector('#recover-clear').onclick=()=>form.querySelectorAll('.recover-select').forEach(box=>box.checked=false);
+    form.querySelector('#recover-refresh').onclick=()=>recoverDurableBuilds(fleet);
+    const next=form.querySelector('#recover-next');
+    if(next)next.onclick=()=>recoverDurableBuilds(fleet,result.next_cursor);
     form.querySelectorAll('.recover-discard').forEach(button=>button.addEventListener('click',()=>{
       const job=result.jobs.find(j=>j.job===button.dataset.job);
       if(!job)return;

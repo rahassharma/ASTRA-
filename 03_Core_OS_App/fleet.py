@@ -738,7 +738,7 @@ class Fleet:
             if action == "build_list":
                 if not hasattr(MANAGED_BUILDS, 'list'):
                     raise ValueError("Build recovery requires the durable worker mode.")
-                return MANAGED_BUILDS.list()
+                return MANAGED_BUILDS.list(p.get("cursor"))
             if action == "build_preview":
                 return MANAGED_BUILDS.preview(self, p.get("devices"), text(p,"target",32), p.get("source_digest"))
             if action == "build_start":

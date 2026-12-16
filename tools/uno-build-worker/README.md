@@ -110,6 +110,8 @@ OTA/flash retention; do not use an unverified build on a field device.
 4. Admin submits all approved devices as one atomic durable queue batch. Up to
    four completed jobs are signed/staged concurrently while the browser is open;
    after closing it, return to **Updates → Recover builds** to sign ready jobs.
+   Recovery lists 200 jobs per page, with a stable cursor for older jobs; use
+   Refresh newest to include jobs queued while paging. Selection is per page.
    More workers can claim different jobs concurrently. They fence stale results
    after a lease timeout; a killed worker's job may be retried after 20 minutes,
    up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL

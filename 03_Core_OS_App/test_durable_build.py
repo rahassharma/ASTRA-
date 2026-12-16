@@ -42,7 +42,7 @@ class DurableQueueTests(unittest.TestCase):
         image=b'synthetic BIN with private test credential'
         self.assertTrue(self.q.finish(claim,image))
         self.assertEqual(durable.Queue(self.connect).status(job)['status'],'ready')
-        listed=durable.Queue(self.connect).recent()
+        listed=durable.Queue(self.connect).recent()['jobs']
         self.assertEqual((listed[0]['job'],listed[0]['status']),(job,'ready'))
         self.assertNotIn('private test credential',str(listed))
         with self.connect(URL) as db:
@@ -79,10 +79,10 @@ class DurableQueueTests(unittest.TestCase):
     def test_batch_enqueue_is_atomic_and_recoverable(self):
         entries=[dict(device='node'+str(i),revision=1,ping_host=None,ca_fingerprint=self.ca) for i in range(5)]
         jobs=self.q.enqueue_batch('3.0.5',self.source,entries)
-        self.assertEqual(len(jobs),5);self.assertEqual(len(self.q.recent()),5)
+        self.assertEqual(len(jobs),5);self.assertEqual(len(self.q.recent()['jobs']),5)
         bad=entries+[dict(device='invalid space',revision=1,ping_host=None,ca_fingerprint=self.ca)]
         with self.assertRaises(sqlite3.OperationalError):self.q.enqueue_batch('3.0.5',self.source,bad)
-        self.assertEqual(len(self.q.recent()),5)
+        self.assertEqual(len(self.q.recent()['jobs']),5)
 
     def test_batch_review_rechecks_before_all_or_nothing_enqueue(self):
         from contextlib import contextmanager
@@ -99,13 +99,30 @@ class DurableQueueTests(unittest.TestCase):
         entry=dict(device='node',revision=1,ping_host=None,ca_fingerprint=self.ca)
         with self.assertRaisesRegex(ValueError,'distinct'):
             manager.start_batch(fleet,'3.0.5',source,[entry,entry])
-        self.assertEqual(self.q.recent(),[])
+        self.assertEqual(self.q.recent()['jobs'],[])
         with self.assertRaisesRegex(ValueError,'changed'):
             manager.start_batch(fleet,'3.0.5',source,[dict(entry,revision=999)])
-        self.assertEqual(self.q.recent(),[])
+        self.assertEqual(self.q.recent()['jobs'],[])
         result=manager.start_batch(fleet,'3.0.5',source,[entry])
         self.assertEqual(result['jobs'][0]['device'],'node')
-        self.assertEqual(len(self.q.recent()),1)
+        self.assertEqual(len(self.q.recent()['jobs']),1)
+
+    def test_recovery_pagination_is_stable_for_equal_timestamps_and_concurrent_deletes(self):
+        entries=[dict(device='node'+str(i),revision=1,ping_host=None,ca_fingerprint=self.ca) for i in range(215)]
+        jobs=self.q.enqueue_batch('3.0.5',self.source,entries)
+        with self.connect(URL) as db:
+            db.execute("UPDATE astra_private.uno_build_jobs SET created_at='2026-01-01 00:00:00+00'")
+        first=self.q.recent()
+        self.assertEqual(len(first['jobs']),200);self.assertIsNotNone(first['next_cursor'])
+        ids={j['job'] for j in first['jobs']}
+        self.q.discard(first['jobs'][0]['job'])
+        second=self.q.recent(first['next_cursor'])
+        self.assertEqual(len(second['jobs']),15);self.assertIsNone(second['next_cursor'])
+        self.assertFalse(ids.intersection(j['job'] for j in second['jobs']))
+        self.assertEqual(ids | {j['job'] for j in second['jobs']},{j['job'] for j in jobs})
+        for invalid in ({'created':'invalid','job':'a'*32},{'created':'2026-02-30T00:00:00.000000Z','job':'a'*32},
+                        {'created':'2026-01-01T00:00:00.000000Z','job':'x'*32},'bad'):
+            with self.assertRaisesRegex(ValueError,'cursor'):self.q.recent(invalid)
 
     def test_wrong_key_cancel_and_worker_liveness(self):
         self.assertFalse(self.q.online(self.source,self.ca));self.q.heartbeat('worker',self.source,self.ca)

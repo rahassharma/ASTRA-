@@ -5,6 +5,7 @@ identity are read from the fleet vault by the worker immediately before build.
 A signer still has to approve a digest from the authenticated Admin browser;
 this module does not grant installation or hold an OTA signing private key.
 """
+import datetime
 import hashlib
 import hmac
 import os
@@ -95,15 +96,35 @@ class Queue:
         status='building' if row[0] in ('queued','building') else row[0]
         return {k:v for k,v in zip(('status','device','target','revision','digest','size','error'),
                                     (status,*row[1:])) if v is not None}
-    def recent(self):
+    def recent(self, cursor=None):
+        """List pending builds with a stable creation-time/id keyset cursor.
+
+        Concurrent staging/discards cannot make older rows disappear from later
+        pages. New jobs before the cursor appear on refresh, not in later pages.
+        """
+        where=''
+        params=[]
+        if cursor is not None:
+            if (not isinstance(cursor,dict) or set(cursor)!={'created','job'} or
+                not isinstance(cursor['created'],str) or not isinstance(cursor['job'],str) or
+                not re.fullmatch(r'[a-f0-9]{32}',cursor['job']) or
+                not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z',cursor['created'])):
+                raise ValueError('Invalid build recovery cursor.')
+            try:datetime.datetime.strptime(cursor['created'],'%Y-%m-%dT%H:%M:%S.%fZ')
+            except ValueError:raise ValueError('Invalid build recovery cursor.') from None
+            where=' AND (created_at,id)<(%s::timestamptz,%s)'
+            params=[cursor['created'],cursor['job']]
         with self.transaction() as db:
             rows=db.execute("""SELECT id,device,target,state,revision,digest,size,error,
-                           CAST(EXTRACT(EPOCH FROM created_at) AS bigint)
+                           CAST(EXTRACT(EPOCH FROM created_at) AS bigint),
+                           to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                            FROM astra_private.uno_build_jobs
-                           WHERE state IN ('queued','building','ready','failed')
-                           ORDER BY created_at DESC LIMIT 2000""").fetchall()
+                           WHERE state IN ('queued','building','ready','failed')"""+where+
+                           ' ORDER BY created_at DESC,id DESC LIMIT 201',params).fetchall()
         keys=('job','device','target','status','revision','digest','size','error','created')
-        return [dict(zip(keys,row)) for row in rows]
+        visible=rows[:200]
+        next_cursor={'created':visible[-1][9],'job':visible[-1][0]} if len(rows)>200 else None
+        return {'jobs':[dict(zip(keys,row[:9])) for row in visible], 'next_cursor':next_cursor}
     def discard(self,job):
         with self.transaction() as db:
             # Fences running workers. An already staged image is never deleted.
@@ -235,7 +256,7 @@ class DurableBuilds:
         # rechecks credentials again before compiling each job.
         return {'jobs':self.queue.enqueue_batch(target,self.base.bundle_digest(),clean)}
     def status(self,job):return self.queue.status(job)
-    def list(self):return {'jobs':self.queue.recent()}
+    def list(self,cursor=None):return self.queue.recent(cursor)
     def discard(self,job):return self.queue.discard(job)
     def stage(self,fleet,job,signature):return self.queue.stage(fleet,job,signature,self._pins())
 

@@ -83,7 +83,10 @@ class BulkPopupBrowserTest(unittest.TestCase):
                 if(data.action==='build_start_batch')return {jobs:data.devices.map((d,i)=>{let job=String(i+1).padStart(32,'0');jobDevices[job]=d.device;return {job,device:d.device}})};
                 if(data.action==='build_status')return {status:'ready',device:window.wrongDevice?'wrong':(jobDevices[data.job] || 'good'),target:'3.0.5',digest:'a'.repeat(64)};
                 if(data.action==='build_stage')return {digest:'a'.repeat(64)};
-                if(data.action==='build_list')return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)},{job:'b'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Build failed'}]};
+                if(data.action==='build_list'){
+                  if(window.showPages && data.cursor)return {jobs:[{job:'c'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Older build'}]};
+                  return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)},{job:'b'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Build failed'}],next_cursor:window.showPages?{created:'2026-01-01T00:00:00.000000Z',job:'a'.repeat(32)}:null};
+                }
                 if(data.action==='build_discard')return {discarded:true};
                 throw Error('Unexpected action '+data.action);
               };
@@ -109,11 +112,25 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.wait_for_function("calls.some(c=>c.action==='build_discard' && c.job==='b'.repeat(32))")
             page.evaluate("recoverDurableBuilds(fixture)")
             page.locator('.recover-select').wait_for()
-            page.locator('.recover-select').check()
+            page.locator('#recover-select-all').click()
+            self.assertEqual(page.locator('.recover-select:checked').count(),1)
+            page.locator('#recover-clear').click()
+            self.assertEqual(page.locator('.recover-select:checked').count(),0)
+            page.locator('#recover-select-all').click()
             page.locator('#fleet-form [type=submit]').click()
             page.wait_for_function("calls.filter(c=>c.action==='build_stage').length===3",timeout=5000)
             page.wait_for_timeout(100)
             self.assertEqual(page.locator('input[name=confirm]').count(),1)
+
+            # Stable recovery pages expose jobs beyond the first page.
+            page.evaluate("window.showPages=true;recoverDurableBuilds(fixture)")
+            page.locator('#recover-next').wait_for()
+            page.locator('#recover-next').click()
+            page.wait_for_function("document.querySelector('#fleet-form')?.textContent.includes('Older build')")
+            self.assertTrue(page.evaluate("calls.some(c=>c.action==='build_list' && c.cursor?.job==='a'.repeat(32))"))
+            page.locator('#recover-refresh').click()
+            page.locator('#recover-next').wait_for()
+            page.evaluate('window.showPages=false')
 
             # Never sign or stage a result for a different device.
             page.evaluate("""() => {
