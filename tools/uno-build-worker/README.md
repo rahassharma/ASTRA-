@@ -66,8 +66,15 @@ host, encrypted swap, patched kernel and restricted daemon access are strongly
 recommended. This container mode uses a local Docker daemon; the independently hosted durable
 queue mode below is separate and must be configured explicitly. Render
 Free generally cannot be assumed to provide Docker. Browser signing and separate
-`INSTALL` remain required. The image must be built again after an approved sketch
-change; the source digest is checked in both backend and container. No hardware
+`INSTALL` remain required. The image must be built again after an approved sketch or support-header
+change. The uploaded `.ino` digest is checked separately, and the durable worker
+pins a bundle hash over the fixed `.ino`, `wifi_ble.h`, and `wifi_store.h` files;
+the actual container verifies both before compiling. The worker image and compiler
+libraries are still separately trusted and must be reviewed/pinned. This bundle
+protocol is incompatible with earlier worker images: rebuild and restart all
+workers together. Jobs queued or ready under the old single-file pin cannot be
+claimed/staged by the new protocol; inspect and explicitly discard/rebuild them.
+Never assume an old job was installed or automatically cancelled. No hardware
 safety claim follows from compilation.
 
 ## Durable worker mode (independently hosted)
@@ -105,7 +112,11 @@ OTA/flash retention; do not use an unverified build on a field device.
    after a lease timeout; a killed worker's job may be retried after 20 minutes,
    up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL
    until signed/staged or discarded; staging removes its encrypted bytes. The
-   queue contains no plaintext device token, Wi-Fi settings or header. Admin may
+   queue contains no plaintext device token, Wi-Fi settings or header. New
+   managed images also record their approved OTA CA fingerprint and connection
+   host. Changes are checked at staging, queueing, offer and ticket download;
+   stale jobs fail closed. Older staged images lack those new runtime pins and
+   require separate operator review. Admin may
    explicitly discard queued, running, ready or failed builds in Recover builds.
    Discard fences a running worker's result and removes any encrypted ready image;
    it does not terminate an already running compiler immediately or cancel an OTA

@@ -140,23 +140,25 @@ class Queue:
                      error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
                      AND lease_until > now()''',
                      (state,nonce,encrypted,digest,size,error,job['id'],job['lease'])).rowcount==1
-    def stage(self, fleet, job, signature):
+    def stage(self, fleet, job, signature, pins):
         if not isinstance(signature,str) or not re.fullmatch('[a-fA-F0-9]{128}',signature):
             raise ValueError('Invalid release signature.')
         # One holder at a time; a lost connection rolls back. Fleet upload still
         # validates the signature and checks the latest credential revision.
         with self.transaction() as db:
-            row=db.execute('''SELECT device,target,revision,nonce,image,digest FROM astra_private.uno_build_jobs
+            row=db.execute('''SELECT device,target,revision,nonce,image,digest,source_digest,ca_fingerprint,ping_host FROM astra_private.uno_build_jobs
                                WHERE id=%s AND state='ready' FOR UPDATE''',(job,)).fetchone()
             if not row:raise ValueError('Build unavailable or not ready.')
-            device,target,revision,nonce,ciphertext,digest=row
+            device,target,revision,nonce,ciphertext,digest,source,ca,ping_host=row
+            if not hmac.compare_digest(source,pins[0]) or not hmac.compare_digest(ca,pins[1]):
+                raise ValueError('Approved sketch or OTA certificate changed. Build again.')
             try:
                 image=AESGCM(_key()).decrypt(bytes(nonce),bytes(ciphertext),_aad(job,device,target))
             except Exception:
                 raise ValueError('Build image cannot be decrypted.') from None
             if not hmac.compare_digest(hashlib.sha256(image).hexdigest(),digest):
                 raise ValueError('Build image integrity check failed.')
-            result=fleet.upload(device,target,image,bytes.fromhex(signature),expected_revision=revision)
+            result=fleet.upload(device,target,image,bytes.fromhex(signature),expected_revision=revision,expected_ping_host=ping_host,expected_ca=ca)
             db.execute("UPDATE astra_private.uno_build_jobs SET state='staged',image=NULL,nonce=NULL,updated_at=now() WHERE id=%s",(job,))
             return result
 
@@ -172,7 +174,7 @@ class DurableBuilds:
         pem=os.getenv('ASTRA_OTA_CA_PEM','')
         try: cert=x509.load_pem_x509_certificate(pem.encode('ascii'))
         except (ValueError,UnicodeError): raise ValueError('The configured OTA certificate is invalid.') from None
-        return self.source_digest(), cert.fingerprint(hashes.SHA256()).hex()
+        return self.base.bundle_digest(), cert.fingerprint(hashes.SHA256()).hex()
     def configured(self):
         if os.getenv('ASTRA_MANAGED_BUILDER')!='1' or not os.getenv('ASTRA_FLEET_POSTGRES_URL') or not os.getenv('ASTRA_BUILD_DATABASE_URL'):
             return False
@@ -206,7 +208,7 @@ class DurableBuilds:
             if (type(approved_revision) is not int or config['revision']!=approved_revision or
                 config['ping_host']!=approved_host or not isinstance(approved_ca,str) or not hmac.compare_digest(ca,approved_ca)):
                 raise ValueError('The reviewed settings changed. Review the header again.')
-            return {'job':self.queue.enqueue(device,target,source,approved_revision,approved_host,ca)}
+            return {'job':self.queue.enqueue(device,target,self.base.bundle_digest(),approved_revision,approved_host,ca)}
         finally:config.clear()
     def start_batch(self,fleet,target,source,entries):
         _,ca=self.validate_request(target,source)
@@ -231,11 +233,11 @@ class DurableBuilds:
                 finally:config.clear()
         # One database transaction: no partial batch if enqueue fails. The worker
         # rechecks credentials again before compiling each job.
-        return {'jobs':self.queue.enqueue_batch(target,source,clean)}
+        return {'jobs':self.queue.enqueue_batch(target,self.base.bundle_digest(),clean)}
     def status(self,job):return self.queue.status(job)
     def list(self):return {'jobs':self.queue.recent()}
     def discard(self,job):return self.queue.discard(job)
-    def stage(self,fleet,job,signature):return self.queue.stage(fleet,job,signature)
+    def stage(self,fleet,job,signature):return self.queue.stage(fleet,job,signature,self._pins())
 
 
 def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
@@ -246,8 +248,10 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         config=fleet.managed_build_config(job['device'],job['target'])
         if config['revision']!=job['revision'] or config['ping_host']!=job['ping_host']:
             raise ValueError('Reviewed credentials changed.')
+        import managed_build
+        sketch_digest=managed_build.ManagedBuilds().source_digest()
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
-                    version=job['target'],ca_pem=ca_pem,source_sha256=job['source_digest'],
+                    version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=job['source_digest'],
                     ping_host=config['ping_host'],timeout=900)
         queue.finish(job,package(raw))
     except Exception:

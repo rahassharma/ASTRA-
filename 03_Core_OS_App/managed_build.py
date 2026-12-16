@@ -43,6 +43,17 @@ class ManagedBuilds:
     def source_digest(self):
         if not _worker: raise ValueError('Managed builder source is unavailable.')
         return hashlib.sha256(_worker.SKETCH.read_bytes()).hexdigest()
+    def bundle_digest(self):
+        if not _worker: raise ValueError('Managed builder source is unavailable.')
+        return _worker.bundle_digest()
+    def stage_pins(self):
+        """Current approval pins without requiring a worker to be online."""
+        ca_pem=os.getenv('ASTRA_OTA_CA_PEM','')
+        try:
+            cert=x509.load_pem_x509_certificate(ca_pem.encode('ascii'))
+        except (ValueError,UnicodeEncodeError):
+            raise ValueError('The configured OTA certificate is invalid.') from None
+        return self.bundle_digest(),cert.fingerprint(hashes.SHA256()).hex()
     def validate_request(self, target, source_digest):
         if not self.configured():raise ValueError('Experimental build worker is not configured.')
         version(target)
@@ -86,17 +97,19 @@ class ManagedBuilds:
             not secrets.compare_digest(ca_fingerprint,approved_ca)):
             config.clear()
             raise ValueError('The reviewed settings changed. Review the header again.')
+        bundle_digest=self.bundle_digest()
         with self.lock:
             now=time.time()
             self.jobs={k:v for k,v in self.jobs.items() if now-v['created']<1800 or v['status']=='building'}
             if any(v['status'] in ('building','ready','staging') for v in self.jobs.values()):
                 raise ValueError('Builder is busy; finish or discard the current build first.')
             job=secrets.token_hex(16)
-            self.jobs[job]=dict(status='building',device=device,target=target,created=now,revision=config['revision'])
+            self.jobs[job]=dict(status='building',device=device,target=target,created=now,revision=config['revision'],
+                                ping_host=config['ping_host'],source_digest=bundle_digest,ca_fingerprint=ca_fingerprint)
         def run():
             try:
                 raw=self.selected_builder()(device=device,token=config['token'],ssid=config['ssid'],password=config['password'],
-                               version=target,ca_pem=ca_pem,source_sha256=source_digest,
+                               version=target,ca_pem=ca_pem,source_sha256=source_digest,bundle_sha256=bundle_digest,
                                ping_host=config['ping_host'],timeout=900)
                 image=package(raw)
                 with self.lock:
@@ -128,10 +141,14 @@ class ManagedBuilds:
             entry=self.jobs.get(job)
             if not entry or entry['status']!='ready' or time.time()-entry['created']>=1800:
                 raise ValueError('Build expired or not ready.')
+            source,ca=self.stage_pins()
+            if not secrets.compare_digest(source,entry['source_digest']) or not secrets.compare_digest(ca,entry['ca_fingerprint']):
+                raise ValueError('Approved sketch or OTA certificate changed. Build again.')
             entry['status']='staging'
             device,target,image,revision=entry['device'],entry['target'],entry['image'],entry['revision']
+            ping_host=entry['ping_host']
         try:
-            result=fleet.upload(device,target,image,bytes.fromhex(signature),expected_revision=revision)
+            result=fleet.upload(device,target,image,bytes.fromhex(signature),expected_revision=revision,expected_ping_host=ping_host,expected_ca=ca)
         except Exception:
             with self.lock:
                 if job in self.jobs:self.jobs[job]['status']='ready'

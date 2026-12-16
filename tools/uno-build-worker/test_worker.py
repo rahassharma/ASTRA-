@@ -28,6 +28,7 @@ class WorkerTests(unittest.TestCase):
                 .sign(key, hashes.SHA256()))
         cls.ca = cert.public_bytes(serialization.Encoding.PEM).decode()
         cls.approved = hashlib.sha256(worker.SKETCH.read_bytes()).hexdigest()
+        cls.bundle = worker.bundle_digest()
 
     def values(self):
         return dict(device='board_1', token='a'*43, ssid='Farm "WiFi"',
@@ -72,23 +73,36 @@ image[32:64]=hashlib.sha256(header).digest()
             cli.chmod(0o700)
             args=self.values()
             with patch.dict(os.environ, {'SUPABASE_SERVICE_ROLE_KEY':'example-private-key', 'ASTRA_CREDENTIAL_VAULT_KEY':'example-vault-key'}):
-                one=worker.build_one(**args,source_sha256=self.approved,arduino_cli=str(cli))
+                one=worker.build_one(**args,source_sha256=self.approved,bundle_sha256=self.bundle,arduino_cli=str(cli))
             args.update(device='board_2',token='b'*43)
-            two=worker.build_one(**args,source_sha256=self.approved,arduino_cli=str(cli))
+            two=worker.build_one(**args,source_sha256=self.approved,bundle_sha256=self.bundle,arduino_cli=str(cli))
             self.assertNotEqual(one,two)
             self.assertEqual(len(log.read_text().splitlines()),2)
             for path in log.read_text().splitlines(): self.assertFalse(Path(path).exists())
             with self.assertRaisesRegex(ValueError,'digest'):
-                worker.build_one(**args,source_sha256='0'*64,arduino_cli=str(cli))
+                worker.build_one(**args,source_sha256='0'*64,bundle_sha256=self.bundle,arduino_cli=str(cli))
+
+    def test_bundle_digest_includes_all_fixed_headers_and_rejects_tampering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for name in worker.SOURCE_FILES:
+                (root/name).write_bytes((worker.SKETCH.parent/name).read_bytes())
+            with patch.object(worker,'SKETCH',root/worker.SKETCH.name):
+                before=worker.bundle_digest()
+                self.assertEqual(before,self.bundle)
+                (root/'wifi_ble.h').write_bytes(b'changed synthetic header')
+                self.assertNotEqual(worker.bundle_digest(),before)
+                with self.assertRaisesRegex(ValueError,'bundle'):
+                    worker.build_one(**self.values(),source_sha256=self.approved,bundle_sha256=before,arduino_cli='not-run')
 
     def test_failure_and_timeout_do_not_return_compiler_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             cli=Path(tmp)/'fail';cli.write_text('#!/bin/sh\necho secret-compiler-output >&2\nexit 1\n');cli.chmod(0o700)
             with self.assertRaises(RuntimeError) as error:
-                worker.build_one(**self.values(),source_sha256=self.approved,arduino_cli=str(cli))
+                worker.build_one(**self.values(),source_sha256=self.approved,bundle_sha256=self.bundle,arduino_cli=str(cli))
             self.assertNotIn('secret-compiler-output',str(error.exception))
             cli.write_text('#!/bin/sh\nsleep 10\n')
             with self.assertRaisesRegex(RuntimeError,'timed out'):
-                worker.build_one(**self.values(),source_sha256=self.approved,arduino_cli=str(cli),timeout=1)
+                worker.build_one(**self.values(),source_sha256=self.approved,bundle_sha256=self.bundle,arduino_cli=str(cli),timeout=1)
 
 if __name__ == '__main__': unittest.main()

@@ -5,7 +5,7 @@ import sys
 from worker import build_one
 
 MAX_REQUEST = 16384
-FIELDS = {'device','token','ssid','password','version','ca_pem','source_sha256','ping_host','timeout'}
+FIELDS = {'device','token','ssid','password','version','ca_pem','source_sha256','bundle_sha256','ping_host','timeout'}
 
 
 def main():

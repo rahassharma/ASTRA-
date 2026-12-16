@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'03_Core_OS_App'))
 import container_build
+import managed_build
 
 key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
 name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'test.invalid')])
@@ -18,7 +19,7 @@ cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(
       .sign(key,hashes.SHA256())).public_bytes(serialization.Encoding.PEM).decode()
 sketch=Path(__file__).resolve().parents[2]/'03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino'
 args=dict(device='CI-ISOLATED',token='z'*43,ssid='test-only',password='test-password',
-    version='9.8.7',ca_pem=cert,source_sha256=hashlib.sha256(sketch.read_bytes()).hexdigest(),ping_host=None,timeout=900)
+    version='9.8.7',ca_pem=cert,source_sha256=hashlib.sha256(sketch.read_bytes()).hexdigest(),bundle_sha256=managed_build.ManagedBuilds().bundle_digest(),ping_host=None,timeout=900)
 try:
     image=container_build.build_one(**args)
 except RuntimeError:

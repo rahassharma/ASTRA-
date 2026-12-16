@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-') as tmp:
     images=[]
     for device,device_token,ping_host in [('CI-01',token,None),('CI-02','y'*43,'test.invalid')]:
         image=worker.build_one(device=device,token=device_token,ssid='test-wifi',password='test-only',
-                               version='9.8.7',ca_pem=cert,source_sha256=source,timeout=900,ping_host=ping_host)
+                               version='9.8.7',ca_pem=cert,source_sha256=source,bundle_sha256=worker.bundle_digest(),timeout=900,ping_host=ping_host)
         assert device.encode() in image and device_token.encode() in image and b'9.8.7' in image
         images.append(image)
     assert images[0] != images[1]

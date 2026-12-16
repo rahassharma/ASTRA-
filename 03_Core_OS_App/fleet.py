@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS ota_build_bindings(
  device TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL,revision INTEGER NOT NULL,
  PRIMARY KEY(device,target,digest));
 CREATE TABLE IF NOT EXISTS ota_build_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id),revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ota_build_runtime_pins(
+ device TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL,ca_fingerprint TEXT NOT NULL,ping_host TEXT,
+ PRIMARY KEY(device,target,digest));
 CREATE TABLE IF NOT EXISTS ota_report_batches(
  batch TEXT PRIMARY KEY,target TEXT NOT NULL,created INTEGER NOT NULL,deadline INTEGER NOT NULL,report TEXT);
 CREATE TABLE IF NOT EXISTS ota_report_nodes(
@@ -241,6 +244,35 @@ def accept_late_ota_failure(db, device, p):
         "Device",
         p.get("ota_native"),
     )
+
+
+def current_ota_ca_fingerprint():
+    """Read the public OTA trust pin; invalid or missing configuration fails closed."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    try:
+        pem=os.getenv('ASTRA_OTA_CA_PEM','').encode('ascii')
+        return x509.load_pem_x509_certificate(pem).fingerprint(hashes.SHA256()).hex()
+    except (ValueError, UnicodeError):
+        return None
+
+
+def current_build_host(db, device, cloud):
+    firebase=bool(db.execute("SELECT 1 FROM firebase_links WHERE device=?",(device,)).fetchone())
+    host=cloud.host if firebase and cloud else None
+    return firebase, host
+
+
+def build_runtime_pins_match(db, device, target, digest, cloud):
+    """Guard new managed releases; legacy/manual releases have no runtime pin."""
+    pin=db.execute("SELECT ca_fingerprint,ping_host FROM ota_build_runtime_pins WHERE device=? AND target=? AND digest=?",
+                   (device,target,digest)).fetchone()
+    if not pin:
+        return True
+    ca=current_ota_ca_fingerprint()
+    firebase,host=current_build_host(db,device,cloud)
+    return bool(ca and secrets.compare_digest(ca,pin['ca_fingerprint']) and
+                (not firebase or host) and host==pin['ping_host'])
 
 
 def check_release_history(db, device, target, digest):
@@ -945,7 +977,7 @@ class Fleet:
                 raise ValueError("Unknown fleet operation.")
         return {}
 
-    def upload(self, device, target, image, signature, shared=False, expected_revision=None):
+    def upload(self, device, target, image, signature, shared=False, expected_revision=None, expected_ping_host=None, expected_ca=None):
         version(target)
         if len(target) > 32:
             raise ValueError("Version must be at most 32 characters.")
@@ -973,10 +1005,17 @@ class Fleet:
                 stored = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
                 if not stored or stored["revision"] != expected_revision:
                     raise ValueError("Wi-Fi settings changed during the build. Build again.")
+                firebase, current_host = current_build_host(db,device,self.cloud)
+                if (firebase and not current_host) or current_host != expected_ping_host:
+                    raise ValueError("Device connection host changed during the build. Build again.")
+                ca=current_ota_ca_fingerprint()
+                if not isinstance(expected_ca,str) or not ca or not secrets.compare_digest(ca,expected_ca):
+                    raise ValueError("OTA certificate changed during the build. Build again.")
             check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
             digest = stage_release(device, node["model"], target, image, signature)
             if expected_revision is not None:
                 db.execute("INSERT OR REPLACE INTO ota_build_bindings VALUES(?,?,?,?)",(device,target,digest,expected_revision))
+                db.execute("INSERT OR REPLACE INTO ota_build_runtime_pins VALUES(?,?,?,?,?)",(device,target,digest,expected_ca,expected_ping_host))
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
 
@@ -1161,6 +1200,8 @@ class Fleet:
                     current = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
                     if not current or current["revision"] != binding["revision"]:
                         raise ValueError(f"{device}: Wi-Fi settings changed since the build. Build again.")
+                if not build_runtime_pins_match(db,device,target,digest,self.cloud):
+                    raise ValueError(f"{device}: OTA certificate or device connection changed since the build. Build again.")
                 bind_queued_release(device, node["model"], target, digest)
             if kind == "Firmware" and target == node["firmware"]:
                 raise ValueError(f"{device} already reports that version.")
@@ -1215,6 +1256,12 @@ class Fleet:
             db.execute("DELETE FROM grants WHERE job=?",(job["id"],))
             db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,job["id"]))
             ota_diagnostic(db,job,"OTA_CREDENTIALS_CHANGED","Server")
+            audit(db,"OTA failed",job["device"],job["id"])
+            return {}
+        elif not build_runtime_pins_match(db,job["device"],job["target"],job["digest"],self.cloud):
+            db.execute("DELETE FROM grants WHERE job=?",(job["id"],))
+            db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,job["id"]))
+            ota_diagnostic(db,job,"OTA_BUILD_CONFIG_CHANGED","Server")
             audit(db,"OTA failed",job["device"],job["id"])
             return {}
         elif (db.execute("SELECT 1 FROM ota_shared_jobs WHERE job=?", (job["id"],)).fetchone()
@@ -1278,6 +1325,10 @@ class Fleet:
                                WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
                             (row["device"],row["id"])).fetchone():
                 failure = "OTA_CREDENTIALS_CHANGED"
+                db.execute("DELETE FROM grants WHERE job=?",(row["id"],))
+                db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,row["id"]))
+            elif not build_runtime_pins_match(db,row["device"],row["target"],row["digest"],self.cloud):
+                failure = "OTA_BUILD_CONFIG_CHANGED"
                 db.execute("DELETE FROM grants WHERE job=?",(row["id"],))
                 db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,row["id"]))
             else:

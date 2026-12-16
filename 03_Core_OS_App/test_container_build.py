@@ -34,7 +34,7 @@ sys.stdout.buffer.write(image)
         self.enterContext(patch.dict(os.environ, {'PATH':self.tmp+':'+os.environ.get('PATH',''),
                          'ASTRA_WORKER_IMAGE':'sha256:'+'a'*64}))
         self.args=dict(device='node',token='x'*43,ssid='test',password='private-wifi',version='3.0.5',
-                       ca_pem='synthetic',source_sha256='b'*64,ping_host=None,timeout=1)
+                       ca_pem='synthetic',source_sha256='b'*64,bundle_sha256='c'*64,ping_host=None,timeout=1)
     def test_restricted_invocation_and_no_secrets_in_arguments(self):
         self.assertEqual(len(container_build.build_one(**self.args)),256)
     def test_failure_invalid_binary_and_flood_fail_closed(self):

@@ -50,10 +50,10 @@ class DurableQueueTests(unittest.TestCase):
             self.assertNotIn(b'private test credential',bytes(ciphertext))
         seen={}
         class Fleet:
-            def upload(self,device,target,data,signature,expected_revision):
+            def upload(self,device,target,data,signature,expected_revision,expected_ping_host,expected_ca):
                 seen.update(device=device,target=target,data=data,revision=expected_revision,signature=signature)
                 return {'digest':'ok'}
-        self.assertEqual(self.q.stage(Fleet(),job,'ab'*64),{'digest':'ok'})
+        self.assertEqual(self.q.stage(Fleet(),job,'ab'*64,(self.source,self.ca)),{'digest':'ok'})
         self.assertEqual(seen['data'],image);self.assertEqual(seen['revision'],1)
         with self.assertRaises(ValueError):self.q.status(job)
         with self.connect(URL) as db:
@@ -91,7 +91,9 @@ class DurableQueueTests(unittest.TestCase):
             def managed_build_reader(self,target):
                 yield lambda device: {'revision':1,'ping_host':None}
         fleet=Fleet()
-        manager=durable.DurableBuilds(None,self.q)
+        class Base:
+            def bundle_digest(self):return 'a'*64
+        manager=durable.DurableBuilds(Base(),self.q)
         manager.validate_request=lambda target,source: (None,self.ca)
         source=self.source
         entry=dict(device='node',revision=1,ping_host=None,ca_fingerprint=self.ca)
@@ -114,8 +116,17 @@ class DurableQueueTests(unittest.TestCase):
         class Fleet:
             def upload(self,*args,**kw):raise AssertionError('must not upload')
         with patch.dict(os.environ,{'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode()}):
-            with self.assertRaisesRegex(ValueError,'cannot be decrypted'):self.q.stage(Fleet(),job,'aa'*64)
+            with self.assertRaisesRegex(ValueError,'cannot be decrypted'):self.q.stage(Fleet(),job,'aa'*64,(self.source,self.ca))
         self.assertEqual(self.q.status(job)['status'],'ready')
+    def test_staging_rejects_changed_approved_pins_without_losing_image(self):
+        job=self.enqueue();claim=self.q.claim(self.source,self.ca);self.assertTrue(self.q.finish(claim,b'test image'))
+        class Fleet:
+            def upload(self,*args,**kwargs):raise AssertionError('must not stage changed build')
+        for pins in (('c'*64,self.ca),(self.source,'d'*64)):
+            with self.assertRaisesRegex(ValueError,'changed'):
+                self.q.stage(Fleet(),job,'ab'*64,pins)
+            self.assertEqual(self.q.status(job)['status'],'ready')
+
     def test_discard_reports_races_and_clears_encrypted_image(self):
         job=self.enqueue();claim=self.q.claim(self.source,self.ca)
         self.assertTrue(self.q.finish(claim,b'synthetic private image'))

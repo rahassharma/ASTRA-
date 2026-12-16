@@ -21,6 +21,20 @@ ROOT = Path(__file__).resolve().parents[2]
 SKETCH = ROOT / '03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino'
 FQBN = 'arduino:renesas_uno:unor4wifi'
 MAX_IMAGE = 0x40000 - 0x4000
+SOURCE_FILES = (SKETCH.name, 'wifi_ble.h', 'wifi_store.h')
+
+
+def bundle_digest():
+    """Bind the entire fixed sketch bundle, not only its uploaded .ino."""
+    digest = hashlib.sha256(b'ASTRA-UNO-SOURCE-BUNDLE/1\0')
+    for name in SOURCE_FILES:
+        data = (SKETCH.parent / name).read_bytes()
+        encoded = name.encode('ascii')
+        digest.update(len(encoded).to_bytes(2, 'big'))
+        digest.update(encoded)
+        digest.update(len(data).to_bytes(8, 'big'))
+        digest.update(data)
+    return digest.hexdigest()
 
 
 def _c_string(value: str, maximum: int, *, empty=False) -> str:
@@ -69,7 +83,7 @@ def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
-def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
+def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, bundle_sha256,
               arduino_cli='arduino-cli', timeout=300, ping_host=None):
     """Build fixed trusted checked-in sketch in a private temporary directory.
 
@@ -81,6 +95,8 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256,
     source = SKETCH.read_bytes()
     if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
         raise ValueError('Approved sketch digest does not match the worker source.')
+    if not isinstance(bundle_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', bundle_sha256) or not hmac.compare_digest(bundle_digest(), bundle_sha256):
+        raise ValueError('Approved source bundle does not match the worker source.')
     if not 1 <= timeout <= 1800:
         raise ValueError('Invalid build timeout.')
     with tempfile.TemporaryDirectory(prefix='astra-build-') as tmp:

@@ -63,6 +63,30 @@ class ManagedBuildTests(unittest.TestCase):
         response=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
         image=self.fx.fleet.download(response['ticket']);self.assertEqual(hashlib.sha256(image).hexdigest(),status['digest'])
         self.assertFalse(inspect_shared_uno(image))
+    def test_changed_sketch_ca_or_connection_host_refuses_staging(self):
+        from types import SimpleNamespace
+        job=self.start();status=self.status(job);signature=self.signature(status['digest'])
+        stage={'action':'build_stage','job':job,'signature':signature}
+        with patch.object(self.manager,'bundle_digest',return_value='0'*64):
+            with self.assertRaisesRegex(ValueError,'sketch or OTA certificate changed'):
+                self.fx.fleet.admin(stage)
+        name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'another-test.invalid')])
+        signing=Ed25519PrivateKey.generate()
+        changed=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(signing.public_key()).serial_number(2)
+            .not_valid_before(datetime.datetime(2020,1,1)).not_valid_after(datetime.datetime(2030,1,1)).sign(signing,None)
+            .public_bytes(serialization.Encoding.PEM).decode())
+        with patch.dict(os.environ,{'ASTRA_OTA_CA_PEM':changed}):
+            with self.assertRaisesRegex(ValueError,'sketch or OTA certificate changed'):
+                self.fx.fleet.admin(stage)
+        with self.fx.fleet.connect() as db:db.execute("INSERT INTO firebase_links(device,seq) VALUES('node',0)")
+        self.fx.fleet.cloud=SimpleNamespace(host='changed.invalid')
+        with self.assertRaisesRegex(ValueError,'connection host changed'):
+            self.fx.fleet.admin(stage)
+        self.assertEqual(self.status(job)['status'],'ready')
+        self.fx.fleet.cloud=None
+        with self.fx.fleet.connect() as db:db.execute("DELETE FROM firebase_links WHERE device='node'")
+        self.assertEqual(self.fx.fleet.admin(stage)['digest'],status['digest'])
+
     def test_changed_settings_refuse_stage_and_queued_offer(self):
         job=self.start();status=self.status(job);self.update_wifi()
         with self.assertRaisesRegex(ValueError,'changed'):self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
@@ -73,6 +97,37 @@ class ManagedBuildTests(unittest.TestCase):
         self.fx.fleet.sync_wifi_credentials(self.token,{'device':'node','revision':3,'ssid':'third','password':'secret'})
         result=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
         self.assertEqual(result,{})
+    def test_changed_ota_ca_after_staging_refuses_queue(self):
+        job=self.start();status=self.status(job)
+        self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
+        params={'action':'update','kind':'OTA','devices':['node'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'}
+        with patch.dict(os.environ,{'ASTRA_OTA_CA_PEM':'invalid-test-ca'}):
+            with self.assertRaisesRegex(ValueError,'certificate or device connection changed'):
+                self.fx.fleet.admin(params)
+        self.assertEqual(self.fx.fleet.snapshot()['jobs'],[])
+        self.fx.fleet.admin(params)
+
+    def test_changed_ota_ca_after_queue_refuses_offer(self):
+        job=self.start();status=self.status(job)
+        self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
+        self.fx.fleet.admin({'action':'update','kind':'OTA','devices':['node'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
+        with patch.dict(os.environ,{'ASTRA_OTA_CA_PEM':'invalid-test-ca'}):
+            result=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
+        self.assertEqual(result,{})
+        row=self.fx.fleet.snapshot()['jobs'][0]
+        self.assertEqual((row['status'],row['ota_error']),('Failed','OTA_BUILD_CONFIG_CHANGED'))
+
+    def test_changed_ota_ca_invalidates_outstanding_ticket(self):
+        job=self.start();status=self.status(job)
+        self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
+        self.fx.fleet.admin({'action':'update','kind':'OTA','devices':['node'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
+        offer=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
+        with patch.dict(os.environ,{'ASTRA_OTA_CA_PEM':'invalid-test-ca'}):
+            with self.assertRaises(PermissionError):self.fx.fleet.download(offer['ticket'])
+        row=self.fx.fleet.snapshot()['jobs'][0]
+        self.assertEqual((row['status'],row['ota_error']),('Failed','OTA_BUILD_CONFIG_CHANGED'))
+        with self.assertRaises(PermissionError):self.fx.fleet.download(offer['ticket'])
+
     def test_changed_settings_refuse_queue(self):
         job=self.start();status=self.status(job)
         self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})

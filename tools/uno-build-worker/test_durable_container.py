@@ -64,8 +64,9 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     manager=durable_build.DurableBuilds(managed_build.ManagedBuilds(),queue)
     source,ca=manager._pins();queue.heartbeat('synthetic-worker',source,ca)
     assert manager.configured()
-    review=manager.preview(fleet,['SYNTHETIC-UNO'],'3.0.5',source)['devices'][0]
-    job=manager.start(fleet,'SYNTHETIC-UNO','3.0.5',source,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
+    sketch=manager.source_digest()
+    review=manager.preview(fleet,['SYNTHETIC-UNO'],'3.0.5',sketch)['devices'][0]
+    job=manager.start(fleet,'SYNTHETIC-UNO','3.0.5',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
     assert manager.status(job)['status']=='building'
     assert durable_build.run_one(queue,fleet,container_build.build_one,source,ca,cert)
     status=manager.status(job)

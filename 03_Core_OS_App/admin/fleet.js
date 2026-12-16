@@ -310,6 +310,8 @@ function otaDiagnostic(j) {
       "The board reported an install error. Inspect it locally with stable power and USB recovery available.",
     OTA_CREDENTIALS_CHANGED:
       "The Wi-Fi settings changed after the image was built. Build and authorize a new release with the current settings.",
+    OTA_BUILD_CONFIG_CHANGED:
+      "The OTA trust certificate or device connection changed after this image was built. Review the configuration and rebuild before another installation.",
     OTA_VERSION_MISMATCH:
       "The reported version does not match the target. Check the compiled ASTRA_FIRMWARE_VERSION and rebuild before retrying.",
     OTA_NOT_IDLE:
