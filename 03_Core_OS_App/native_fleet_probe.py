@@ -4,7 +4,7 @@ This deliberately does not wire Fleet to native storage. It is used to discover
 SQL and behavior gaps against a disposable PostgreSQL service. It provides no
 production concurrency, migration, privilege, retry, or error-handling contract.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import re
 from urllib.parse import urlsplit
 import psycopg
@@ -72,7 +72,7 @@ class Connection:
 @contextmanager
 def transaction(url,freeze_due,write=True):
     if urlsplit(url).hostname != 'localhost':raise ValueError('Local test database required.')
-    with psycopg.connect(url,sslmode='disable',connect_timeout=5) as pg:
+    with closing(psycopg.connect(url,sslmode='disable',connect_timeout=5)) as pg, pg:
         # Fail conflicting mutations rather than replaying an uncertain OTA.
         # Application-level retries and side effects remain unimplemented.
         pg.execute('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE')

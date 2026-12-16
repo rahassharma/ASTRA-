@@ -15,6 +15,21 @@ class Fleet:
         return {'revision':1,'ping_host':None,'ssid':'test-only','password':'test-only','token':'x'*43}
 
 class DurableProfileTests(unittest.TestCase):
+    def test_queue_closes_connection_even_if_commit_fails(self):
+        import psycopg
+        import sqlite3
+        class CommitFails:
+            closed=False
+            def __enter__(self):return self
+            def __exit__(self,*args):raise psycopg.OperationalError('private connection detail')
+            def close(self):self.closed=True
+        connection=CommitFails()
+        with patch.dict(os.environ,{'ASTRA_BUILD_DATABASE_URL':'unused'}):
+            queue=durable_build.Queue(connector=lambda url:connection)
+            with self.assertRaisesRegex(sqlite3.OperationalError,'commit unconfirmed'):
+                with queue.transaction():pass
+        self.assertTrue(connection.closed)
+
     def test_profile_rejects_unpinned_values_and_binds_image_and_source(self):
         profile=durable_build.source_profile_pin('a'*64,'sha256:'+'b'*64)
         self.assertNotEqual(profile,durable_build.source_profile_pin('c'*64,'sha256:'+'b'*64))

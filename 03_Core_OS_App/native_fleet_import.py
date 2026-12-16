@@ -3,6 +3,7 @@
 Not an application storage adapter or production migration. No network host
 except localhost is accepted. No existing target data is overwritten.
 """
+from contextlib import closing
 import sqlite3
 import hashlib
 import math
@@ -57,13 +58,13 @@ def import_test_backup(source, url):
     if result['foreign_key_errors']:
         raise ValueError('SQLite foreign key check failed.')
     path=Path(source).resolve(strict=True)
-    with sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True) as src:
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as src:
         available={r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         # Require a schema-matched source; missing tables must be upgraded on a
         # separate copy first rather than silently dropping any fleet state.
         if set(TABLES) != available - {'sqlite_sequence'}:
             raise ValueError('Source tables do not match the native schema.')
-        with psycopg.connect(url,sslmode='disable',connect_timeout=5) as pg:
+        with closing(psycopg.connect(url,sslmode='disable',connect_timeout=5)) as pg, pg:
             pg.execute('SET LOCAL search_path = astra_fleet_v1, pg_catalog')
             # Checking emptiness and importing must be one isolated operation;
             # a concurrent importer must wait and observe the committed rows.

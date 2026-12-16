@@ -13,7 +13,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import psycopg
 import time
 
@@ -67,7 +67,7 @@ class Queue:
     @contextmanager
     def transaction(self):
         try:
-            with self.connect() as db:
+            with closing(self.connect()) as db, db:
                 yield db
         except psycopg.Error:
             # A commit can be uncertain: never automatically replay a mutation.
