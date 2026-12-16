@@ -82,8 +82,9 @@ safety claim follows from compilation.
 
 This mode provides a native PostgreSQL queue with concurrent `SKIP LOCKED`
 claims, expiring fenced leases and encrypted build output. It does **not**
-provision a cloud host, replace the serialized fleet database, or provide a
-server-side signing key. The Admin browser must still sign each completed digest
+provision a cloud host or provide a server-side signing key. A separate native
+fleet-table adapter is available experimentally, but is not deployed or yet
+validated on the hosted services. The Admin browser must still sign each completed digest
 and separately confirm INSTALL. A deployment must first be security-reviewed
 and tested with synthetic identities, including crash/restart and actual board
 OTA/flash retention; do not use an unverified build on a field device.
@@ -97,7 +98,7 @@ OTA/flash retention; do not use an unverified build on a field device.
    `ASTRA_OTA_CA_PEM`, and `ASTRA_APPROVED_WORKER_IMAGE` (the reviewed local
    worker image ID, `sha256:...`), plus the existing signed-release storage and public key.
    An online compatible worker is required before it advertises build readiness.
-3. A separately hosted always-on Linux machine needs the same repository revision,
+3. A separately hosted Linux machine needs the same repository revision,
    PostgreSQL URLs, vault key, OTA CA and Firebase configuration (for Firebase
    devices). Install dependencies, build the network-isolated worker container
    described above and set both `ASTRA_WORKER_IMAGE` and
@@ -105,10 +106,15 @@ OTA/flash retention; do not use an unverified build on a field device.
    process must use the same approved ID. Queue claims bind both this image ID
    and the source bundle; a mismatched profile cannot claim or stage its jobs.
    Workers with DB access remain trusted; this is not remote attestation.
-   Start `python tools/uno-build-worker/run_durable_worker.py` under a supervisor.
-   Before advertising availability, the worker checks it can read both queue
-   tables, has the PostgreSQL privileges needed for queue claims/heartbeats,
-   and that the fleet image is initialized. This does not verify RLS policies,
+   Start `python tools/uno-build-worker/run_durable_worker.py`. It can be run
+   on demand in a Codespace, but a stopped or sleeping Codespace cannot build;
+   a continuously available service needs a suitable supervised host instead.
+   For the experimental native fleet, both worker and web process must also set
+   `ASTRA_EXPERIMENTAL_NATIVE_FLEET=1` and use the same initialized native fleet
+   database. Do not mix native and image-backed writers. Before advertising
+   availability, the worker checks it can read both queue tables, has the
+   PostgreSQL privileges needed for queue claims/heartbeats, and that the
+   selected fleet backend is initialized and readable. This does not verify RLS policies,
    key compatibility, runtime availability or device credentials.
    Do not put the Docker socket in the web app. Keep credentials in a secret
    manager and worker access restricted; Docker is not a VM isolation boundary.
