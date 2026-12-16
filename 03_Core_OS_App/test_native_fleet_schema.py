@@ -116,8 +116,8 @@ class NativeSchemaTests(unittest.TestCase):
         @contextmanager
         def connect(instance,write=True):
             with transaction(URL,freeze_due,write) as db:yield db
-        cases=('test_analytics','test_ticket_lifecycle','test_enrollment_isolation_and_revoke',
-               'test_atomic_bulk_and_ack','test_support_is_private')
+        cases=tuple(name for name in dir(FleetTests) if name.startswith('test_')
+                    and name != 'test_no_temporary_render_enrollment')
         for case in cases:
             with self.subTest(case=case):
                 with psycopg.connect(URL,sslmode='disable') as db:
