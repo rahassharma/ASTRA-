@@ -13,6 +13,8 @@ from fleet_migration_preflight import inspect_backup
 
 # Foreign-key parents precede their children. Explicit allowlist avoids importing
 # unexpected SQLite tables or interpolating user-controlled SQL identifiers.
+ROWID_TABLES = frozenset(('samples','jobs','advice','support','audit'))
+
 TABLES = ('farms','removed_farms','devices','wifi_credential_vault','wifi_store_required',
           'device_token_vault','core_sessions','firebase_links','core_backups','samples',
           'grants','jobs','ota_transfer','ota_shared_jobs','ota_release_registry',
@@ -45,15 +47,17 @@ def import_test_backup(source, url):
                 columns=[r[1] for r in src.execute('PRAGMA table_info("'+table+'")')]
                 target=[r[0] for r in pg.execute("""SELECT column_name FROM information_schema.columns
                     WHERE table_schema='astra_fleet_v1' AND table_name=%s ORDER BY ordinal_position""",(table,))]
+                if table in ROWID_TABLES:
+                    columns.append('rowid')
                 if columns != target:
                     raise ValueError('Source and target columns do not match.')
                 query=sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(sql.Identifier(table),
                     sql.SQL(',').join(map(sql.Identifier,columns)),sql.SQL(',').join(sql.Placeholder()*len(columns)))
-                cursor=src.execute('SELECT * FROM "'+table+'"')
+                cursor=src.execute('SELECT *'+(', rowid' if table in ROWID_TABLES else '')+' FROM "'+table+'"')
                 with pg.cursor() as writer:
                     while rows:=cursor.fetchmany(500):
                         writer.executemany(query,rows)
-            for table in ('ticket_events','ota_diagnostic_events'):
-                pg.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s,'seq'), COALESCE(MAX(seq),1), MAX(seq) IS NOT NULL) FROM {}")
-                           .format(sql.Identifier(table)),('astra_fleet_v1.'+table,))
+            for table,column in [(t,'rowid') for t in sorted(ROWID_TABLES)]+[(t,'seq') for t in ('ticket_events','ota_diagnostic_events')]:
+                pg.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s,%s), COALESCE(MAX({}),1), MAX({}) IS NOT NULL) FROM {}")
+                           .format(sql.Identifier(column),sql.Identifier(column),sql.Identifier(table)),('astra_fleet_v1.'+table,column))
     return result['counts']

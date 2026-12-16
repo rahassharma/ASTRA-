@@ -6,6 +6,7 @@ import threading
 import unittest
 import psycopg
 from fleet import SCHEMA
+from native_fleet_import import ROWID_TABLES
 
 URL=os.getenv('ASTRA_TEST_POSTGRES_URL')
 
@@ -35,6 +36,7 @@ class NativeSchemaTests(unittest.TestCase):
                     columns=[r[1] for r in sqlite.execute('PRAGMA table_info("'+name+'")')]
                     pgcolumns=[r[0] for r in pg.execute("""SELECT column_name FROM information_schema.columns
                         WHERE table_schema='astra_fleet_v1' AND table_name=%s ORDER BY ordinal_position""",(name,))]
+                    if name in ROWID_TABLES:columns.append('rowid')
                     self.assertEqual(columns,pgcolumns,name)
 
     def test_foreign_keys_identity_and_revocation_purge(self):
@@ -81,17 +83,19 @@ class NativeSchemaTests(unittest.TestCase):
                 db.executescript(SCHEMA)
                 db.execute("INSERT INTO farms(id,owner,name) VALUES('imported','owner','name')")
                 db.execute("INSERT INTO devices(id,farm,model,enrolled) VALUES('board','imported','UNO',1)")
-                db.execute("INSERT INTO support(id) VALUES('import-ticket')")
+                db.execute("INSERT INTO support(rowid,id) VALUES(37,'import-ticket')")
                 db.execute("INSERT INTO ticket_events(seq,ticket) VALUES(42,'import-ticket')")
             import_test_backup(path,URL)
             with psycopg.connect(URL,sslmode='disable') as db:
                 self.assertEqual(db.execute("SELECT id FROM astra_fleet_v1.devices WHERE id='board'").fetchone()[0],'board')
+                self.assertEqual(db.execute("SELECT rowid FROM astra_fleet_v1.support WHERE id='import-ticket'").fetchone()[0],37)
+                self.assertGreater(db.execute("INSERT INTO astra_fleet_v1.support(id) VALUES('later-ticket') RETURNING rowid").fetchone()[0],37)
                 seq=db.execute("INSERT INTO astra_fleet_v1.ticket_events(ticket) VALUES('import-ticket') RETURNING seq").fetchone()[0]
                 self.assertGreater(seq,42)
             with self.assertRaisesRegex(ValueError,'not empty'):import_test_backup(path,URL)
             with psycopg.connect(URL,sslmode='disable') as db:
                 db.execute("DELETE FROM astra_fleet_v1.ticket_events WHERE ticket='import-ticket'")
-                db.execute("DELETE FROM astra_fleet_v1.support WHERE id='import-ticket'")
+                db.execute("DELETE FROM astra_fleet_v1.support WHERE id IN ('import-ticket','later-ticket')")
                 db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='board'")
                 db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='imported'")
             with self.assertRaisesRegex(ValueError,'localhost'):import_test_backup(path,'postgresql://example.com/db')
