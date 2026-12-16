@@ -59,6 +59,8 @@ class Connection:
     def _sql(self,query):
         # SQLite's -1 means no limit; PostgreSQL spells that LIMIT ALL.
         query=re.sub(r'\bLIMIT\s+-1\b','LIMIT ALL',query,flags=re.I)
+        # SQLite's instr(haystack, needle) is PostgreSQL strpos(haystack, needle).
+        query=re.sub(r'\binstr\s*\(', 'strpos(', query, flags=re.I)
         if re.search(r'\b(?:PRAGMA|INSERT\s+OR|REPLACE\s+INTO)\b',query,re.I):
             raise ValueError('Unsupported SQL in native compatibility probe.')
         return sql_parameters(query)
