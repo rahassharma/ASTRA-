@@ -4,6 +4,9 @@ Not an application storage adapter or production migration. No network host
 except localhost is accepted. No existing target data is overwritten.
 """
 import sqlite3
+import hashlib
+import math
+import struct
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,6 +25,28 @@ TABLES = ('farms','removed_farms','devices','wifi_credential_vault','wifi_store_
           'ota_report_nodes','ota_report_notices','push_subscriptions','push_deliveries',
           'ota_diagnostics','ota_diagnostic_events','advice','support','ticket_meta',
           'ticket_events','audit')
+
+
+def row_fingerprint(rows):
+    """Order-independent, type-sensitive digest; never serialize values to logs."""
+    count=total=xor=0
+    mask=(1 << 256)-1
+    for row in rows:
+        h=hashlib.sha256()
+        for value in row:
+            if value is None: tag,data=b'n',b''
+            elif isinstance(value,int): tag,data=b'i',str(value).encode('ascii')
+            elif isinstance(value,float):
+                if not math.isfinite(value):raise ValueError('Non-finite value cannot be compared.')
+                # SQLite and PostgreSQL treat both zero signs as the same value.
+                tag,data=b'f',struct.pack('!d',0.0 if value == 0 else value)
+            elif isinstance(value,str): tag,data=b's',value.encode('utf-8')
+            elif isinstance(value,(bytes,bytearray,memoryview)): tag,data=b'b',bytes(value)
+            else: raise ValueError('Unsupported source or target value.')
+            h.update(tag);h.update(len(data).to_bytes(8,'big'));h.update(data)
+        number=int.from_bytes(h.digest(),'big')
+        count+=1;total=(total+number)&mask;xor^=number
+    return count,total,xor
 
 
 def import_test_backup(source, url):
@@ -57,6 +82,12 @@ def import_test_backup(source, url):
                 with pg.cursor() as writer:
                     while rows:=cursor.fetchmany(500):
                         writer.executemany(query,rows)
+                source_rows=src.execute('SELECT *'+(', rowid' if table in ROWID_TABLES else '')+' FROM "'+table+'"')
+                with pg.cursor(name='verify_'+table) as verify:
+                    verify.execute(sql.SQL('SELECT {} FROM {}').format(
+                        sql.SQL(',').join(map(sql.Identifier,columns)),sql.Identifier(table)))
+                    if row_fingerprint(source_rows) != row_fingerprint(verify):
+                        raise ValueError('Native import verification failed.')
             for table,column in [(t,'rowid') for t in sorted(ROWID_TABLES)]+[(t,'seq') for t in ('ticket_events','ota_diagnostic_events')]:
                 pg.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s,%s), COALESCE(MAX({}),1), MAX({}) IS NOT NULL) FROM {}")
                            .format(sql.Identifier(column),sql.Identifier(column),sql.Identifier(table)),('astra_fleet_v1.'+table,column))
