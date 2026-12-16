@@ -1411,16 +1411,19 @@ class Fleet:
                 self.cloud.recover_core(self, device, digest)
         # Retry only PostgreSQL-confirmed rollbacks, and only this transaction:
         # Firebase recovery above may contact another service and is not replayed.
-        for attempt in range(12):
+        for attempt in range(40):
             try:
                 return self._heartbeat_transaction(device, digest, p)
             except sqlite3.OperationalError as error:
                 if os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET") != "1":
                     raise
                 from native_fleet import SerializationConflict
-                if not isinstance(error, SerializationConflict) or attempt == 11:
+                if not isinstance(error, SerializationConflict) or attempt == 39:
                     raise
-                time.sleep(min(.1, .003 * (attempt + 1)) + secrets.randbelow(10) / 1000)
+                # Randomized exponential backoff avoids synchronized retries
+                # when many boards check in together on PostgreSQL SSI.
+                delay=min(.25, .008 * (2 ** min(attempt, 5)))
+                time.sleep(delay * (.5 + secrets.randbelow(1000) / 1000))
 
     def _heartbeat_transaction(self, device, digest, p):
         now = int(time.time())
