@@ -57,6 +57,12 @@ class Cursor:
 class Connection:
     def __init__(self,pg):self.pg=pg
     def _sql(self,query):
+        # Legacy Core session code still uses SQLite REPLACE. No production
+        # backend file is changed by this test-only compatibility probe.
+        if query.strip() == 'INSERT OR REPLACE INTO core_sessions VALUES(?,?,?,?,?,?)':
+            query=('INSERT INTO core_sessions VALUES(?,?,?,?,?,?) ON CONFLICT(owner) DO UPDATE SET '
+                   'id=excluded.id,days=excluded.days,started=excluded.started,'
+                   'collected=excluded.collected,samples=excluded.samples')
         # SQLite's -1 means no limit; PostgreSQL spells that LIMIT ALL.
         query=re.sub(r'\bLIMIT\s+-1\b','LIMIT ALL',query,flags=re.I)
         # SQLite's instr(haystack, needle) is PostgreSQL strpos(haystack, needle).
