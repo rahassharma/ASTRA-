@@ -59,6 +59,8 @@ signing=ed25519.Ed25519PrivateKey.generate()
 with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dict(os.environ,{
     'ASTRA_FLEET_POSTGRES_URL':url,'ASTRA_BUILD_DATABASE_URL':url,
     'ASTRA_EXPERIMENTAL_NATIVE_FLEET':'1' if native else '',
+    'ASTRA_MANAGED_AUTO_STAGE':'1' if native else '',
+    'ASTRA_OTA_SIGNING_SEED':signing.private_bytes_raw().hex() if native else '',
     'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode(),
     'ASTRA_MANAGED_BUILDER':'1','ASTRA_MANAGED_BUILDER_MODE':'durable','ASTRA_OTA_CA_PEM':cert,'ASTRA_OTA_DIR':tmp,
     'ASTRA_APPROVED_WORKER_IMAGE':os.environ['ASTRA_WORKER_IMAGE'],
@@ -94,7 +96,13 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
             assert 'changed' in str(error)
         else:raise AssertionError('Changed worker image was accepted for staging')
     assert manager.status(job)['status']=='ready'
-    staged=manager.stage(fleet,job,sig.hex());assert staged['digest']==status['digest']
+    if native:
+        with connect(url) as db:
+            db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
+        assert durable_build.auto_stage_one(queue,fleet,durable_build.load_auto_signer(),source,ca)
+        assert manager.status(job)['status']=='staged'
+    else:
+        staged=manager.stage(fleet,job,sig.hex());assert staged['digest']==status['digest']
     fleet.admin({'action':'update','kind':'OTA','devices':['SYNTHETIC-UNO'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
     offer=fleet.heartbeat(token,beat);image=fleet.download(offer['ticket'])
     assert hashlib.sha256(image).hexdigest()==status['digest']

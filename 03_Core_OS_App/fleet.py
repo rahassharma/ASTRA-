@@ -692,6 +692,7 @@ class Fleet:
                 wifi_sync_enabled=wifi_sync_enabled,
                 managed_builder=builder_enabled,
                 managed_builder_mode='durable' if os.getenv('ASTRA_MANAGED_BUILDER_MODE')=='durable' else 'local',
+                managed_auto_stage=(os.getenv('ASTRA_MANAGED_BUILDER_MODE')=='durable' and os.getenv('ASTRA_MANAGED_AUTO_STAGE')=='1'),
                 managed_source_digest=MANAGED_BUILDS.source_digest() if builder_enabled else None,
                 firebase=self.cloud.status if self.cloud else None,
                 ota_ready=not ota_error,

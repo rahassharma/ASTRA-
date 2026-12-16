@@ -84,6 +84,7 @@ class BulkPopupBrowserTest(unittest.TestCase):
                 if(data.action==='build_status')return {status:'ready',device:window.wrongDevice?'wrong':(jobDevices[data.job] || 'good'),target:'3.0.5',digest:'a'.repeat(64)};
                 if(data.action==='build_stage')return {digest:'a'.repeat(64)};
                 if(data.action==='build_list'){
+                  if(window.showStaged)return {jobs:[{job:'e'.repeat(32),device:'good',target:'3.0.5',status:'staged',digest:'a'.repeat(64)}]};
                   if(window.showPages && data.cursor)return {jobs:[{job:'c'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Older build'}]};
                   return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)},{job:'b'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Build failed'}],next_cursor:window.showPages?{created:'2026-01-01T00:00:00.000000Z',job:'a'.repeat(32)}:null};
                 }
@@ -142,6 +143,32 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.wait_for_function("document.querySelector('#fleet-form .error').textContent.includes('does not match')",timeout=8000)
             self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_stage').length"),0)
             page.evaluate('window.wrongDevice=false')
+
+            # Previously staged builds remain visible after a browser restart.
+            page.evaluate("window.showStaged=true;recoverDurableBuilds(fixture)")
+            page.locator('.recover-staged-select').wait_for()
+            page.locator('#recover-select-staged').click()
+            page.locator('#recover-review-staged').click()
+            self.assertEqual(page.locator('input[name=confirm]').count(),1)
+            page.evaluate('window.showStaged=false')
+
+            # A persistent worker signer stages without asking the browser for a key.
+            page.evaluate("""() => {
+              fixture.managed_auto_stage=true;window.calls=[];window.keyRequested=false;
+              AstraOta.getKey=async()=>{window.keyRequested=true;throw Error('Browser key must not be used')};
+              window.api=async(url,data)=>{calls.push(data);
+                if(data.action==='build_start_batch')return {jobs:data.devices.map(d=>({job:'d'.repeat(32),device:d.device}))};
+                if(data.action==='build_status')return {status:'staged',device:'good',target:'3.0.5',digest:'a'.repeat(64)};
+                throw Error('Unexpected action '+data.action);
+              };
+              reviewManagedHeaders({fleet:fixture,devices:fixture.devices.slice(0,1),pem:null,target:'3.0.5',hash:'x'.repeat(64),review:[{device:'good',ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)}]});
+            }""")
+            page.locator('#approve-all-headers').click()
+            page.locator('#fleet-form [type=submit]').click()
+            page.locator('input[name=confirm]').wait_for(timeout=8000)
+            self.assertFalse(page.evaluate('window.keyRequested'))
+            self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_stage').length"),0)
+            page.evaluate('fixture.managed_auto_stage=false')
 
             # Actual dialog layout at desktop, laptop and phone widths.
             page.add_style_tag(path=str(ROOT/'03_Core_OS_App/admin/tokens.css'))

@@ -18,7 +18,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'03_Core_OS_App'))
 from fleet import Fleet
 from firebase_fleet import configured_fleet
 from managed_build import ManagedBuilds
-from durable_build import DurableBuilds, Queue, serve, _key
+from durable_build import DurableBuilds, Queue, serve, _key, load_auto_signer
 from container_build import build_one
 from postgres_fleet import open_postgres
 
@@ -72,6 +72,10 @@ def main():
         raise SystemExit('The local worker image does not match the approved worker image.')
     _key()
     try:
+        auto_signer=load_auto_signer()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    try:
         subprocess.run(['docker','image','inspect',os.environ['ASTRA_WORKER_IMAGE']],
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                        timeout=15,check=True)
@@ -85,7 +89,7 @@ def main():
     stop=threading.Event()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stop.set())
     print('UNO build worker starting; no credentials or firmware are logged.',flush=True)
-    serve(queue,fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop)
+    serve(queue,fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop,auto_signer=auto_signer)
     print('UNO build worker stopped.',flush=True)
 
 if __name__=='__main__':main()

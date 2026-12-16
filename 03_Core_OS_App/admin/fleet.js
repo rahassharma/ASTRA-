@@ -561,13 +561,13 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   }).join("");
   fleetForm("Bulk firmware update", `
     <p>Select the approved UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
-    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.' : 'The current local builder requires this window to remain open.'}</p>
+    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? (fleet.managed_auto_stage ? 'Workers continue building, signing and staging while this window is closed. INSTALL remains separate.' : 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.') : 'The current local builder requires this window to remain open.'}</p>
     ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
     ${inputField("sketch","Select approved UNO sketch (.ino)",'type="file" accept=".ino"')}
     <button type="button" id="managed-prelim" class="button button--secondary">Create Prelim Header</button>
     <p>Creates masked previews using the latest fleet information. Select devices below first, or leave none selected to preview all eligible devices. This does not build or validate the sketch.</p>
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
-    <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
+    ${fleet.managed_auto_stage ? '<p>The configured worker signs and stages completed builds automatically; its persistent signing key stays on the worker.</p>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
     <p>The current builder accepts only the exact server-approved sketch. A standard compiled BIN cannot be safely given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
     <button type="button" id="managed-use-bins" class="button button--secondary">Use already-built device-specific BINs instead</button>
     <div class="line"><button type="button" id="managed-select-all" class="button button--secondary">Select all eligible</button><button type="button" id="managed-select-none" class="button button--secondary">Clear selection</button></div>
@@ -667,8 +667,9 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
       const form=$("#fleet-form"),status=$("#managed-state");
       if(invalid || [...form.querySelectorAll('.approve-header')].length!==devices.length ||
          [...form.querySelectorAll('.approve-header')].some(box=>!box.checked)) throw Error("Approve every valid device header and fix all errors first.");
-      status.textContent="Checking signing key…";
-      const key=pem && pem.size ? await AstraOta.importPem(pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
+      const autoStage=fleet.managed_builder_mode==='durable' && fleet.managed_auto_stage===true;
+      status.textContent=autoStage ? "Preparing automatic staging…" : "Checking signing key…";
+      const key=autoStage ? null : (pem && pem.size ? await AstraOta.importPem(pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id));
       let done=0,job=null;
       if (fleet.managed_builder_mode === 'durable') {
         // Keep signing in the Admin browser. Independent workers can compile up
@@ -697,10 +698,12 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
                 if (!form.isConnected || !popup.open) return;
                 current=await fleetCall("build_status",{job:id});
                 status.textContent=`${done}/${devices.length} staged · ${device.id}: ${current.status}`;
-              } while(current.status==="building");
-              if(current.status!=="ready") throw Error(current.error||"Build did not finish.");
+              } while(current.status==="building" || (autoStage && current.status==="ready" && !current.error));
+              if(current.status!=="ready" && current.status!=="staged") throw Error(current.error||"Build did not finish.");
               if(current.device!==device.id || current.target!==target || !/^[a-f0-9]{64}$/.test(current.digest || ''))
                 throw Error("Build result does not match the approved device and version.");
+              if(current.status==="staged") {done++;continue;}
+              if(autoStage) throw Error(current.error || "Automatic staging is pending. Use Recover builds.");
               const signed=await AstraOta.signDigest(key,device.id,device.model,target,current.digest);
               const result=await fleetCall("build_stage",{job:id,signature:AstraOta.hex(signed.signature)});
               if(result.digest!==current.digest) throw Error("Staged digest did not match the signed build.");
@@ -759,11 +762,11 @@ async function recoverDurableBuilds(fleet,cursor=null) {
     if(!loading.isConnected || !popup.open)return;
     if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
     const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
-    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td><button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button></td></tr>`).join('');
+    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ready ${esc(j.device)}">` : j.status==='staged' && byId.has(j.device) ? `<input type="checkbox" class="recover-staged-select" value="${esc(j.job)}" aria-label="Select staged ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td>${j.status==='staged' ? 'Staged' : `<button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button>`}</td></tr>`).join('');
     popup.close();
-    fleetForm('Recover builds',`<p>Completed images remain encrypted until signed and staged. Select ready builds for one version; this does not install them.</p>
+    fleetForm('Recover builds',`<p>Ready builds can be signed and staged. Select staged builds for one version to review a separate INSTALL; nothing is installed here.</p>
       <p>Showing up to 200 jobs, newest first. Refresh to see newly queued builds.</p>
-      <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear selection</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
+      <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear selection</button><button type="button" id="recover-select-staged" class="button button--secondary">Select staged on this page</button><button type="button" id="recover-review-staged" class="button button--secondary">Review staged for INSTALL</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
       <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No pending builds.</td></tr>'}</tbody></table></div>
       <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
       <p id="recover-state" role="status"></p>`, 'Sign and stage selected',async params=>{
@@ -789,7 +792,17 @@ async function recoverDurableBuilds(fleet,cursor=null) {
     const form=$('#fleet-form');
     form.closest('dialog')?.classList.add('bulk-update-popup');
     form.querySelector('#recover-select-all').onclick=()=>form.querySelectorAll('.recover-select').forEach(box=>box.checked=true);
-    form.querySelector('#recover-clear').onclick=()=>form.querySelectorAll('.recover-select').forEach(box=>box.checked=false);
+    form.querySelector('#recover-clear').onclick=()=>form.querySelectorAll('.recover-select,.recover-staged-select').forEach(box=>box.checked=false);
+    form.querySelector('#recover-select-staged').onclick=()=>form.querySelectorAll('.recover-staged-select').forEach(box=>box.checked=true);
+    form.querySelector('#recover-review-staged').onclick=()=>{
+      const ids=[...form.querySelectorAll('.recover-staged-select:checked')].map(box=>box.value);
+      const selected=ids.map(id=>result.jobs.find(j=>j.job===id));
+      if(!selected.length){form.querySelector('.error').textContent='Select at least one staged build.';return;}
+      if(new Set(selected.map(j=>j.target)).size!==1 || new Set(selected.map(j=>j.device)).size!==selected.length){
+        form.querySelector('.error').textContent='Select one version and only one build per device.';return;
+      }
+      popup.close();reviewBulkOTA({devices:selected.map(j=>byId.get(j.device)),target:selected[0].target});
+    };
     form.querySelector('#recover-refresh').onclick=()=>recoverDurableBuilds(fleet);
     const next=form.querySelector('#recover-next');
     if(next)next.onclick=()=>recoverDurableBuilds(fleet,result.next_cursor);

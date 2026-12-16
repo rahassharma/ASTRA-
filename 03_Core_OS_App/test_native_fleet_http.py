@@ -87,7 +87,6 @@ class NativeHTTPTests(unittest.TestCase):
         import durable_build, managed_build
         from fleet import Fleet
         from native_fleet_import import TABLES
-        from releases import signed_message
         from test_worker_preflight import worker
         connect=lambda _:psycopg.connect(URL,sslmode='disable',connect_timeout=5)
         with connect(URL) as db:
@@ -106,6 +105,7 @@ class NativeHTTPTests(unittest.TestCase):
             'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode(),
             'ASTRA_MANAGED_BUILDER':'1','ASTRA_MANAGED_BUILDER_MODE':'durable','ASTRA_OTA_CA_PEM':cert,
             'ASTRA_WORKER_IMAGE':image_id,'ASTRA_APPROVED_WORKER_IMAGE':image_id,
+            'ASTRA_MANAGED_AUTO_STAGE':'1','ASTRA_OTA_SIGNING_SEED':signing.private_bytes_raw().hex(),
             'ASTRA_OTA_DIR':tmp,'ASTRA_OTA_BUCKET':'','ASTRA_OTA_PUBLIC_KEY':signing.public_key().public_bytes_raw().hex()}):
             fleet=Fleet();fleet.member('alice',{'action':'sync','name':'Synthetic'})
             token=fleet.admin({'action':'enroll','device':'synthetic','farm':'workflow-alice'})['credential']
@@ -123,8 +123,10 @@ class NativeHTTPTests(unittest.TestCase):
                 return bytes(raw)
             self.assertTrue(durable_build.run_one(queue,fleet,build,source,ca,cert))
             status=manager.status(job);self.assertEqual(status['status'],'ready')
-            sig=signing.sign(signed_message('synthetic','UNO R4 WiFi','3.0.5',status['digest']))
-            self.assertEqual(manager.stage(fleet,job,sig.hex())['digest'],status['digest'])
+            with connect(URL) as db:
+                db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
+            self.assertTrue(durable_build.auto_stage_one(queue,fleet,durable_build.load_auto_signer(),source,ca))
+            self.assertEqual(manager.status(job)['status'],'staged')
             fleet.admin({'action':'update','kind':'OTA','devices':['synthetic'],'target':'3.0.5',
                          'digest':status['digest'],'confirm':'INSTALL'})
             offer=fleet.heartbeat(token,beat)

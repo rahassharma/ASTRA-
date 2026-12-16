@@ -55,9 +55,62 @@ class DurableQueueTests(unittest.TestCase):
                 return {'digest':'ok'}
         self.assertEqual(self.q.stage(Fleet(),job,'ab'*64,(self.source,self.ca)),{'digest':'ok'})
         self.assertEqual(seen['data'],image);self.assertEqual(seen['revision'],1)
-        with self.assertRaises(ValueError):self.q.status(job)
+        self.assertEqual(self.q.status(job)['status'],'staged')
+        self.assertEqual(self.q.recent()['jobs'][0]['status'],'staged')
         with self.connect(URL) as db:
             self.assertEqual(db.execute('SELECT state,image,nonce FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone(),('staged',None,None))
+    def test_automatic_staging_recovers_ready_jobs_and_retains_failed_images(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from releases import signed_message
+        key=Ed25519PrivateKey.generate();job=self.enqueue();claim=self.q.claim(self.source,self.ca)
+        image=b'synthetic test image';self.assertTrue(self.q.finish(claim,image))
+        with self.connect(URL) as db:
+            db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
+        class Fleet:
+            def __init__(self):self.fail=True;self.calls=0
+            def upload(self,device,target,data,signature,**kwargs):
+                key.public_key().verify(signature,signed_message(device,'UNO R4 WiFi',target,__import__('hashlib').sha256(data).hexdigest()))
+                self.calls+=1
+                if self.fail:raise ValueError('private test secret')
+                return {'digest':__import__('hashlib').sha256(data).hexdigest()}
+        fleet=Fleet()
+        self.assertTrue(durable.auto_stage_one(self.q,fleet,key,self.source,self.ca))
+        status=self.q.status(job);self.assertEqual(status['status'],'ready')
+        self.assertIn('deferred',status['error']);self.assertNotIn('secret',status['error'])
+        self.assertIsNone(self.q.auto_candidate(self.source,self.ca))
+        with self.connect(URL) as db:
+            db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
+        fleet.fail=False
+        self.assertTrue(durable.auto_stage_one(self.q,fleet,key,self.source,self.ca))
+        self.assertEqual(self.q.status(job)['status'],'staged')
+        with self.connect(URL) as db:
+            self.assertEqual(db.execute('SELECT image,nonce,error FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone(),(None,None,None))
+        self.assertFalse(durable.auto_stage_one(self.q,fleet,key,self.source,self.ca))
+
+    def test_two_automatic_signers_stage_a_ready_job_once(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key=Ed25519PrivateKey.generate();job=self.enqueue();claim=self.q.claim(self.source,self.ca)
+        self.assertTrue(self.q.finish(claim,b'synthetic'))
+        with self.connect(URL) as db:
+            db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
+        barrier=threading.Barrier(2);errors=[];staged=[]
+        class Fleet:
+            def upload(self,device,target,data,signature,**kwargs):
+                staged.append(device);return {'digest':'test'}
+        class ConcurrentQueue:
+            def auto_candidate(inner,source,ca):
+                candidate=self.q.auto_candidate(source,ca);barrier.wait(timeout=5);return candidate
+            def stage(inner,*args):return self.q.stage(*args)
+            def defer_auto_stage(inner,*args):return self.q.defer_auto_stage(*args)
+        def run():
+            try:durable.auto_stage_one(ConcurrentQueue(),Fleet(),key,self.source,self.ca)
+            except Exception as error:errors.append(error)
+        threads=[threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join(10)
+        self.assertFalse(errors);self.assertTrue(all(not t.is_alive() for t in threads))
+        self.assertEqual(staged,['node']);self.assertEqual(self.q.status(job)['status'],'staged')
+
     def test_concurrent_claims_are_unique_and_leases_are_fenced(self):
         jobs={self.enqueue(f'node{i}') for i in range(30)};claimed=[];errors=[];lock=threading.Lock()
         def worker():

@@ -44,12 +44,15 @@ def _key():
     return hmac.new(master, b'ASTRA-UNO-BUILD-IMAGE/1', hashlib.sha256).digest()
 
 
-def source_profile_pin(bundle, image):
+def source_profile_pin(bundle, image, auto_stage=False):
     """Bind queue claims to a reviewed source bundle and immutable worker image."""
     if (not isinstance(bundle,str) or not re.fullmatch(r'[a-f0-9]{64}',bundle) or
         not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image)):
         raise ValueError('Configure the reviewed immutable worker image and source bundle.')
-    return hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/1\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/1\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+    if auto_stage:
+        return hashlib.sha256(f'ASTRA-AUTO-STAGE/1\n{profile}\n'.encode('ascii')).hexdigest()
+    return profile
 
 
 def _aad(job, device, target):
@@ -105,7 +108,7 @@ class Queue:
         with self.transaction() as db:
             row=db.execute('''SELECT state,device,target,revision,digest,size,error
                 FROM astra_private.uno_build_jobs WHERE id=%s''',(job,)).fetchone()
-        if not row or row[0] in ('staged','discarded'):
+        if not row or row[0] == 'discarded':
             raise ValueError('Build unavailable or already finished.')
         status='building' if row[0] in ('queued','building') else row[0]
         return {k:v for k,v in zip(('status','device','target','revision','digest','size','error'),
@@ -133,7 +136,7 @@ class Queue:
                            CAST(EXTRACT(EPOCH FROM created_at) AS bigint),
                            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                            FROM astra_private.uno_build_jobs
-                           WHERE state IN ('queued','building','ready','failed')"""+where+
+                           WHERE state IN ('queued','building','ready','failed','staged')"""+where+
                            ' ORDER BY created_at DESC,id DESC LIMIT 201',params).fetchall()
         keys=('job','device','target','status','revision','digest','size','error','created')
         visible=rows[:200]
@@ -177,6 +180,19 @@ class Queue:
                      error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
                      AND lease_until > now()''',
                      (state,nonce,encrypted,digest,size,error,job['id'],job['lease'])).rowcount==1
+    def auto_candidate(self, source, ca):
+        with self.transaction() as db:
+            row=db.execute("""SELECT id,device,target,digest FROM astra_private.uno_build_jobs
+                WHERE state='ready' AND source_digest=%s AND ca_fingerprint=%s
+                AND updated_at < now()-interval '5 seconds' ORDER BY updated_at,id LIMIT 1""",(source,ca)).fetchone()
+        return dict(zip(('job','device','target','digest'),row)) if row else None
+
+    def defer_auto_stage(self, job):
+        with self.transaction() as db:
+            db.execute("""UPDATE astra_private.uno_build_jobs SET updated_at=now(),
+                error='Automatic staging deferred. Check worker configuration or use Recover builds.'
+                WHERE id=%s AND state='ready'""",(job,))
+
     def stage(self, fleet, job, signature, pins):
         if not isinstance(signature,str) or not re.fullmatch('[a-fA-F0-9]{128}',signature):
             raise ValueError('Invalid release signature.')
@@ -196,7 +212,7 @@ class Queue:
             if not hmac.compare_digest(hashlib.sha256(image).hexdigest(),digest):
                 raise ValueError('Build image integrity check failed.')
             result=fleet.upload(device,target,image,bytes.fromhex(signature),expected_revision=revision,expected_ping_host=ping_host,expected_ca=ca)
-            db.execute("UPDATE astra_private.uno_build_jobs SET state='staged',image=NULL,nonce=NULL,updated_at=now() WHERE id=%s",(job,))
+            db.execute("UPDATE astra_private.uno_build_jobs SET state='staged',image=NULL,nonce=NULL,error=NULL,updated_at=now() WHERE id=%s",(job,))
             return result
 
 
@@ -211,7 +227,8 @@ class DurableBuilds:
         pem=os.getenv('ASTRA_OTA_CA_PEM','')
         try: cert=x509.load_pem_x509_certificate(pem.encode('ascii'))
         except (ValueError,UnicodeError): raise ValueError('The configured OTA certificate is invalid.') from None
-        profile=source_profile_pin(self.base.bundle_digest(),os.getenv('ASTRA_APPROVED_WORKER_IMAGE'))
+        profile=source_profile_pin(self.base.bundle_digest(),os.getenv('ASTRA_APPROVED_WORKER_IMAGE'),
+                                   os.getenv('ASTRA_MANAGED_AUTO_STAGE')=='1')
         return profile, cert.fingerprint(hashes.SHA256()).hex()
     def configured(self):
         if os.getenv('ASTRA_MANAGED_BUILDER')!='1' or not os.getenv('ASTRA_FLEET_POSTGRES_URL') or not os.getenv('ASTRA_BUILD_DATABASE_URL'):
@@ -301,7 +318,7 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         bundle=manager.bundle_digest()
         image=os.getenv('ASTRA_WORKER_IMAGE')
         approved=os.getenv('ASTRA_APPROVED_WORKER_IMAGE')
-        if (image!=approved or not hmac.compare_digest(source_profile_pin(bundle,image),job['source_digest'])):
+        if (image!=approved or not hmac.compare_digest(source_profile_pin(bundle,image,os.getenv('ASTRA_MANAGED_AUTO_STAGE')=='1'),job['source_digest'])):
             raise ValueError('Approved worker profile changed.')
         error_code='build_failed'
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
@@ -316,7 +333,37 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
     return True
 
 
-def serve(queue, fleet, builder, source, ca_fingerprint, ca_pem, stop, poll_seconds=2):
+def load_auto_signer():
+    """Optional persistent signer; never log the seed or derive a new key."""
+    flag=os.getenv('ASTRA_MANAGED_AUTO_STAGE','')
+    if not flag:return None
+    if flag!='1':raise ValueError('Invalid automatic staging configuration.')
+    seed=os.getenv('ASTRA_OTA_SIGNING_SEED','')
+    public=os.getenv('ASTRA_OTA_PUBLIC_KEY','')
+    if not re.fullmatch(r'[a-fA-F0-9]{64}',seed) or not re.fullmatch(r'[a-fA-F0-9]{64}',public):
+        raise ValueError('Automatic staging requires the existing signing seed and public key.')
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key=Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed))
+    if not hmac.compare_digest(key.public_key().public_bytes_raw(),bytes.fromhex(public)):
+        raise ValueError('Automatic staging key does not match the configured OTA public key.')
+    return key
+
+
+def auto_stage_one(queue,fleet,key,source,ca):
+    candidate=queue.auto_candidate(source,ca)
+    if not candidate:return False
+    try:
+        from releases import signed_message
+        signature=key.sign(signed_message(candidate['device'],'UNO R4 WiFi',candidate['target'],candidate['digest']))
+        queue.stage(fleet,candidate['job'],signature.hex(),(source,ca))
+    except Exception:
+        # Persist no exception text: compiler, storage and credential errors may
+        # contain private values. Keep image encrypted for retry or recovery.
+        queue.defer_auto_stage(candidate['job'])
+    return True
+
+
+def serve(queue, fleet, builder, source, ca_fingerprint, ca_pem, stop, poll_seconds=2, auto_signer=None):
     worker=secrets.token_hex(16)
     def pulse():
         while not stop.is_set():
@@ -326,6 +373,8 @@ def serve(queue, fleet, builder, source, ca_fingerprint, ca_pem, stop, poll_seco
     threading.Thread(target=pulse,daemon=True,name='astra-build-heartbeat').start()
     while not stop.is_set():
         try:
+            if auto_signer is not None:
+                auto_stage_one(queue,fleet,auto_signer,source,ca_fingerprint)
             if not run_one(queue,fleet,builder,source,ca_fingerprint,ca_pem):stop.wait(poll_seconds)
         except Exception:
             # No sensitive output; retry transient database/storage failures.

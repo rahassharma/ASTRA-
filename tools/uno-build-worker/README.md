@@ -82,10 +82,10 @@ safety claim follows from compilation.
 
 This mode provides a native PostgreSQL queue with concurrent `SKIP LOCKED`
 claims, expiring fenced leases and encrypted build output. It does **not**
-provision a cloud host or provide a server-side signing key. A separate native
-fleet-table adapter is available experimentally, but is not deployed or yet
-validated on the hosted services. The Admin browser must still sign each completed digest
-and separately confirm INSTALL. A deployment must first be security-reviewed
+provision a cloud host or provide a server-side signing key by default. Optional worker-side automatic signing is
+described below. A separate native fleet-table adapter is available experimentally, but is not deployed or yet
+validated on the hosted services. Signing is performed either by the Admin
+browser or the optional configured worker; INSTALL remains a separate confirmation. A deployment must first be security-reviewed
 and tested with synthetic identities, including crash/restart and actual board
 OTA/flash retention; do not use an unverified build on a field device.
 
@@ -118,7 +118,22 @@ OTA/flash retention; do not use an unverified build on a field device.
    key compatibility, runtime availability or device credentials.
    Do not put the Docker socket in the web app. Keep credentials in a secret
    manager and worker access restricted; Docker is not a VM isolation boundary.
-4. Durable mode requires a committed fleet release-registry entry before an OTA
+4. Optional automatic signing/staging: set `ASTRA_MANAGED_AUTO_STAGE=1` on
+   **both** web and worker, and set worker-only `ASTRA_OTA_SIGNING_SEED` to the
+   32-byte Ed25519 seed of the **existing** OTA signing key encoded as 64 hex
+   characters. Set `ASTRA_OTA_PUBLIC_KEY` on the worker to the same public key
+   used by the web service and boards. The worker refuses to start if they do
+   not match. Do not generate a replacement key for installed boards: a new key
+   cannot sign firmware for boards trusting the old one. A non-extractable
+   browser key cannot be exported; its original private-key backup is needed.
+   Store the seed as a host secret, never in Git, chat, build images or logs.
+   This moves signing authority onto the worker; anyone controlling that worker
+   or seed can sign firmware. The worker signs and stages approved builds while
+   it runs, resumes ready jobs after restart, and defers failures for recovery.
+   Staging is **not INSTALL**. Both modes still require the separate typed
+   installation confirmation. Switching automatic mode changes the worker
+   profile, so finish or inspect and rebuild older pending jobs first.
+5. Durable mode requires a committed fleet release-registry entry before an OTA
    may be queued, offered or downloaded. This prevents an object left behind by
    an interrupted staging transaction from being treated as fully staged; a
    missing record invalidates an outstanding offer or ticket. Images staged before this
@@ -129,11 +144,14 @@ OTA/flash retention; do not use an unverified build on a field device.
    contains the correct device credentials, and it does not eliminate the need for
    a verified backup or operator review. `ASTRA_REQUIRE_RELEASE_REGISTRY=1` can
    also enable this check for the local mode; default local mode remains compatible.
-5. Admin submits all approved devices as one atomic durable queue batch. Up to
-   four completed jobs are signed/staged concurrently while the browser is open;
-   after closing it, return to **Updates → Recover builds** to sign ready jobs.
-   Recovery lists 200 jobs per page, with a stable cursor for older jobs; use
-   Refresh newest to include jobs queued while paging. Selection is per page.
+6. Admin submits all approved devices as one atomic durable queue batch. Up to
+   four completed jobs are signed/staged concurrently while the browser is open
+   in browser-signing mode. In automatic mode the worker signs and stages even
+   after the browser closes; a stopped worker resumes when restarted. Return to
+   **Updates → Recover builds** to inspect ready or staged jobs.
+   Recovery lists 200 pending or staged jobs per page, with a stable cursor for
+   older jobs; use Refresh newest to include jobs queued while paging. Selection
+   is per page; staged jobs can be selected for a separate INSTALL review.
    More workers can claim different jobs concurrently. They fence stale results
    after a lease timeout; a killed worker's job may be retried after 20 minutes,
    up to three attempts. A completed image stays AES-GCM encrypted in PostgreSQL
@@ -148,6 +166,6 @@ OTA/flash retention; do not use an unverified build on a field device.
    it does not terminate an already running compiler immediately or cancel an OTA
    that was already staged. There is no automatic expiry or secure-erasure
    guarantee for database storage/backups: plan retention and protect backups.
-6. Back up the vault key securely: losing or changing it makes the encrypted
+7. Back up the vault key securely: losing or changing it makes the encrypted
    credentials and pending build images unreadable. Database access and backups
    remain sensitive. Rotate keys only with a verified migration procedure.

@@ -37,6 +37,37 @@ class DurableProfileTests(unittest.TestCase):
         for bundle,image in (('bad','sha256:'+'b'*64),('a'*64,'latest'),('a'*64,None)):
             with self.assertRaises(ValueError):durable_build.source_profile_pin(bundle,image)
 
+    def test_automatic_signer_requires_the_existing_key(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key=Ed25519PrivateKey.generate();seed=key.private_bytes_raw().hex();public=key.public_key().public_bytes_raw().hex()
+        with patch.dict(os.environ,{'ASTRA_MANAGED_AUTO_STAGE':'1','ASTRA_OTA_SIGNING_SEED':seed,'ASTRA_OTA_PUBLIC_KEY':public}):
+            signer=durable_build.load_auto_signer()
+            self.assertEqual(signer.public_key().public_bytes_raw(),bytes.fromhex(public))
+        with patch.dict(os.environ,{'ASTRA_MANAGED_AUTO_STAGE':'1','ASTRA_OTA_SIGNING_SEED':seed,'ASTRA_OTA_PUBLIC_KEY':'0'*64}):
+            with self.assertRaisesRegex(ValueError,'does not match'):durable_build.load_auto_signer()
+        with patch.dict(os.environ,{'ASTRA_MANAGED_AUTO_STAGE':'1','ASTRA_OTA_SIGNING_SEED':'not a key','ASTRA_OTA_PUBLIC_KEY':public}):
+            with self.assertRaises(ValueError) as error:durable_build.load_auto_signer()
+            self.assertNotIn('not a key',str(error.exception))
+        base=durable_build.source_profile_pin('a'*64,'sha256:'+'b'*64)
+        self.assertNotEqual(base,durable_build.source_profile_pin('a'*64,'sha256:'+'b'*64,True))
+
+    def test_automatic_staging_defers_without_exposing_errors(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from releases import signed_message
+        key=Ed25519PrivateKey.generate()
+        class AutoQueue:
+            def __init__(self,fail=False):self.fail=fail;self.deferred=[];self.staged=[]
+            def auto_candidate(self,source,ca):return {'job':'1'*32,'device':'node','target':'3.0.5','digest':'a'*64}
+            def stage(self,fleet,job,signature,pins):
+                key.public_key().verify(bytes.fromhex(signature),signed_message('node','UNO R4 WiFi','3.0.5','a'*64))
+                if self.fail:raise ValueError('private test secret')
+                self.staged.append((job,pins))
+            def defer_auto_stage(self,job):self.deferred.append(job)
+        q=AutoQueue();self.assertTrue(durable_build.auto_stage_one(q,object(),key,'source','ca'))
+        self.assertEqual(q.staged,[('1'*32,('source','ca'))]);self.assertFalse(q.deferred)
+        q=AutoQueue(True);self.assertTrue(durable_build.auto_stage_one(q,object(),key,'source','ca'))
+        self.assertEqual(q.deferred,['1'*32]);self.assertNotIn('secret',repr(q.deferred))
+
     def test_worker_checks_profile_before_compiling(self):
         image='sha256:'+'b'*64
         manager=managed_build.ManagedBuilds()
