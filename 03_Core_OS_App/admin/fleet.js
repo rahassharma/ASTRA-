@@ -697,6 +697,8 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
                 status.textContent=`${done}/${devices.length} staged · ${device.id}: ${current.status}`;
               } while(current.status==="building");
               if(current.status!=="ready") throw Error(current.error||"Build did not finish.");
+              if(current.device!==device.id || current.target!==target || !/^[a-f0-9]{64}$/.test(current.digest || ''))
+                throw Error("Build result does not match the approved device and version.");
               const signed=await AstraOta.signDigest(key,device.id,device.model,target,current.digest);
               const result=await fleetCall("build_stage",{job:id,signature:AstraOta.hex(signed.signature)});
               if(result.digest!==current.digest) throw Error("Staged digest did not match the signed build.");
@@ -723,6 +725,8 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
             if(form.isConnected) status.textContent=`${device.id}: ${current.status} · ${done}/${devices.length} staged`;
           } while(current.status==="building");
           if(current.status!=="ready") {await fleetCall("build_discard",{job});job=null;throw Error(current.error||"Build did not finish.");}
+          if(current.device!==device.id || current.target!==target || !/^[a-f0-9]{64}$/.test(current.digest || ''))
+            throw Error("Build result does not match the approved device and version.");
           if(!form.isConnected || !popup.open) {await fleetCall("build_discard",{job});return;}
           const signed=await AstraOta.signDigest(key,device.id,device.model,target,current.digest);
           const result=await fleetCall("build_stage",{job,signature:AstraOta.hex(signed.signature)});
@@ -770,7 +774,7 @@ async function recoverDurableBuilds(fleet) {
           if(!form.isConnected || !popup.open)return;
           $('#recover-state').textContent=`Signing ${job.device} · ${done}/${selected.length} staged`;
           const latest=await fleetCall('build_status',{job:job.job});
-          if(latest.status!=='ready' || latest.device!==job.device || latest.target!==job.target)throw Error(`${job.device}: build is no longer ready. ${done} already staged.`);
+          if(latest.status!=='ready' || latest.device!==job.device || latest.target!==job.target || !/^[a-f0-9]{64}$/.test(latest.digest || ''))throw Error(`${job.device}: build is no longer ready or does not match. ${done} already staged.`);
           const signed=await AstraOta.signDigest(key,job.device,'UNO R4 WiFi',job.target,latest.digest);
           const staged=await fleetCall('build_stage',{job:job.job,signature:AstraOta.hex(signed.signature)});
           if(staged.digest!==latest.digest)throw Error(`${job.device}: digest mismatch. ${done} already staged.`);

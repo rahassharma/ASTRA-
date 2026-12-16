@@ -81,7 +81,7 @@ class BulkPopupBrowserTest(unittest.TestCase):
               AstraOta.getKey=async()=>({});AstraOta.signDigest=async()=>({signature:new Uint8Array(64)});
               window.calls=[];window.jobDevices={};window.api=async(url,data)=>{calls.push(data);
                 if(data.action==='build_start_batch')return {jobs:data.devices.map((d,i)=>{let job=String(i+1).padStart(32,'0');jobDevices[job]=d.device;return {job,device:d.device}})};
-                if(data.action==='build_status')return {status:'ready',device:jobDevices[data.job] || 'good',target:'3.0.5',digest:'a'.repeat(64)};
+                if(data.action==='build_status')return {status:'ready',device:window.wrongDevice?'wrong':(jobDevices[data.job] || 'good'),target:'3.0.5',digest:'a'.repeat(64)};
                 if(data.action==='build_stage')return {digest:'a'.repeat(64)};
                 if(data.action==='build_list')return {jobs:[{job:'a'.repeat(32),device:'good',target:'3.0.5',status:'ready',digest:'a'.repeat(64)},{job:'b'.repeat(32),device:'bad',target:'3.0.5',status:'failed',error:'Build failed'}]};
                 if(data.action==='build_discard')return {discarded:true};
@@ -114,6 +114,17 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.wait_for_function("calls.filter(c=>c.action==='build_stage').length===3",timeout=5000)
             page.wait_for_timeout(100)
             self.assertEqual(page.locator('input[name=confirm]').count(),1)
+
+            # Never sign or stage a result for a different device.
+            page.evaluate("""() => {
+              window.wrongDevice=true;window.calls=[];
+              reviewManagedHeaders({fleet:fixture,devices:fixture.devices.slice(0,1),pem:null,target:'3.0.5',hash:'x'.repeat(64),review:[{device:'good',ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)}]});
+            }""")
+            page.locator('#approve-all-headers').click()
+            page.locator('#fleet-form [type=submit]').click()
+            page.wait_for_function("document.querySelector('#fleet-form .error').textContent.includes('does not match')",timeout=8000)
+            self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_stage').length"),0)
+            page.evaluate('window.wrongDevice=false')
 
             # Actual dialog layout at desktop, laptop and phone widths.
             page.add_style_tag(path=str(ROOT/'03_Core_OS_App/admin/tokens.css'))
