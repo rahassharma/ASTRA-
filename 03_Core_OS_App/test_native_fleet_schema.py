@@ -74,6 +74,35 @@ class NativeSchemaTests(unittest.TestCase):
             db.execute("DELETE FROM astra_fleet_v1.devices WHERE farm='load'")
             db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='load'")
 
+    def test_sequential_heartbeat_through_native_compatibility_probe(self):
+        # Probe only: this does not establish concurrent OTA safety or wire the app.
+        import hashlib
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from fleet import Fleet
+        from ota_reports import freeze_due
+        from native_fleet_probe import transaction
+        @contextmanager
+        def connect(instance,write=True):
+            with transaction(URL,freeze_due,write) as db:yield db
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('probe','owner','test')")
+            db.execute("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled,credential) VALUES(%s,'probe','UNO',1,%s)",
+                       ('probe-board',hashlib.sha256(b'probe-token').hexdigest()))
+        try:
+            with patch.object(Fleet,'connect',connect):
+                result=Fleet().heartbeat('probe-token',{'device':'probe-board','firmware':'3.0.4','mode':'Auto','ota':True})
+                self.assertEqual(result,{})
+                with self.assertRaises(PermissionError):
+                    Fleet().heartbeat('wrong',{'device':'probe-board','firmware':'3.0.4','mode':'Auto','ota':True})
+            with psycopg.connect(URL,sslmode='disable') as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM astra_fleet_v1.samples WHERE device='probe-board'").fetchone()[0],1)
+        finally:
+            with psycopg.connect(URL,sslmode='disable') as db:
+                db.execute("DELETE FROM astra_fleet_v1.samples WHERE device='probe-board'")
+                db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='probe-board'")
+                db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='probe'")
+
     def test_sqlite_import_preserves_data_and_refuses_populated_target(self):
         import tempfile
         from native_fleet_import import import_test_backup
