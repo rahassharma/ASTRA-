@@ -103,6 +103,47 @@ class NativeSchemaTests(unittest.TestCase):
                 db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='probe-board'")
                 db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='probe'")
 
+    def test_sequential_signed_ota_through_native_compatibility_probe(self):
+        # Synthetic images only; sequential probe does not prove concurrency safety.
+        import hashlib
+        import tempfile
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from fleet import Fleet
+        from ota_reports import freeze_due
+        from native_fleet_probe import transaction
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from releases import signed_message
+        from test_common_ota import ota
+        @contextmanager
+        def connect(instance,write=True):
+            with transaction(URL,freeze_due,write) as db:yield db
+        token='ota-probe-token';device='ota-probe-board'
+        key=Ed25519PrivateKey.generate()
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('ota-probe','owner','test')")
+            db.execute("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled,credential) VALUES(%s,'ota-probe','UNO R4 WiFi',1,%s)",
+                       (device,hashlib.sha256(token.encode()).hexdigest()))
+        try:
+            with tempfile.TemporaryDirectory() as tmp, patch.object(Fleet,'connect',connect), patch.dict(os.environ,{
+                'ASTRA_OTA_DIR':tmp,'ASTRA_OTA_BUCKET':'','ASTRA_OTA_PUBLIC_KEY':key.public_key().public_bytes_raw().hex(),
+                'ASTRA_REQUIRE_RELEASE_REGISTRY':'1'}):
+                fleet=Fleet();beat={'device':device,'firmware':'3.0.4','mode':'Auto','ota':True}
+                self.assertEqual(fleet.heartbeat(token,beat),{})
+                image=ota(False);digest=hashlib.sha256(image).hexdigest()
+                signature=key.sign(signed_message(device,'UNO R4 WiFi','3.0.5',digest))
+                fleet.upload(device,'3.0.5',image,signature)
+                fleet.admin({'action':'update','kind':'OTA','devices':[device],
+                             'target':'3.0.5','digest':digest,'confirm':'INSTALL'})
+                offer=fleet.heartbeat(token,beat)
+                self.assertEqual(fleet.download(offer['ticket']),image)
+                with self.assertRaises(PermissionError):fleet.download(offer['ticket'])
+        finally:
+            # Isolated test schema is discarded by tearDownClass; explicit cleanup
+            # here allows later importer tests to require an empty destination.
+            with psycopg.connect(URL,sslmode='disable') as db:
+                db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in __import__('native_fleet_import').TABLES)+' RESTART IDENTITY CASCADE')
+
     def test_sqlite_import_preserves_data_and_refuses_populated_target(self):
         import tempfile
         from native_fleet_import import import_test_backup
