@@ -162,6 +162,6 @@ class DurableQueueTests(unittest.TestCase):
             def managed_build_config(self,device,target):
                 return {'revision':2,'ping_host':None,'ssid':'secret','password':'secret','token':'x'*43}
         self.assertTrue(durable.run_one(self.q,Fleet(),lambda **kw: self.fail('must not build'),self.source,self.ca,'fixture'))
-        status=self.q.status(job);self.assertEqual(status['status'],'failed');self.assertNotIn('secret',str(status))
+        status=self.q.status(job);self.assertEqual(status['status'],'failed');self.assertIn('changed',status['error']);self.assertNotIn('secret',str(status))
 
 if __name__=='__main__':unittest.main()

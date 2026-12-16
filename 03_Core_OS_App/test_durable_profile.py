@@ -8,7 +8,7 @@ import managed_build
 class Queue:
     def __init__(self,job):self.job=job;self.finished=[]
     def claim(self,source,ca):return dict(self.job)
-    def finish(self,job,image=None):self.finished.append(image);return True
+    def finish(self,job,image=None,error_code='build_failed'):self.finished.append((image,error_code));return True
 
 class Fleet:
     def managed_build_config(self,device,target):
@@ -37,10 +37,25 @@ class DurableProfileTests(unittest.TestCase):
         with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':image}):
             queue=Queue(job)
             self.assertTrue(durable_build.run_one(queue,Fleet(),builder,source,'c'*64,'test-ca'))
-            self.assertEqual(len(calls),1);self.assertIsNotNone(queue.finished[0])
+            self.assertEqual(len(calls),1);self.assertIsNotNone(queue.finished[0][0])
         with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':'sha256:'+'d'*64}):
             queue=Queue(job)
             self.assertTrue(durable_build.run_one(queue,Fleet(),builder,source,'c'*64,'test-ca'))
-            self.assertEqual(len(calls),1);self.assertEqual(queue.finished,[None])
+            self.assertEqual(len(calls),1);self.assertEqual(queue.finished,[(None,'profile_changed')])
+
+    def test_worker_records_only_safe_error_codes(self):
+        image='sha256:'+'b'*64
+        manager=managed_build.ManagedBuilds()
+        source=durable_build.source_profile_pin(manager.bundle_digest(),image)
+        job={'id':'1'*32,'device':'node','target':'3.0.5','revision':1,'ping_host':None,'source_digest':source}
+        class Missing:
+            def managed_build_config(self,*args):raise ValueError('secret test-only password')
+        def fail(**kwargs):raise RuntimeError('secret test-only compiler output')
+        with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':image}):
+            queue=Queue(job);durable_build.run_one(queue,Missing(),fail,source,'c'*64,'test-ca')
+            self.assertEqual(queue.finished,[(None,'settings_unavailable')])
+            queue=Queue(job);durable_build.run_one(queue,Fleet(),fail,source,'c'*64,'test-ca')
+            self.assertEqual(queue.finished,[(None,'build_failed')])
+            self.assertNotIn('secret',repr(queue.finished))
 
 if __name__=='__main__':unittest.main()

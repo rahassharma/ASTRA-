@@ -24,6 +24,12 @@ from uno_pack import package
 
 LEASE_SECONDS = 1200  # builder timeout is 900s; worker result is fenced by lease ID
 MAX_ATTEMPTS = 3
+BUILD_ERRORS = {
+    'build_failed': 'Build failed. Check worker configuration and toolchain.',
+    'settings_unavailable': 'Device settings are unavailable or invalid. Review enrollment and synced Wi-Fi.',
+    'settings_changed': 'Device settings changed after review. Review and build again.',
+    'profile_changed': 'The approved worker image or source changed. Review and build again.',
+}
 
 
 def _queue_url():
@@ -158,12 +164,14 @@ class Queue:
                 (source,ca,MAX_ATTEMPTS,lease,LEASE_SECONDS)).fetchone()
         if not row:return None
         return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint'),row),lease=lease)
-    def finish(self, job, image=None):
+    def finish(self, job, image=None, error_code='build_failed'):
+        if error_code not in BUILD_ERRORS:
+            raise ValueError('Invalid build error code.')
         if image is not None:
             nonce=os.urandom(12); encrypted=AESGCM(_key()).encrypt(nonce,image,_aad(job['id'],job['device'],job['target']))
             digest=hashlib.sha256(image).hexdigest();size=len(image);state='ready';error=None
         else:
-            nonce=encrypted=digest=size=None;state='failed';error='Build failed. Check worker configuration and toolchain.'
+            nonce=encrypted=digest=size=None;state='failed';error=BUILD_ERRORS[error_code]
         with self.transaction() as db:
             return db.execute('''UPDATE astra_private.uno_build_jobs SET state=%s,nonce=%s,image=%s,digest=%s,size=%s,
                      error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
@@ -180,7 +188,7 @@ class Queue:
             if not row:raise ValueError('Build unavailable or not ready.')
             device,target,revision,nonce,ciphertext,digest,source,ca,ping_host=row
             if not hmac.compare_digest(source,pins[0]) or not hmac.compare_digest(ca,pins[1]):
-                raise ValueError('Approved sketch or OTA certificate changed. Build again.')
+                raise ValueError('Approved build source, worker image or OTA certificate changed. Build again.')
             try:
                 image=AESGCM(_key()).decrypt(bytes(nonce),bytes(ciphertext),_aad(job,device,target))
             except Exception:
@@ -280,10 +288,13 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
     job=queue.claim(source,ca_fingerprint)
     if not job:return False
     config=None
+    error_code='settings_unavailable'
     try:
         config=fleet.managed_build_config(job['device'],job['target'])
+        error_code='settings_changed'
         if config['revision']!=job['revision'] or config['ping_host']!=job['ping_host']:
             raise ValueError('Reviewed credentials changed.')
+        error_code='profile_changed'
         import managed_build
         manager=managed_build.ManagedBuilds()
         sketch_digest=manager.source_digest()
@@ -292,13 +303,14 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         approved=os.getenv('ASTRA_APPROVED_WORKER_IMAGE')
         if (image!=approved or not hmac.compare_digest(source_profile_pin(bundle,image),job['source_digest'])):
             raise ValueError('Approved worker profile changed.')
+        error_code='build_failed'
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
                     version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
                     ping_host=config['ping_host'],timeout=900)
         queue.finish(job,package(raw))
     except Exception:
         # Exceptions can contain credentials. Persist only a generic error.
-        queue.finish(job)
+        queue.finish(job,error_code=error_code)
     finally:
         if config is not None:config.clear()
     return True
