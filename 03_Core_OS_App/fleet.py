@@ -64,6 +64,9 @@ CREATE INDEX IF NOT EXISTS jobs_by_batch ON jobs(batch,status);
 CREATE TABLE IF NOT EXISTS ota_transfer(
  job TEXT PRIMARY KEY REFERENCES jobs(id),size INTEGER,modem TEXT,bytes INTEGER,elapsed INTEGER,phase TEXT);
 CREATE TABLE IF NOT EXISTS ota_shared_jobs(job TEXT PRIMARY KEY REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS ota_release_registry(
+ device TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL,staged INTEGER NOT NULL,
+ PRIMARY KEY(device,target,digest));
 CREATE TABLE IF NOT EXISTS ota_build_bindings(
  device TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL,revision INTEGER NOT NULL,
  PRIMARY KEY(device,target,digest));
@@ -273,6 +276,15 @@ def build_runtime_pins_match(db, device, target, digest, cloud):
     firebase,host=current_build_host(db,device,cloud)
     return bool(ca and secrets.compare_digest(ca,pin['ca_fingerprint']) and
                 (not firebase or host) and host==pin['ping_host'])
+
+
+def release_registry_allows(db, device, target, digest):
+    required=(os.getenv("ASTRA_MANAGED_BUILDER_MODE") == "durable" or
+              os.getenv("ASTRA_REQUIRE_RELEASE_REGISTRY") == "1")
+    if not required:
+        return True
+    return bool(db.execute("SELECT 1 FROM ota_release_registry WHERE device=? AND target=? AND digest=?",
+                           (device,target,digest)).fetchone())
 
 
 def check_release_history(db, device, target, digest):
@@ -1013,6 +1025,11 @@ class Fleet:
                     raise ValueError("OTA certificate changed during the build. Build again.")
             check_release_history(db, device, target, hashlib.sha256(image).hexdigest())
             digest = stage_release(device, node["model"], target, image, signature)
+            # Storage and fleet DB are independent services. A crash after the
+            # object write can leave an orphan; only this committed row makes a
+            # new upload eligible for durable-mode queueing.
+            db.execute("INSERT INTO ota_release_registry VALUES(?,?,?,?) ON CONFLICT(device,target,digest) DO NOTHING",
+                       (device,target,digest,int(time.time())))
             if expected_revision is not None:
                 db.execute("INSERT OR REPLACE INTO ota_build_bindings VALUES(?,?,?,?)",(device,target,digest,expected_revision))
                 db.execute("INSERT OR REPLACE INTO ota_build_runtime_pins VALUES(?,?,?,?,?)",(device,target,digest,expected_ca,expected_ping_host))
@@ -1185,6 +1202,8 @@ class Fleet:
                 if version(target) <= reported_ota_version(device, node["firmware"]):
                     raise ValueError("OTA requires a newer major.minor.patch version.")
                 digest, image = verified_release(device, node["model"], target)
+                if not release_registry_allows(db,device,target,digest):
+                    raise ValueError(f"{device}: release staging was not confirmed. Re-stage the same signed image before queueing.")
                 check_release_history(db, device, target, digest)
                 if db.execute("SELECT 1 FROM wifi_store_required WHERE device=?",(device,)).fetchone() and not inspect_wifi_uno(image):
                     raise ValueError(f"{device}: firmware does not support its saved Wi-Fi store.")
@@ -1249,6 +1268,12 @@ class Fleet:
                 return {}
             status = "Failed"
             ota_diagnostic(db, job, "OTA_VERSION_MISMATCH", "Server")
+        elif not release_registry_allows(db,job["device"],job["target"],job["digest"]):
+            db.execute("DELETE FROM grants WHERE job=?",(job["id"],))
+            db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,job["id"]))
+            ota_diagnostic(db,job,"OTA_STAGING_UNCONFIRMED","Server")
+            audit(db,"OTA failed",job["device"],job["id"])
+            return {}
         elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
                             WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
                         (job["device"], job["id"])).fetchone():
@@ -1321,6 +1346,10 @@ class Fleet:
             if row["expires"] <= now:
                 failure = "OTA_TICKET_EXPIRED"
                 db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
+            elif not release_registry_allows(db,row["device"],row["target"],row["digest"]):
+                failure = "OTA_STAGING_UNCONFIRMED"
+                db.execute("DELETE FROM grants WHERE job=?",(row["id"],))
+                db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,row["id"]))
             elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
                                WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
                             (row["device"],row["id"])).fetchone():

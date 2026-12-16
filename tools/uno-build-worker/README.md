@@ -112,7 +112,18 @@ OTA/flash retention; do not use an unverified build on a field device.
    key compatibility, runtime availability or device credentials.
    Do not put the Docker socket in the web app. Keep credentials in a secret
    manager and worker access restricted; Docker is not a VM isolation boundary.
-4. Admin submits all approved devices as one atomic durable queue batch. Up to
+4. Durable mode requires a committed fleet release-registry entry before an OTA
+   may be queued, offered or downloaded. This prevents an object left behind by
+   an interrupted staging transaction from being treated as fully staged; a
+   missing record invalidates an outstanding offer or ticket. Images staged before this
+   guard was introduced must be re-staged with the same valid signature to create
+   a registry entry before they can be queued; do not change the version/digest
+   binding or bypass the anti-rollback checks. Manual BIN uploads are registered
+   only after signature verification. This guard does not prove a prebuilt BIN
+   contains the correct device credentials, and it does not eliminate the need for
+   a verified backup or operator review. `ASTRA_REQUIRE_RELEASE_REGISTRY=1` can
+   also enable this check for the local mode; default local mode remains compatible.
+5. Admin submits all approved devices as one atomic durable queue batch. Up to
    four completed jobs are signed/staged concurrently while the browser is open;
    after closing it, return to **Updates → Recover builds** to sign ready jobs.
    Recovery lists 200 jobs per page, with a stable cursor for older jobs; use
@@ -131,6 +142,6 @@ OTA/flash retention; do not use an unverified build on a field device.
    it does not terminate an already running compiler immediately or cancel an OTA
    that was already staged. There is no automatic expiry or secure-erasure
    guarantee for database storage/backups: plan retention and protect backups.
-5. Back up the vault key securely: losing or changing it makes the encrypted
+6. Back up the vault key securely: losing or changing it makes the encrypted
    credentials and pending build images unreadable. Database access and backups
    remain sensitive. Rotate keys only with a verified migration procedure.

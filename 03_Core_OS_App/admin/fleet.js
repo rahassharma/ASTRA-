@@ -310,6 +310,8 @@ function otaDiagnostic(j) {
       "The board reported an install error. Inspect it locally with stable power and USB recovery available.",
     OTA_CREDENTIALS_CHANGED:
       "The Wi-Fi settings changed after the image was built. Build and authorize a new release with the current settings.",
+    OTA_STAGING_UNCONFIRMED:
+      "The release staging record is missing. Re-stage the same verified image and review before authorizing a new installation.",
     OTA_BUILD_CONFIG_CHANGED:
       "The OTA trust certificate or device connection changed after this image was built. Review the configuration and rebuild before another installation.",
     OTA_VERSION_MISMATCH:

@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 
 TABLES = ('farms', 'devices', 'firebase_links', 'samples', 'jobs', 'grants',
-          'wifi_credential_vault', 'device_token_vault', 'ota_build_bindings',
+          'wifi_credential_vault', 'device_token_vault', 'ota_release_registry', 'ota_build_bindings',
           'push_subscriptions', 'support', 'audit')
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 
