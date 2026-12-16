@@ -97,6 +97,19 @@ class ManagedBuildTests(unittest.TestCase):
         self.fx.fleet.sync_wifi_credentials(self.token,{'device':'node','revision':3,'ssid':'third','password':'secret'})
         result=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
         self.assertEqual(result,{})
+    def test_changed_connection_host_after_queue_refuses_offer(self):
+        from types import SimpleNamespace
+        job=self.start();status=self.status(job)
+        self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
+        self.fx.fleet.admin({'action':'update','kind':'OTA','devices':['node'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
+        with self.fx.fleet.connect() as db:db.execute("INSERT INTO firebase_links(device,seq) VALUES('node',0)")
+        self.fx.fleet.cloud=SimpleNamespace(host='changed.invalid',status={'state':'Synced'})
+        result=self.fx.fleet.heartbeat(self.token,{'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False})
+        self.fx.fleet.cloud=None
+        self.assertEqual(result,{})
+        row=self.fx.fleet.snapshot()['jobs'][0]
+        self.assertEqual((row['status'],row['ota_error']),('Failed','OTA_BUILD_CONFIG_CHANGED'))
+
     def test_changed_ota_ca_after_staging_refuses_queue(self):
         job=self.start();status=self.status(job)
         self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})

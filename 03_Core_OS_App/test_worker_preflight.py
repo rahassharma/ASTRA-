@@ -1,7 +1,9 @@
 """Worker readiness must fail closed, without emitting database secrets."""
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 path=Path(__file__).resolve().parents[1]/'tools/uno-build-worker/run_durable_worker.py'
 spec=importlib.util.spec_from_file_location('astra_durable_worker_test',path)
@@ -32,6 +34,16 @@ class WorkerPreflightTests(unittest.TestCase):
         self.assertEqual(len(queue.queries),3)
         self.assertEqual(len(fleet.queries),1)
         self.assertTrue(all(q.split()[0]=='SELECT' for q in queue.queries+fleet.queries))
+
+    def test_unapproved_image_fails_before_start_or_database_access(self):
+        env={'ASTRA_FLEET_POSTGRES_URL':'private', 'ASTRA_BUILD_DATABASE_URL':'private',
+             'ASTRA_CREDENTIAL_VAULT_KEY':'private','ASTRA_OTA_CA_PEM':'private',
+             'ASTRA_WORKER_IMAGE':'sha256:'+'a'*64,'ASTRA_APPROVED_WORKER_IMAGE':'sha256:'+'b'*64}
+        with patch.dict(os.environ,env,clear=True), patch.object(worker.subprocess,'run') as docker, \
+             patch.object(worker,'check_databases') as databases:
+            with self.assertRaisesRegex(SystemExit,'does not match'):
+                worker.main()
+            docker.assert_not_called();databases.assert_not_called()
 
     def test_empty_or_unavailable_storage_fails_closed_without_details(self):
         for queue,fleet in ((Connection(),Connection(None)),(Connection(fail=True),Connection()),(Connection(),Connection(fail=True)),(Connection(row=(False,)),Connection())):
