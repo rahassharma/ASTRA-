@@ -44,7 +44,14 @@ except RuntimeError:
     print('::error::Synthetic-only isolated diagnostic: '+log.replace('%','%25').replace('\n','%0A').replace('\r','%0D'),flush=True)
     raise
 assert b'CI-ISOLATED' in image and b'z'*43 in image and b'9.8.7' in image
-print('Network-isolated container compiled a synthetic UNO firmware; image was not saved or uploaded.')
+# A real container must refuse a mismatched sketch or support bundle before
+# compilation, not merely rely on host-side checks or synthetic mocks.
+for field in ('source_sha256','bundle_sha256'):
+    bad=dict(args,**{field:'0'*64})
+    try:container_build.build_one(**bad)
+    except RuntimeError:pass
+    else:raise AssertionError('Container accepted an incorrect '+field)
+print('Network-isolated container compiled a synthetic UNO firmware and rejected mismatched source pins; image was not saved or uploaded.')
 
 # Exercise normal review/sign/stage/offer with the actual isolated output.
 import base64

@@ -81,6 +81,13 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
         encrypted=bytes(db.execute('SELECT image FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone()[0])
     assert token.encode() not in encrypted and b'fixture password' not in encrypted
     sig=signing.sign(signed_message('SYNTHETIC-UNO','UNO R4 WiFi','3.0.5',status['digest']))
+    other_image='sha256:'+('0'*64 if os.environ['ASTRA_WORKER_IMAGE']!='sha256:'+'0'*64 else '1'*64)
+    with patch.dict(os.environ,{'ASTRA_APPROVED_WORKER_IMAGE':other_image}):
+        try:manager.stage(fleet,job,sig.hex())
+        except ValueError as error:
+            assert 'changed' in str(error)
+        else:raise AssertionError('Changed worker image was accepted for staging')
+    assert manager.status(job)['status']=='ready'
     staged=manager.stage(fleet,job,sig.hex());assert staged['digest']==status['digest']
     fleet.admin({'action':'update','kind':'OTA','devices':['SYNTHETIC-UNO'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
     offer=fleet.heartbeat(token,beat);image=fleet.download(offer['ticket'])
