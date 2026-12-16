@@ -103,6 +103,43 @@ class NativeSchemaTests(unittest.TestCase):
                 db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='probe-board'")
                 db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='probe'")
 
+    def test_concurrent_synthetic_heartbeats_through_native_probe(self):
+        # Preliminary correctness probe, not production throughput or an SLA.
+        import concurrent.futures
+        import hashlib
+        import time
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from fleet import Fleet
+        from ota_reports import freeze_due
+        from native_fleet_probe import transaction
+        @contextmanager
+        def connect(instance,write=True):
+            with transaction(URL,freeze_due,write) as db:yield db
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('beat-load','owner','test')")
+            with db.cursor() as cur:
+                cur.executemany("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled,credential) VALUES(%s,'beat-load','UNO',1,%s)",
+                    [(f'beat-{i:03}',hashlib.sha256(f'token-{i}'.encode()).hexdigest()) for i in range(64)])
+        def beat(i):
+            for attempt in range(12):
+                try:return Fleet().heartbeat(f'token-{i}',{'device':f'beat-{i:03}','firmware':'3.0.4','mode':'Auto','ota':True})
+                except psycopg.errors.SerializationFailure:
+                    if attempt==11:raise
+                    time.sleep(.005*(attempt+1))
+        try:
+            # Retrying an entire synthetic heartbeat is a test-harness strategy,
+            # not an implemented application retry policy.
+            with patch.object(Fleet,'connect',connect),concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                self.assertEqual(list(pool.map(beat,range(64))),[{}]*64)
+            with psycopg.connect(URL,sslmode='disable') as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'").fetchone()[0],64)
+        finally:
+            with psycopg.connect(URL,sslmode='disable') as db:
+                db.execute("DELETE FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'")
+                db.execute("DELETE FROM astra_fleet_v1.devices WHERE farm='beat-load'")
+                db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='beat-load'")
+
     def test_sequential_signed_ota_through_native_compatibility_probe(self):
         # Synthetic images only; sequential probe does not prove concurrency safety.
         import hashlib
