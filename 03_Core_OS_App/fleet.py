@@ -500,6 +500,14 @@ class Fleet:
     @contextmanager
     def connect(self, write=True):
         url = os.getenv("ASTRA_FLEET_POSTGRES_URL")
+        native = os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET", "")
+        if native:
+            if native != "1" or not url:
+                raise sqlite3.OperationalError("Native fleet database is not configured.")
+            from native_fleet import transaction
+            with transaction(url, ota_reports.freeze_due, write) as db:
+                yield db
+            return
         if url:
             from postgres_fleet import transaction
             with transaction(url, SCHEMA, ota_reports.freeze_due, write) as db:
@@ -522,6 +530,8 @@ class Fleet:
             db.close()
 
     def enrollment_storage(self):
+        if os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET") == "1" and os.getenv("ASTRA_FLEET_POSTGRES_URL"):
+            return "Native PostgreSQL (experimental)"
         if os.getenv("ASTRA_FLEET_POSTGRES_URL"):
             return "PostgreSQL (experimental)"
         if self.cloud:
@@ -1399,6 +1409,20 @@ class Fleet:
                 known = db.execute("SELECT 1 FROM devices WHERE id=?", (device,)).fetchone()
             if not known:
                 self.cloud.recover_core(self, device, digest)
+        # Retry only PostgreSQL-confirmed rollbacks, and only this transaction:
+        # Firebase recovery above may contact another service and is not replayed.
+        for attempt in range(12):
+            try:
+                return self._heartbeat_transaction(device, digest, p)
+            except sqlite3.OperationalError as error:
+                if os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET") != "1":
+                    raise
+                from native_fleet import SerializationConflict
+                if not isinstance(error, SerializationConflict) or attempt == 11:
+                    raise
+                time.sleep(min(.1, .003 * (attempt + 1)) + secrets.randbelow(10) / 1000)
+
+    def _heartbeat_transaction(self, device, digest, p):
         now = int(time.time())
         with self.connect() as db:
             node = db.execute(

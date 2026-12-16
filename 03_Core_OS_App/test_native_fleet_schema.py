@@ -31,7 +31,7 @@ class NativeSchemaTests(unittest.TestCase):
             tables=[r[0] for r in sqlite.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
             with psycopg.connect(URL,sslmode='disable') as pg:
                 actual={r[0] for r in pg.execute("SELECT tablename FROM pg_tables WHERE schemaname='astra_fleet_v1'")}
-                self.assertEqual(set(tables),actual)
+                self.assertEqual(set(tables) | {'native_metadata'},actual)
                 for name in tables:
                     columns=[r[1] for r in sqlite.execute('PRAGMA table_info("'+name+'")')]
                     pgcolumns=[r[0] for r in pg.execute("""SELECT column_name FROM information_schema.columns
@@ -132,41 +132,31 @@ class NativeSchemaTests(unittest.TestCase):
         with psycopg.connect(URL,sslmode='disable') as db:
             db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in TABLES)+' RESTART IDENTITY CASCADE')
 
-    def test_concurrent_synthetic_heartbeats_through_native_probe(self):
-        # Preliminary correctness probe, not production throughput or an SLA.
+    def test_thousand_concurrent_heartbeats_through_native_adapter(self):
+        # Local correctness test only; not a hosted throughput or availability SLA.
         import concurrent.futures
         import hashlib
         import time
-        from contextlib import contextmanager
         from unittest.mock import patch
         from fleet import Fleet
-        from ota_reports import freeze_due
-        from native_fleet_probe import transaction
-        @contextmanager
-        def connect(instance,write=True):
-            with transaction(URL,freeze_due,write) as db:yield db
         with psycopg.connect(URL,sslmode='disable') as db:
             db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('beat-load','owner','test')")
             with db.cursor() as cur:
                 cur.executemany("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled,credential) VALUES(%s,'beat-load','UNO',1,%s)",
                     [(f'beat-{i:04}',hashlib.sha256(f'token-{i}'.encode()).hexdigest()) for i in range(1000)])
-        retry_lock=threading.Lock();retries=[0]
         def beat(i):
-            for attempt in range(24):
-                try:return Fleet().heartbeat(f'token-{i}',{'device':f'beat-{i:04}','firmware':'3.0.4','mode':'Auto','ota':True})
-                except psycopg.errors.SerializationFailure:
-                    with retry_lock:retries[0]+=1
-                    if attempt==23:raise
-                    time.sleep(.005*(attempt+1))
+            return Fleet().heartbeat(f'token-{i}',{'device':f'beat-{i:04}','firmware':'3.0.4','mode':'Auto','ota':True})
         started=time.monotonic()
         try:
-            # Retrying an entire synthetic heartbeat is a test-harness strategy,
-            # not an implemented application retry policy.
-            with patch.object(Fleet,'connect',connect),concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            # No harness-level retries: the actual adapter's heartbeat retry path
+            # handles only explicitly aborted PostgreSQL transactions.
+            with patch('native_fleet.open_postgres',lambda _:psycopg.connect(URL,sslmode='disable')), \
+                 patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':URL,'ASTRA_EXPERIMENTAL_NATIVE_FLEET':'1'}), \
+                 concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 self.assertEqual(list(pool.map(beat,range(1000))),[{}]*1000)
             with psycopg.connect(URL,sslmode='disable') as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'").fetchone()[0],1000)
-            print(f'Native probe: 1,000 synthetic heartbeats, 8 workers, {retries[0]} transaction retries, {time.monotonic()-started:.1f}s (local CI only)',flush=True)
+            print(f'Native adapter: 1,000 synthetic heartbeats, 8 workers, {time.monotonic()-started:.1f}s (local PostgreSQL only)',flush=True)
         finally:
             with psycopg.connect(URL,sslmode='disable') as db:
                 db.execute("DELETE FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'")

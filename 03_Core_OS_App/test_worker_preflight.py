@@ -18,6 +18,7 @@ class Connection:
     def __init__(self,row=(100,),fail=False):self.row=row;self.fail=fail;self.queries=[]
     def __enter__(self):return self
     def __exit__(self,*args):pass
+    def close(self):pass
     def execute(self,sql):
         self.queries.append(sql)
         if self.fail:raise RuntimeError('sensitive connection detail')
@@ -34,6 +35,14 @@ class WorkerPreflightTests(unittest.TestCase):
         self.assertEqual(len(queue.queries),3)
         self.assertEqual(len(fleet.queries),1)
         self.assertTrue(all(q.split()[0]=='SELECT' for q in queue.queries+fleet.queries))
+
+    def test_checks_native_vault_access_without_requiring_an_image(self):
+        queue=Connection();fleet=Connection(row=(1,))
+        with patch.dict(os.environ,{'ASTRA_EXPERIMENTAL_NATIVE_FLEET':'1'}):
+            worker.check_databases(Queue(queue),'private-url',lambda _:fleet)
+        self.assertEqual(len(fleet.queries),3)
+        self.assertIn('native_metadata',fleet.queries[0])
+        self.assertNotIn('fleet_image',' '.join(fleet.queries))
 
     def test_unapproved_image_fails_before_start_or_database_access(self):
         env={'ASTRA_FLEET_POSTGRES_URL':'private', 'ASTRA_BUILD_DATABASE_URL':'private',

@@ -34,6 +34,9 @@ if __name__ == "__main__":
     import astra_backend as backend
 
     with backend.FLEET.connect() as db:
-        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        if os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET") == "1":
+            if db.execute("SELECT version FROM native_metadata WHERE version=1").fetchone()[0] != 1:
+                raise SystemExit("Native fleet schema version is not supported.")
+        elif db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise SystemExit("Fleet database integrity check failed.")
     backend.run_server(int(os.environ.get("PORT", 8000)))

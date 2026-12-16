@@ -1,9 +1,12 @@
--- Native fleet schema v1, EXPERIMENTAL: not yet connected to the application.
--- Install only in an isolated test database. Never expose this schema via APIs.
+-- Native fleet schema v1, EXPERIMENTAL: opt-in application adapter available.
+-- Install only in an isolated test database until deployment and migration are verified.
 -- This file does not migrate data or grant runtime access.
 CREATE SCHEMA IF NOT EXISTS astra_fleet_v1;
 REVOKE ALL ON SCHEMA astra_fleet_v1 FROM PUBLIC;
 SET LOCAL search_path = astra_fleet_v1, pg_catalog;
+-- Version marker: this schema is not installed or initialized automatically.
+CREATE TABLE IF NOT EXISTS native_metadata(version BIGINT PRIMARY KEY CHECK(version=1));
+INSERT INTO native_metadata(version) VALUES(1) ON CONFLICT DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS wifi_credential_vault(
  device TEXT PRIMARY KEY,revision BIGINT NOT NULL CHECK(revision > 0),nonce BYTEA NOT NULL,ciphertext BYTEA NOT NULL);

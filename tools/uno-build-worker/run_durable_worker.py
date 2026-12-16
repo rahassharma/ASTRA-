@@ -6,6 +6,7 @@ key, approved image ID and CA as the backend. Docker compiles each job offline a
 read-only container. It must never log generated headers or firmware.
 """
 import os
+from contextlib import closing
 from pathlib import Path
 import re
 import signal
@@ -29,7 +30,7 @@ def check_databases(queue, fleet_url, connect_fleet=open_postgres):
     worker throughput, or compatibility with every enrolled device.
     """
     try:
-        with queue.connect() as db:
+        with closing(queue.connect()) as db, db:
             db.execute('SELECT id FROM astra_private.uno_build_jobs WHERE false')
             db.execute('SELECT id FROM astra_private.uno_build_workers WHERE false')
             privileges=db.execute("""SELECT
@@ -41,10 +42,21 @@ def check_databases(queue, fleet_url, connect_fleet=open_postgres):
                 has_table_privilege(current_user,'astra_private.uno_build_workers','UPDATE')""").fetchone()
             if not privileges or not privileges[0]:
                 raise ValueError('Insufficient queue privileges.')
-        with connect_fleet(fleet_url) as db:
-            row=db.execute('SELECT octet_length(image) FROM astra_private.fleet_image WHERE singleton=true').fetchone()
-            if not row or not row[0]:
-                raise ValueError('Fleet image is uninitialized.')
+        with closing(connect_fleet(fleet_url)) as db, db:
+            native=os.getenv('ASTRA_EXPERIMENTAL_NATIVE_FLEET','')
+            if native:
+                if native!='1':raise ValueError('Unknown fleet backend.')
+                row=db.execute('SELECT version FROM astra_fleet_v1.native_metadata WHERE version=1').fetchone()
+                if not row:raise ValueError('Native fleet is uninitialized.')
+                db.execute("""SELECT d.id,w.revision,t.device FROM astra_fleet_v1.devices d
+                    JOIN astra_fleet_v1.active_farms f ON f.id=d.farm
+                    LEFT JOIN astra_fleet_v1.wifi_credential_vault w ON w.device=d.id
+                    LEFT JOIN astra_fleet_v1.device_token_vault t ON t.device=d.id WHERE false""")
+                db.execute('SELECT device FROM astra_fleet_v1.firebase_links WHERE false')
+            else:
+                row=db.execute('SELECT octet_length(image) FROM astra_private.fleet_image WHERE singleton=true').fetchone()
+                if not row or not row[0]:
+                    raise ValueError('Fleet image is uninitialized.')
     except Exception:
         # Driver errors can include URLs or server details; never print them.
         raise SystemExit('Worker preflight failed: check private fleet and build database configuration and initialization.') from None

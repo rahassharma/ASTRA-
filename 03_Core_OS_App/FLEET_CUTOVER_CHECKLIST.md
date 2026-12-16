@@ -6,6 +6,21 @@ current PostgreSQL fleet image serializes writes and is limited to 64 MiB. It
 is not the intended native-table, fleet-scale solution. A Codespace is temporary
 and may stop without warning; use synthetic credentials until a security review.
 
+## Native-table implementation in progress
+
+An opt-in native PostgreSQL adapter now exists behind
+`ASTRA_EXPERIMENTAL_NATIVE_FLEET=1` together with `ASTRA_FLEET_POSTGRES_URL`.
+It is **not deployed or ready for live cutover**. The worker must use the same
+backend flag and fleet database as the web process; the queue remains separate.
+The adapter does not initialize or fall back to a local fleet. The experimental
+schema and the importer currently target isolated tests only; no production
+migration procedure or hosted least-privilege setup is complete. PostgreSQL
+serialization conflicts are retried automatically only for the database portion
+of a heartbeat, after confirmed rollback; other operations can fail and need
+state reconciliation rather than blind retries. Local tests include 1,000
+synthetic device check-ins, signed OTA and a synthetic durable-worker cycle;
+these do not establish hosted throughput, deployment or hardware behavior.
+
 ## Current situation
 
 - The Render `soilsense` screenshot showed branch commit `7eea2e9` live. It did
