@@ -87,7 +87,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest test_postgres_fleet test_durable_build 2>&1 | tee /tmp/postgres-tests.log || {
+          python -m unittest test_postgres_fleet test_durable_build test_native_fleet_schema 2>&1 | tee /tmp/postgres-tests.log || {
             tail -60 /tmp/postgres-tests.log | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }

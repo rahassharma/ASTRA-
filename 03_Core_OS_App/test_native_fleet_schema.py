@@ -1,0 +1,83 @@
+"""Native schema experiments: strictly disposable localhost PostgreSQL only."""
+import os
+from pathlib import Path
+import sqlite3
+import threading
+import unittest
+import psycopg
+from fleet import SCHEMA
+
+URL=os.getenv('ASTRA_TEST_POSTGRES_URL')
+
+@unittest.skipUnless(URL,'requires isolated PostgreSQL test service')
+class NativeSchemaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not URL.startswith('postgresql://postgres:postgres@localhost:5432/'):
+            raise RuntimeError('Native schema tests require the disposable localhost database.')
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute('DROP SCHEMA IF EXISTS astra_fleet_v1 CASCADE')
+            db.execute(Path(__file__).with_name('native_fleet_schema.sql').read_text())
+
+    @classmethod
+    def tearDownClass(cls):
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute('DROP SCHEMA IF EXISTS astra_fleet_v1 CASCADE')
+
+    def test_matches_current_sqlite_tables_and_columns(self):
+        with sqlite3.connect(':memory:') as sqlite:
+            sqlite.executescript(SCHEMA)
+            tables=[r[0] for r in sqlite.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+            with psycopg.connect(URL,sslmode='disable') as pg:
+                actual={r[0] for r in pg.execute("SELECT tablename FROM pg_tables WHERE schemaname='astra_fleet_v1'")}
+                self.assertEqual(set(tables),actual)
+                for name in tables:
+                    columns=[r[1] for r in sqlite.execute('PRAGMA table_info("'+name+'")')]
+                    pgcolumns=[r[0] for r in pg.execute("""SELECT column_name FROM information_schema.columns
+                        WHERE table_schema='astra_fleet_v1' AND table_name=%s ORDER BY ordinal_position""",(name,))]
+                    self.assertEqual(columns,pgcolumns,name)
+
+    def test_foreign_keys_identity_and_revocation_purge(self):
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute('SET LOCAL search_path = astra_fleet_v1, pg_catalog')
+            db.execute("INSERT INTO farms(id,owner,name) VALUES('farm','owner','farm')")
+            db.execute("INSERT INTO devices(id,farm,model,enrolled) VALUES('device','farm','UNO R4 WiFi',1)")
+            db.execute("INSERT INTO wifi_credential_vault VALUES('device',1,%s,%s)",(b'nonce',b'ciphertext'))
+            db.execute("INSERT INTO device_token_vault VALUES('device',%s,%s)",(b'nonce',b'ciphertext'))
+            db.execute("INSERT INTO support(id) VALUES('ticket')")
+            a=db.execute("INSERT INTO ticket_events(ticket) VALUES('ticket') RETURNING seq").fetchone()[0]
+            b=db.execute("INSERT INTO ticket_events(ticket) VALUES('ticket') RETURNING seq").fetchone()[0]
+            self.assertGreater(b,a)
+            db.execute("UPDATE devices SET revoked=1 WHERE id='device'")
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM wifi_credential_vault').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM device_token_vault').fetchone()[0],0)
+            db.rollback()
+
+    def test_distinct_device_rows_allow_concurrent_writes(self):
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('concurrent','owner','farm')")
+            db.execute("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled) VALUES('a','concurrent','x',1),('b','concurrent','x',1)")
+        first_locked=threading.Event();second_done=threading.Event();release=threading.Event();errors=[]
+        def first():
+            try:
+                with psycopg.connect(URL,sslmode='disable') as db:
+                    db.execute("UPDATE astra_fleet_v1.devices SET seen=1 WHERE id='a'")
+                    first_locked.set()
+                    if not release.wait(8): raise RuntimeError('timeout')
+            except Exception as exc:errors.append(exc)
+        t=threading.Thread(target=first);t.start()
+        try:
+            self.assertTrue(first_locked.wait(5))
+            with psycopg.connect(URL,sslmode='disable') as db:
+                db.execute("SET LOCAL lock_timeout='2s'")
+                db.execute("UPDATE astra_fleet_v1.devices SET seen=1 WHERE id='b'")
+                second_done.set()
+            self.assertTrue(second_done.is_set())
+        finally:
+            release.set();t.join(10)
+        self.assertFalse(t.is_alive());self.assertFalse(errors)
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("DELETE FROM astra_fleet_v1.devices WHERE farm='concurrent'")
+            db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='concurrent'")
+
+if __name__=='__main__':unittest.main()
