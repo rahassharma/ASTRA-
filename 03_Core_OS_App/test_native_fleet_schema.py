@@ -150,12 +150,15 @@ class NativeSchemaTests(unittest.TestCase):
             with db.cursor() as cur:
                 cur.executemany("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled,credential) VALUES(%s,'beat-load','UNO',1,%s)",
                     [(f'beat-{i:04}',hashlib.sha256(f'token-{i}'.encode()).hexdigest()) for i in range(1000)])
+        retry_lock=threading.Lock();retries=[0]
         def beat(i):
             for attempt in range(24):
                 try:return Fleet().heartbeat(f'token-{i}',{'device':f'beat-{i:04}','firmware':'3.0.4','mode':'Auto','ota':True})
                 except psycopg.errors.SerializationFailure:
+                    with retry_lock:retries[0]+=1
                     if attempt==23:raise
                     time.sleep(.005*(attempt+1))
+        started=time.monotonic()
         try:
             # Retrying an entire synthetic heartbeat is a test-harness strategy,
             # not an implemented application retry policy.
@@ -163,6 +166,7 @@ class NativeSchemaTests(unittest.TestCase):
                 self.assertEqual(list(pool.map(beat,range(1000))),[{}]*1000)
             with psycopg.connect(URL,sslmode='disable') as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'").fetchone()[0],1000)
+            print(f'Native probe: 1,000 synthetic heartbeats, 8 workers, {retries[0]} transaction retries, {time.monotonic()-started:.1f}s (local CI only)',flush=True)
         finally:
             with psycopg.connect(URL,sslmode='disable') as db:
                 db.execute("DELETE FROM astra_fleet_v1.samples WHERE device LIKE 'beat-%'")
