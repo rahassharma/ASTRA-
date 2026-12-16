@@ -58,6 +58,8 @@ jobs:
             python tools/uno-build-worker/test_real_container.py
             export ASTRA_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/astra_test
             python tools/uno-build-worker/test_durable_container.py
+            echo 'Testing real isolated compiler with native fleet storage'
+            ASTRA_TEST_NATIVE_FLEET=1 python tools/uno-build-worker/test_durable_container.py
           ) 2>&1 | tee /tmp/astra-isolated-ci.log
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
@@ -87,7 +89,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m unittest test_postgres_fleet test_durable_build test_native_fleet_schema 2>&1 | tee /tmp/postgres-tests.log || {
+          python -m unittest test_postgres_fleet test_durable_build test_native_fleet_schema test_native_migration 2>&1 | tee /tmp/postgres-tests.log || {
             python -c 'from pathlib import Path; s=Path("/tmp/postgres-tests.log").read_text(errors="replace")[-12000:]; print("::error::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
             exit 1
           }

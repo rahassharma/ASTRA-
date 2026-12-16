@@ -13,8 +13,8 @@ An opt-in native PostgreSQL adapter now exists behind
 It is **not deployed or ready for live cutover**. The worker must use the same
 backend flag and fleet database as the web process; the queue remains separate.
 The adapter does not initialize or fall back to a local fleet. The experimental
-schema and the importer currently target isolated tests only; no production
-migration procedure or hosted least-privilege setup is complete. PostgreSQL
+schema and `init_native_fleet.py` have only been tested with synthetic local
+PostgreSQL; hosted permissions and migration remain unverified. PostgreSQL
 serialization conflicts are retried automatically only for the database portion
 of a heartbeat, after confirmed rollback; other operations can fail and need
 state reconciliation rather than blind retries. Local tests include 1,000
@@ -36,6 +36,20 @@ these do not establish hosted throughput, deployment or hardware behavior.
   operator or lost on restart. Do not restart, redeploy, or alter settings before
   determining how to make a consistent backup and restore it. The Codespace's
   checkout is a separate machine and does not contain Render's fleet database.
+
+## Native initialization (synthetic rehearsal only)
+
+`init_native_fleet.py` can initialize a new native schema from a local SQLite
+fleet (`--sqlite PATH`), an initialized image in the target PostgreSQL database
+(`--fleet-image`), or a completely new empty fleet (`--empty`). It reads the
+PostgreSQL URL from `ASTRA_FLEET_POSTGRES_URL`; never put a URL or secret in the
+command line or a log. SQLite is copied into memory using the SQLite backup API,
+including committed WAL; it does not write a backup file. Native tables and
+copied rows are committed together, existing native schemas are never replaced,
+and all copied rows are checked. `--empty` imports **no existing devices or
+history**. Stop all old writers before taking the source snapshot and leave them
+stopped: writes made to the old store afterward will not appear in the new one.
+This code has not yet been validated on the hosted Supabase/Render services.
 
 ## Before scheduling a migration
 

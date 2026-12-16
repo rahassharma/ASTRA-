@@ -24,11 +24,13 @@ import container_build
 import durable_build
 import managed_build
 import postgres_fleet
+import native_fleet
 from fleet import Fleet, SCHEMA
 from ota_reports import freeze_due
 from releases import signed_message
 
 url=os.environ['ASTRA_TEST_POSTGRES_URL']
+native=os.getenv('ASTRA_TEST_NATIVE_FLEET')=='1'
 if not url.startswith('postgresql://postgres:postgres@localhost:5432/'):
     raise RuntimeError('Only disposable CI localhost PostgreSQL is allowed.')
 def connect(_):return psycopg.connect(url,sslmode='disable',connect_timeout=5)
@@ -40,7 +42,10 @@ with connect(url) as db:
     db.execute('DELETE FROM astra_private.fleet_image')
     db.execute('DELETE FROM astra_private.uno_build_jobs')
     db.execute('DELETE FROM astra_private.uno_build_workers')
-postgres_fleet.initialize(url,SCHEMA,connector=connect)
+    if native:
+        db.execute('DROP SCHEMA IF EXISTS astra_fleet_v1 CASCADE')
+        db.execute(Path(native_fleet.__file__).with_name('native_fleet_schema.sql').read_text())
+if not native:postgres_fleet.initialize(url,SCHEMA,connector=connect)
 real=postgres_fleet.transaction
 @contextmanager
 def transaction(url,schema,freeze,write=True):
@@ -53,10 +58,11 @@ cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(
 signing=ed25519.Ed25519PrivateKey.generate()
 with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dict(os.environ,{
     'ASTRA_FLEET_POSTGRES_URL':url,'ASTRA_BUILD_DATABASE_URL':url,
+    'ASTRA_EXPERIMENTAL_NATIVE_FLEET':'1' if native else '',
     'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode(),
     'ASTRA_MANAGED_BUILDER':'1','ASTRA_MANAGED_BUILDER_MODE':'durable','ASTRA_OTA_CA_PEM':cert,'ASTRA_OTA_DIR':tmp,
     'ASTRA_APPROVED_WORKER_IMAGE':os.environ['ASTRA_WORKER_IMAGE'],
-    'ASTRA_OTA_PUBLIC_KEY':signing.public_key().public_bytes_raw().hex()}), patch('postgres_fleet.transaction',transaction):
+    'ASTRA_OTA_PUBLIC_KEY':signing.public_key().public_bytes_raw().hex()}), patch('postgres_fleet.transaction',transaction),patch('native_fleet.open_postgres',connect):
     fleet=Fleet();fleet.member('alice',{'action':'sync','name':'Synthetic'})
     token=fleet.admin({'action':'enroll','device':'SYNTHETIC-UNO','farm':'workflow-alice'})['credential']
     beat={'device':'SYNTHETIC-UNO','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False}
@@ -92,4 +98,4 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     fleet.admin({'action':'update','kind':'OTA','devices':['SYNTHETIC-UNO'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
     offer=fleet.heartbeat(token,beat);image=fleet.download(offer['ticket'])
     assert hashlib.sha256(image).hexdigest()==status['digest']
-print('Synthetic durable queue, real isolated UNO compile, encrypted storage, signature, OTA offer and download passed.')
+print('Synthetic durable queue, '+('native fleet' if native else 'fleet image')+', real isolated UNO compile, encrypted storage, signature, OTA offer and download passed.')
