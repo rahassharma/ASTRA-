@@ -34,14 +34,13 @@ class NativeHTTPTests(unittest.TestCase):
         @contextmanager
         def connect(instance,write=True):
             with transaction(URL,freeze_due,write) as db:yield db
-        cases=('test_existing_database_restart_does_not_reoffer',
-               'test_short_ota_route_uses_same_one_time_grant',
-               'test_core_session_and_engine_isolation','test_owner_visibility',
-               'test_upload_then_confirm','test_ota_verified_receipt_is_not_application_or_telemetry',
-               'test_failed_partial_transfer','test_device_failure_details',
-               'test_untrusted_stage_is_not_logged','test_signed_delivery',
-               'test_tamper_and_revoke','test_duplicate_version_upload_and_queue',
-               'test_version_not_confirmed')
+        # One SQLite-specific test assumes each new Fleet(path) creates a fresh
+        # database; the native adapter intentionally shares its database. The
+        # parallel ticket race has a dedicated native transactional test.
+        excluded={'test_core_design_preview_is_separate_from_original',
+                  'test_core_auth_when_full_registry_sync_fails',
+                  'test_parallel_downloads_consume_ticket_at_most_once'}
+        cases=tuple(name for name in dir(LiveTests) if name.startswith('test_') and name not in excluded)
         for case in cases:
             with self.subTest(case=case):
                 with psycopg.connect(URL,sslmode='disable') as db:
@@ -53,5 +52,38 @@ class NativeHTTPTests(unittest.TestCase):
                         getattr(fixture,case)()
                 finally:
                     fixture.doCleanups()
+
+    def test_managed_build_credential_report_and_push_contracts(self):
+        import psycopg
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from fleet import Fleet
+        from ota_reports import freeze_due
+        from native_fleet_probe import transaction
+        from native_fleet_import import TABLES
+        from test_managed_build import ManagedBuildTests
+        from test_ota_reports import ReportTests
+        from test_push_notifications import PushTests
+        from test_credential_sync import CredentialSyncTests, FirebaseCredentialSyncTests
+        @contextmanager
+        def connect(instance,write=True):
+            with transaction(URL,freeze_due,write) as db:yield db
+        # These tests inspect a SQLite file directly; native storage has none.
+        excluded={'test_scheduler_freezes_without_user_request_and_stops',
+                  'test_authentication_revision_and_encrypted_storage',
+                  'test_token_saved_encrypted_at_enrollment_before_wifi_sync'}
+        for cls in (ManagedBuildTests,ReportTests,PushTests,CredentialSyncTests,FirebaseCredentialSyncTests):
+            for case in (name for name in dir(cls) if name.startswith('test_') and name not in excluded):
+                with self.subTest(cls=cls.__name__,case=case):
+                    with psycopg.connect(URL,sslmode='disable') as db:
+                        db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in TABLES)+' RESTART IDENTITY CASCADE')
+                    fixture=cls(methodName=case)
+                    try:
+                        with patch.object(Fleet,'connect',connect),patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':URL}):
+                            fixture.setUp()
+                            getattr(fixture,case)()
+                    finally:
+                        fixture.doCleanups()
+
 
 if __name__=='__main__':unittest.main()

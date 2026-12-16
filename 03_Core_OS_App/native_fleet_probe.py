@@ -56,6 +56,10 @@ class Cursor:
 
 class Connection:
     def __init__(self,pg):self.pg=pg
+    @property
+    def in_transaction(self):
+        return self.pg.info.transaction_status in (psycopg.pq.TransactionStatus.INTRANS,
+                                                   psycopg.pq.TransactionStatus.INERROR)
     def _sql(self,query):
         # Legacy Core session code still uses SQLite REPLACE. No production
         # backend file is changed by this test-only compatibility probe.
