@@ -103,6 +103,35 @@ class NativeSchemaTests(unittest.TestCase):
                 db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='probe-board'")
                 db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='probe'")
 
+    def test_existing_fleet_contracts_via_native_probe(self):
+        # Reuse selected application contracts, with a fresh isolated schema for
+        # each case. This is not a replacement for the full production suite.
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from fleet import Fleet
+        from ota_reports import freeze_due
+        from native_fleet_probe import transaction
+        from native_fleet_import import TABLES
+        from test_fleet import FleetTests
+        @contextmanager
+        def connect(instance,write=True):
+            with transaction(URL,freeze_due,write) as db:yield db
+        cases=('test_analytics','test_ticket_lifecycle','test_enrollment_isolation_and_revoke',
+               'test_atomic_bulk_and_ack','test_support_is_private')
+        for case in cases:
+            with self.subTest(case=case):
+                with psycopg.connect(URL,sslmode='disable') as db:
+                    db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in TABLES)+' RESTART IDENTITY CASCADE')
+                fixture=FleetTests(methodName=case)
+                try:
+                    with patch.object(Fleet,'connect',connect),patch.dict(os.environ,{'ASTRA_FLEET_POSTGRES_URL':URL}):
+                        fixture.setUp()
+                        getattr(fixture,case)()
+                finally:
+                    fixture.doCleanups()
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in TABLES)+' RESTART IDENTITY CASCADE')
+
     def test_concurrent_synthetic_heartbeats_through_native_probe(self):
         # Preliminary correctness probe, not production throughput or an SLA.
         import concurrent.futures
