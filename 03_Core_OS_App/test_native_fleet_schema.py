@@ -136,7 +136,21 @@ class NativeSchemaTests(unittest.TestCase):
                 fleet.admin({'action':'update','kind':'OTA','devices':[device],
                              'target':'3.0.5','digest':digest,'confirm':'INSTALL'})
                 offer=fleet.heartbeat(token,beat)
-                self.assertEqual(fleet.download(offer['ticket']),image)
+                # Force two readers past the initial ticket lookup concurrently.
+                # Serializable transactions must never return the image twice.
+                import fleet as fleet_module
+                import concurrent.futures
+                original=fleet_module.verified_release;barrier=threading.Barrier(2)
+                def synchronize(*args):
+                    value=original(*args);barrier.wait(timeout=10);return value
+                def download():
+                    try:return fleet.download(offer['ticket'])
+                    except (PermissionError,psycopg.errors.SerializationFailure):return None
+                with patch('fleet.verified_release',side_effect=synchronize):
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                        downloads=list(pool.map(lambda _:download(),range(2)))
+                self.assertEqual(downloads.count(image),1)
+                self.assertEqual(downloads.count(None),1)
                 with self.assertRaises(PermissionError):fleet.download(offer['ticket'])
         finally:
             # Isolated test schema is discarded by tearDownClass; explicit cleanup

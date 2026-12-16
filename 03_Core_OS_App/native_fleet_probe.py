@@ -71,8 +71,11 @@ class Connection:
 def transaction(url,freeze_due,write=True):
     if urlsplit(url).hostname != 'localhost':raise ValueError('Local test database required.')
     with psycopg.connect(url,sslmode='disable',connect_timeout=5) as pg:
+        # Fail conflicting mutations rather than replaying an uncertain OTA.
+        # Application-level retries and side effects remain unimplemented.
+        pg.execute('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE')
         pg.execute('SET LOCAL search_path = astra_fleet_v1, pg_catalog')
-        # This probe is deliberately not safe for concurrent production writes.
+        # This probe is deliberately not safe for production writes.
         db=Connection(pg)
         if write:
             import time
