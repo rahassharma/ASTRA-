@@ -65,6 +65,10 @@ def import_test_backup(source, url):
             raise ValueError('Source tables do not match the native schema.')
         with psycopg.connect(url,sslmode='disable',connect_timeout=5) as pg:
             pg.execute('SET LOCAL search_path = astra_fleet_v1, pg_catalog')
+            # Checking emptiness and importing must be one isolated operation;
+            # a concurrent importer must wait and observe the committed rows.
+            pg.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE').format(
+                sql.SQL(',').join(sql.Identifier(table) for table in TABLES)))
             for table in TABLES:
                 if pg.execute(sql.SQL('SELECT EXISTS (SELECT 1 FROM {})').format(sql.Identifier(table))).fetchone()[0]:
                     raise ValueError('Target native fleet schema is not empty.')
