@@ -83,6 +83,10 @@ image[32:64]=hashlib.sha256(header).digest()
                 worker.build_one(**args,source_sha256='0'*64,bundle_sha256=self.bundle,arduino_cli=str(cli))
 
     def test_bundle_digest_includes_all_fixed_headers_and_rejects_tampering(self):
+        original=worker.read_bundle()
+        for name in worker.IMPLEMENTATION_FILES:
+            changed=dict(original);changed[name]=changed[name]+b'\n# modified'
+            self.assertNotEqual(worker.bundle_digest(changed),self.bundle)
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             for name in worker.SOURCE_FILES:
@@ -94,6 +98,34 @@ image[32:64]=hashlib.sha256(header).digest()
                 self.assertNotEqual(worker.bundle_digest(),before)
                 with self.assertRaisesRegex(ValueError,'bundle'):
                     worker.build_one(**self.values(),source_sha256=self.approved,bundle_sha256=before,arduino_cli='not-run')
+
+    def test_validated_bundle_bytes_are_the_ones_compiled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for name in worker.SOURCE_FILES:
+                (root/name).write_bytes((worker.SKETCH.parent/name).read_bytes())
+            expected=hashlib.sha256((root/'wifi_ble.h').read_bytes()).hexdigest()
+            cli=root/'fake-cli'
+            cli.write_text("""#!/usr/bin/env python3
+import sys,pathlib,hashlib
+args=sys.argv
+sketch=pathlib.Path(args[-1])
+assert hashlib.sha256((sketch/'wifi_ble.h').read_bytes()).hexdigest()==%r
+out=pathlib.Path(args[args.index('--output-dir')+1])
+image=bytearray(256);image[:4]=(0x20007000).to_bytes(4,'little');image[4:8]=(0x4009).to_bytes(4,'little')
+(out/(sketch.name+'.ino.bin')).write_bytes(image)
+""" % expected)
+            cli.chmod(0o700)
+            with patch.object(worker,'SKETCH',root/worker.SKETCH.name):
+                real_read=worker.read_bundle
+                def change_after_read():
+                    result=real_read()
+                    (root/'wifi_ble.h').write_bytes(b'changed after validation read')
+                    return result
+                with patch.object(worker,'read_bundle',side_effect=change_after_read):
+                    image=worker.build_one(**self.values(),source_sha256=self.approved,
+                                           bundle_sha256=self.bundle,arduino_cli=str(cli))
+                self.assertEqual(len(image),256)
 
     def test_failure_and_timeout_do_not_return_compiler_output(self):
         with tempfile.TemporaryDirectory() as tmp:

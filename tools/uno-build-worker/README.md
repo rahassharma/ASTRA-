@@ -68,8 +68,9 @@ queue mode below is separate and must be configured explicitly. Render
 Free generally cannot be assumed to provide Docker. Browser signing and separate
 `INSTALL` remain required. The image must be built again after an approved sketch or support-header
 change. The uploaded `.ino` digest is checked separately, and the durable worker
-pins a bundle hash over the fixed `.ino`, `wifi_ble.h`, and `wifi_store.h` files;
-the actual container verifies both before compiling. The worker image and compiler
+pins a bundle hash over the fixed `.ino`, `wifi_ble.h`, `wifi_store.h`, worker
+implementation and container entrypoint; the actual container verifies both
+before compiling using the same source bytes it validated. The worker image and compiler
 libraries are still separately trusted and must be reviewed/pinned. This bundle
 protocol is incompatible with earlier worker images: rebuild and restart all
 workers together. Jobs queued or ready under the old single-file pin cannot be

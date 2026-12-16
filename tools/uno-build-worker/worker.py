@@ -22,13 +22,22 @@ SKETCH = ROOT / '03_Core_OS_App/astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_
 FQBN = 'arduino:renesas_uno:unor4wifi'
 MAX_IMAGE = 0x40000 - 0x4000
 SOURCE_FILES = (SKETCH.name, 'wifi_ble.h', 'wifi_store.h')
+IMPLEMENTATION_FILES = ('worker.py', 'container_entry.py')
 
 
-def bundle_digest():
-    """Bind the entire fixed sketch bundle, not only its uploaded .ino."""
+def read_bundle():
+    """Read the fixed inputs once so validation and compilation use the same bytes."""
+    bundle={name:(SKETCH.parent / name).read_bytes() for name in SOURCE_FILES}
+    bundle.update({name:(Path(__file__).parent / name).read_bytes() for name in IMPLEMENTATION_FILES})
+    return bundle
+
+
+def bundle_digest(bundle=None):
+    """Bind fixed sketch files and worker implementation, not only the .ino."""
+    if bundle is None: bundle=read_bundle()
     digest = hashlib.sha256(b'ASTRA-UNO-SOURCE-BUNDLE/1\0')
-    for name in SOURCE_FILES:
-        data = (SKETCH.parent / name).read_bytes()
+    for name in SOURCE_FILES + IMPLEMENTATION_FILES:
+        data = bundle[name]
         encoded = name.encode('ascii')
         digest.update(len(encoded).to_bytes(2, 'big'))
         digest.update(encoded)
@@ -92,10 +101,11 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, 
     trusted local configuration, never a value supplied by a remote requester.
     """
     header = make_header(device, token, ssid, password, version, ca_pem, ping_host)
-    source = SKETCH.read_bytes()
+    bundle = read_bundle()
+    source = bundle[SKETCH.name]
     if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
         raise ValueError('Approved sketch digest does not match the worker source.')
-    if not isinstance(bundle_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', bundle_sha256) or not hmac.compare_digest(bundle_digest(), bundle_sha256):
+    if not isinstance(bundle_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', bundle_sha256) or not hmac.compare_digest(bundle_digest(bundle), bundle_sha256):
         raise ValueError('Approved source bundle does not match the worker source.')
     if not 1 <= timeout <= 1800:
         raise ValueError('Invalid build timeout.')
@@ -106,7 +116,7 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, 
         (sketch / SKETCH.name).write_bytes(source)
         # Fixed trusted support headers, never supplied by a remote request.
         for name in ('wifi_ble.h','wifi_store.h'):
-            (sketch / name).write_bytes((SKETCH.parent / name).read_bytes())
+            (sketch / name).write_bytes(bundle[name])
         secret = sketch / 'arduino_secrets.h'
         fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as f:
