@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install 'cryptography>=43,<48' 'psycopg[binary]>=3.2,<4'
+      - run: python -m pip install 'cryptography>=43,<48' 'psycopg[binary]>=3.2,<4' 'requests==2.32.3'
       - name: Install UNO toolchain for sandbox image
         run: |
           arduino-cli core update-index

@@ -7,6 +7,7 @@ import base64
 from contextlib import contextmanager
 import datetime
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import sys
@@ -62,6 +63,10 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     fleet.heartbeat(token,beat)
     fleet.sync_wifi_credentials(token,{'device':'SYNTHETIC-UNO','revision':1,'ssid':'fixture network','password':'fixture password'})
     queue=durable_build.Queue(connect)
+    worker_path=Path(__file__).with_name('run_durable_worker.py')
+    worker_spec=importlib.util.spec_from_file_location('durable_worker_preflight_integration',worker_path)
+    worker_module=importlib.util.module_from_spec(worker_spec);worker_spec.loader.exec_module(worker_module)
+    worker_module.check_databases(queue,url,connect_fleet=connect)
     manager=durable_build.DurableBuilds(managed_build.ManagedBuilds(),queue)
     source,ca=manager._pins();queue.heartbeat('synthetic-worker',source,ca)
     assert manager.configured()
