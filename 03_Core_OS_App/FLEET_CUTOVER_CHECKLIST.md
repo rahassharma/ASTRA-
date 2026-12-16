@@ -30,8 +30,17 @@ and may stop without warning; use synthetic credentials until a security review.
 2. Determine a supported way to stop **all** writers and take a verified,
    encrypted, self-contained SQLite backup using SQLite's backup API, including
    all committed WAL contents. A raw copy of the `.sqlite3` file while writers
-   run is not a consistent backup. Render Free shell/backup availability must be
-   verified separately; do not assume shell or a persistent disk exists.
+   run is not a consistent backup. For an operator with secure host access,
+   `backup_fleet_sqlite.py SOURCE DESTINATION` creates a new owner-only,
+   self-contained SQLite backup using SQLite's backup API and refuses overwrite.
+   Run it on the actual host, with the SQLite file and its WAL accessible; a
+   Codespace copy is not the Render fleet. Choose a private destination outside
+   the checkout, transfer and retain it encrypted, and independently verify a
+   restore. The backup reflects a consistent point in time but does not stop
+   subsequent writes; a final cutover still requires stopping all writers first.
+   Render Free shell/backup availability must be verified separately; do not
+   assume shell or a persistent disk exists. This tool does not provide remote
+   access, deploy itself, or solve ephemeral host storage.
 3. Rehearse on an isolated environment and a synthetic backup. Test restore,
    matching record counts, OTA state, Firebase reconciliation and one-use
    grants. No device flash and no real `INSTALL` in the rehearsal.
