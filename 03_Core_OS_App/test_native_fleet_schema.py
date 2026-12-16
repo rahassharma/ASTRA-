@@ -53,6 +53,25 @@ class NativeSchemaTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM device_token_vault').fetchone()[0],0)
             db.rollback()
 
+    def test_thousand_synthetic_devices_with_parallel_updates(self):
+        # Checks row-level correctness on disposable local PG, not capacity/SLA.
+        import concurrent.futures
+        with psycopg.connect(URL,sslmode='disable') as db:
+            db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('load','owner','test')")
+            with db.cursor() as cur:
+                cur.executemany("INSERT INTO astra_fleet_v1.devices(id,farm,model,enrolled) VALUES(%s,'load','UNO',1)",
+                                [(f'load-{i:04}',) for i in range(1000)])
+        def update(group):
+            with psycopg.connect(URL,sslmode='disable') as db:
+                for i in group:
+                    db.execute('UPDATE astra_fleet_v1.devices SET seen=1 WHERE id=%s',(f'load-{i:04}',))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(update,[range(i,1000,8) for i in range(8)]))
+        with psycopg.connect(URL,sslmode='disable') as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM astra_fleet_v1.devices WHERE farm='load' AND seen=1").fetchone()[0],1000)
+            db.execute("DELETE FROM astra_fleet_v1.devices WHERE farm='load'")
+            db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='load'")
+
     def test_sqlite_import_preserves_data_and_refuses_populated_target(self):
         import tempfile
         from native_fleet_import import import_test_backup
