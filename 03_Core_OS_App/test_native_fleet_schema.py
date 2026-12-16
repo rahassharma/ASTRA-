@@ -53,6 +53,30 @@ class NativeSchemaTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM device_token_vault').fetchone()[0],0)
             db.rollback()
 
+    def test_sqlite_import_preserves_data_and_refuses_populated_target(self):
+        import tempfile
+        from native_fleet_import import import_test_backup
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'offline.sqlite'
+            with sqlite3.connect(path) as db:
+                db.executescript(SCHEMA)
+                db.execute("INSERT INTO farms(id,owner,name) VALUES('imported','owner','name')")
+                db.execute("INSERT INTO devices(id,farm,model,enrolled) VALUES('board','imported','UNO',1)")
+                db.execute("INSERT INTO support(id) VALUES('import-ticket')")
+                db.execute("INSERT INTO ticket_events(seq,ticket) VALUES(42,'import-ticket')")
+            import_test_backup(path,URL)
+            with psycopg.connect(URL,sslmode='disable') as db:
+                self.assertEqual(db.execute("SELECT id FROM astra_fleet_v1.devices WHERE id='board'").fetchone()[0],'board')
+                seq=db.execute("INSERT INTO astra_fleet_v1.ticket_events(ticket) VALUES('import-ticket') RETURNING seq").fetchone()[0]
+                self.assertGreater(seq,42)
+            with self.assertRaisesRegex(ValueError,'not empty'):import_test_backup(path,URL)
+            with psycopg.connect(URL,sslmode='disable') as db:
+                db.execute("DELETE FROM astra_fleet_v1.ticket_events WHERE ticket='import-ticket'")
+                db.execute("DELETE FROM astra_fleet_v1.support WHERE id='import-ticket'")
+                db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='board'")
+                db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='imported'")
+            with self.assertRaisesRegex(ValueError,'localhost'):import_test_backup(path,'postgresql://example.com/db')
+
     def test_distinct_device_rows_allow_concurrent_writes(self):
         with psycopg.connect(URL,sslmode='disable') as db:
             db.execute("INSERT INTO astra_fleet_v1.farms(id,owner,name) VALUES('concurrent','owner','farm')")
