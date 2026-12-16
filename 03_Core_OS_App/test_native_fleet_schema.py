@@ -224,6 +224,25 @@ class NativeSchemaTests(unittest.TestCase):
             with psycopg.connect(URL,sslmode='disable') as db:
                 db.execute('TRUNCATE '+','.join('astra_fleet_v1.'+t for t in __import__('native_fleet_import').TABLES)+' RESTART IDENTITY CASCADE')
 
+    def test_import_verification_mismatch_rolls_back(self):
+        import tempfile
+        from unittest.mock import patch
+        import native_fleet_import as importer
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'offline.sqlite'
+            with sqlite3.connect(path) as db:
+                db.executescript(SCHEMA)
+                db.execute("INSERT INTO farms(id,owner,name) VALUES('private','owner','name')")
+            original=importer.row_fingerprint;calls=[]
+            def mismatch(rows):
+                value=original(rows);calls.append(1)
+                return (value[0]+1,*value[1:]) if len(calls)==2 else value
+            with patch.object(importer,'row_fingerprint',side_effect=mismatch):
+                with self.assertRaisesRegex(ValueError,'verification failed'):
+                    importer.import_test_backup(path,URL)
+            with psycopg.connect(URL,sslmode='disable') as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM astra_fleet_v1.farms').fetchone()[0],0)
+
     def test_sqlite_import_preserves_data_and_refuses_populated_target(self):
         import tempfile
         from native_fleet_import import import_test_backup
@@ -231,13 +250,15 @@ class NativeSchemaTests(unittest.TestCase):
             path=Path(tmp)/'offline.sqlite'
             with sqlite3.connect(path) as db:
                 db.executescript(SCHEMA)
-                db.execute("INSERT INTO farms(id,owner,name) VALUES('imported','owner','name')")
+                db.execute("INSERT INTO farms(id,owner,name,area) VALUES('imported','owner','α',12.5)")
                 db.execute("INSERT INTO devices(id,farm,model,enrolled) VALUES('board','imported','UNO',1)")
+                db.execute("INSERT INTO wifi_credential_vault VALUES('board',1,?,?)",(b'nonce',b'\x00ciphertext'))
                 db.execute("INSERT INTO support(rowid,id) VALUES(37,'import-ticket')")
                 db.execute("INSERT INTO ticket_events(seq,ticket) VALUES(42,'import-ticket')")
             import_test_backup(path,URL)
             with psycopg.connect(URL,sslmode='disable') as db:
                 self.assertEqual(db.execute("SELECT id FROM astra_fleet_v1.devices WHERE id='board'").fetchone()[0],'board')
+                self.assertEqual(db.execute("SELECT ciphertext FROM astra_fleet_v1.wifi_credential_vault WHERE device='board'").fetchone()[0],b'\x00ciphertext')
                 self.assertEqual(db.execute("SELECT rowid FROM astra_fleet_v1.support WHERE id='import-ticket'").fetchone()[0],37)
                 self.assertGreater(db.execute("INSERT INTO astra_fleet_v1.support(id) VALUES('later-ticket') RETURNING rowid").fetchone()[0],37)
                 seq=db.execute("INSERT INTO astra_fleet_v1.ticket_events(ticket) VALUES('import-ticket') RETURNING seq").fetchone()[0]
@@ -246,6 +267,7 @@ class NativeSchemaTests(unittest.TestCase):
             with psycopg.connect(URL,sslmode='disable') as db:
                 db.execute("DELETE FROM astra_fleet_v1.ticket_events WHERE ticket='import-ticket'")
                 db.execute("DELETE FROM astra_fleet_v1.support WHERE id IN ('import-ticket','later-ticket')")
+                db.execute("DELETE FROM astra_fleet_v1.wifi_credential_vault WHERE device='board'")
                 db.execute("DELETE FROM astra_fleet_v1.devices WHERE id='board'")
                 db.execute("DELETE FROM astra_fleet_v1.farms WHERE id='imported'")
             with self.assertRaisesRegex(ValueError,'localhost'):import_test_backup(path,'postgresql://example.com/db')
