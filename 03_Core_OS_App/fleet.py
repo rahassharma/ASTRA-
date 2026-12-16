@@ -193,7 +193,7 @@ def ota_diagnostic(db, job, code, source, native=None):
     if type(native) is not int or not -2147483648 <= native <= 2147483647:
         native = None
     db.execute(
-        "INSERT OR REPLACE INTO ota_diagnostics VALUES(?,?,?,?)",
+        "INSERT INTO ota_diagnostics VALUES(?,?,?,?) ON CONFLICT(job) DO UPDATE SET code=excluded.code,source=excluded.source,native=excluded.native",
         (job["id"], code, source, native),
     )
     db.execute("INSERT INTO ota_diagnostic_events(job,ts,code,source,native) VALUES(?,?,?,?,?)",
@@ -455,7 +455,7 @@ def update_ticket(db, p, now, owner=None):
 
 def archive_farm(db, farm, now):
     """Retain historical records but retire every device and job in this farm."""
-    if not db.execute("INSERT OR IGNORE INTO removed_farms VALUES(?,?)", (farm, now)).rowcount:
+    if not db.execute("INSERT INTO removed_farms VALUES(?,?) ON CONFLICT DO NOTHING", (farm, now)).rowcount:
         return
     db.execute(
         "UPDATE devices SET revoked=?,credential=NULL WHERE farm=? AND revoked IS NULL",
@@ -574,7 +574,7 @@ class Fleet:
             raise ValueError("Missing Core credential digest.")
         with self.connect() as db:
             db.execute(
-                "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO farms VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                 tuple(
                     farm.get(k)
                     for k in (
@@ -613,7 +613,7 @@ class Fleet:
                     and row["credential"] != node["core_hash"]
                 ):
                     raise ValueError("Core credential conflict.")
-                db.execute("INSERT OR IGNORE INTO core_backups VALUES(?)", (device,))
+                db.execute("INSERT INTO core_backups VALUES(?) ON CONFLICT DO NOTHING", (device,))
             elif not row:
                 db.execute("INSERT INTO firebase_links VALUES(?,0)", (device,))
             if row and row["revoked"]:
@@ -980,7 +980,7 @@ class Fleet:
                         (ticket, owner, text(p, "topic", 240), message, now, now),
                     )
                 db.execute(
-                    "INSERT OR IGNORE INTO ticket_meta VALUES(?,'Setup assistance','','',1)",
+                    "INSERT INTO ticket_meta VALUES(?,'Setup assistance','','',1) ON CONFLICT DO NOTHING",
                     (ticket,),
                 )
                 ticket_event(db, ticket, "Admin", message, "Sent", now)
@@ -1031,8 +1031,8 @@ class Fleet:
             db.execute("INSERT INTO ota_release_registry VALUES(?,?,?,?) ON CONFLICT(device,target,digest) DO NOTHING",
                        (device,target,digest,int(time.time())))
             if expected_revision is not None:
-                db.execute("INSERT OR REPLACE INTO ota_build_bindings VALUES(?,?,?,?)",(device,target,digest,expected_revision))
-                db.execute("INSERT OR REPLACE INTO ota_build_runtime_pins VALUES(?,?,?,?,?)",(device,target,digest,expected_ca,expected_ping_host))
+                db.execute("INSERT INTO ota_build_bindings VALUES(?,?,?,?) ON CONFLICT(device,target,digest) DO UPDATE SET revision=excluded.revision",(device,target,digest,expected_revision))
+                db.execute("INSERT INTO ota_build_runtime_pins VALUES(?,?,?,?,?) ON CONFLICT(device,target,digest) DO UPDATE SET ca_fingerprint=excluded.ca_fingerprint,ping_host=excluded.ping_host",(device,target,digest,expected_ca,expected_ping_host))
             audit(db, "Signed OTA staged", device, f"{target} · {digest}")
             return dict(device=device, target=target, digest=digest, size=len(image))
 
@@ -1467,7 +1467,7 @@ class Fleet:
                 if db.execute("SELECT 1 FROM removed_farms WHERE id=?", ("workflow-" + owner,)).fetchone():
                     continue
                 count += db.execute(
-                    "INSERT OR IGNORE INTO farms VALUES(?,?,?,?,?,?,?)",
+                    "INSERT INTO farms VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                     (
                         "workflow-" + owner,
                         owner,
@@ -1527,7 +1527,7 @@ class Fleet:
             result=wifi_provisioning.packet(device,token,p['revision'],p['challenge'],p['ssid'],p['password'])
             if db.execute("SELECT 1 FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",(device,)).fetchone():
                 raise ValueError('Wait for the pending firmware update to finish or be safely resolved before changing Wi-Fi.')
-            db.execute("INSERT OR IGNORE INTO wifi_store_required(device) VALUES(?)",(device,))
+            db.execute("INSERT INTO wifi_store_required(device) VALUES(?) ON CONFLICT DO NOTHING",(device,))
             return result
 
     def member(self, owner, p):

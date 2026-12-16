@@ -88,9 +88,9 @@ def unsubscribe(db, owner, subscription):
 
 
 def enqueue(db, owner, ticket, now):
-    return db.execute('''INSERT OR IGNORE INTO push_deliveries
+    return db.execute('''INSERT INTO push_deliveries
         (ticket,subscription,owner,status,attempts,next_attempt,lease_until)
-        SELECT ?,id,?,'pending',0,?,0 FROM push_subscriptions WHERE owner=?''',
+        SELECT ?,id,?,'pending',0,?,0 FROM push_subscriptions WHERE owner=? ON CONFLICT DO NOTHING''',
         (ticket,owner,now,owner)).rowcount
 
 
