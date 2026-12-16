@@ -72,8 +72,8 @@ pins a bundle hash over the fixed `.ino`, `wifi_ble.h`, `wifi_store.h`, worker
 implementation and container entrypoint; the actual container verifies both
 before compiling using the same source bytes it validated. The worker image and compiler
 libraries are still separately trusted and must be reviewed/pinned. This bundle
-protocol is incompatible with earlier worker images: rebuild and restart all
-workers together. Jobs queued or ready under the old single-file pin cannot be
+protocol is incompatible with earlier worker images and queues using the old
+single-file pin: rebuild and restart all workers together. Jobs queued or ready under the old single-file pin cannot be
 claimed/staged by the new protocol; inspect and explicitly discard/rebuild them.
 Never assume an old job was installed or automatically cancelled. No hardware
 safety claim follows from compilation.
@@ -93,13 +93,18 @@ OTA/flash retention; do not use an unverified build on a field device.
    least-privileged private database connections; do not put credentials in code.
 2. The web process needs `ASTRA_MANAGED_BUILDER=1`,
    `ASTRA_MANAGED_BUILDER_MODE=durable`, `ASTRA_BUILD_DATABASE_URL`,
-   `ASTRA_FLEET_POSTGRES_URL`, `ASTRA_CREDENTIAL_VAULT_KEY` and
-   `ASTRA_OTA_CA_PEM`, plus the existing signed-release storage and public key.
+   `ASTRA_FLEET_POSTGRES_URL`, `ASTRA_CREDENTIAL_VAULT_KEY`,
+   `ASTRA_OTA_CA_PEM`, and `ASTRA_APPROVED_WORKER_IMAGE` (the reviewed local
+   worker image ID, `sha256:...`), plus the existing signed-release storage and public key.
    An online compatible worker is required before it advertises build readiness.
 3. A separately hosted always-on Linux machine needs the same repository revision,
    PostgreSQL URLs, vault key, OTA CA and Firebase configuration (for Firebase
    devices). Install dependencies, build the network-isolated worker container
-   described above and set `ASTRA_WORKER_IMAGE` to its immutable local image ID.
+   described above and set both `ASTRA_WORKER_IMAGE` and
+   `ASTRA_APPROVED_WORKER_IMAGE` to that exact immutable local image ID. The web
+   process must use the same approved ID. Queue claims bind both this image ID
+   and the source bundle; a mismatched profile cannot claim or stage its jobs.
+   Workers with DB access remain trusted; this is not remote attestation.
    Start `python tools/uno-build-worker/run_durable_worker.py` under a supervisor.
    Before advertising availability, the worker checks it can read both queue
    tables, has the PostgreSQL privileges needed for queue claims/heartbeats,

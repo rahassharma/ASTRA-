@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     'ASTRA_FLEET_POSTGRES_URL':url,'ASTRA_BUILD_DATABASE_URL':url,
     'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode(),
     'ASTRA_MANAGED_BUILDER':'1','ASTRA_OTA_CA_PEM':cert,'ASTRA_OTA_DIR':tmp,
+    'ASTRA_APPROVED_WORKER_IMAGE':os.environ['ASTRA_WORKER_IMAGE'],
     'ASTRA_OTA_PUBLIC_KEY':signing.public_key().public_bytes_raw().hex()}), patch('postgres_fleet.transaction',transaction):
     fleet=Fleet();fleet.member('alice',{'action':'sync','name':'Synthetic'})
     token=fleet.admin({'action':'enroll','device':'SYNTHETIC-UNO','farm':'workflow-alice'})['credential']

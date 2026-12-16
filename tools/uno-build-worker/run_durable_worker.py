@@ -2,7 +2,7 @@
 """Run on an independently hosted Docker-capable worker, not the Render web process.
 
 Requires the same pinned repository revision, fleet/queue PostgreSQL URLs, vault
-key and CA as the backend. Docker compiles each job offline as an unprivileged,
+key, approved image ID and CA as the backend. Docker compiles each job offline as an unprivileged,
 read-only container. It must never log generated headers or firmware.
 """
 import os
@@ -51,11 +51,13 @@ def check_databases(queue, fleet_url, connect_fleet=open_postgres):
 
 
 def main():
-    required=('ASTRA_FLEET_POSTGRES_URL','ASTRA_BUILD_DATABASE_URL','ASTRA_CREDENTIAL_VAULT_KEY','ASTRA_OTA_CA_PEM','ASTRA_WORKER_IMAGE')
+    required=('ASTRA_FLEET_POSTGRES_URL','ASTRA_BUILD_DATABASE_URL','ASTRA_CREDENTIAL_VAULT_KEY','ASTRA_OTA_CA_PEM','ASTRA_WORKER_IMAGE','ASTRA_APPROVED_WORKER_IMAGE')
     missing=[name for name in required if not os.getenv(name)]
     if missing:raise SystemExit('Missing worker configuration: '+', '.join(missing))
     if not re.fullmatch(r'sha256:[a-f0-9]{64}',os.environ['ASTRA_WORKER_IMAGE']):
         raise SystemExit('ASTRA_WORKER_IMAGE must be a reviewed immutable local Docker image ID.')
+    if os.environ['ASTRA_WORKER_IMAGE'] != os.environ['ASTRA_APPROVED_WORKER_IMAGE']:
+        raise SystemExit('The local worker image does not match the approved worker image.')
     _key()
     try:
         subprocess.run(['docker','image','inspect',os.environ['ASTRA_WORKER_IMAGE']],

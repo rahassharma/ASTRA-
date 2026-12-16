@@ -95,6 +95,7 @@ class DurableQueueTests(unittest.TestCase):
             def bundle_digest(self):return 'a'*64
         manager=durable.DurableBuilds(Base(),self.q)
         manager.validate_request=lambda target,source: (None,self.ca)
+        manager._pins=lambda: (self.source,self.ca)
         source=self.source
         entry=dict(device='node',revision=1,ping_host=None,ca_fingerprint=self.ca)
         with self.assertRaisesRegex(ValueError,'distinct'):

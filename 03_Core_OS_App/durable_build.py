@@ -38,6 +38,14 @@ def _key():
     return hmac.new(master, b'ASTRA-UNO-BUILD-IMAGE/1', hashlib.sha256).digest()
 
 
+def source_profile_pin(bundle, image):
+    """Bind queue claims to a reviewed source bundle and immutable worker image."""
+    if (not isinstance(bundle,str) or not re.fullmatch(r'[a-f0-9]{64}',bundle) or
+        not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image)):
+        raise ValueError('Configure the reviewed immutable worker image and source bundle.')
+    return hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/1\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+
+
 def _aad(job, device, target):
     return f'ASTRA-BUILD-IMAGE/1\n{job}\n{device}\n{target}'.encode('ascii')
 
@@ -195,7 +203,8 @@ class DurableBuilds:
         pem=os.getenv('ASTRA_OTA_CA_PEM','')
         try: cert=x509.load_pem_x509_certificate(pem.encode('ascii'))
         except (ValueError,UnicodeError): raise ValueError('The configured OTA certificate is invalid.') from None
-        return self.base.bundle_digest(), cert.fingerprint(hashes.SHA256()).hex()
+        profile=source_profile_pin(self.base.bundle_digest(),os.getenv('ASTRA_APPROVED_WORKER_IMAGE'))
+        return profile, cert.fingerprint(hashes.SHA256()).hex()
     def configured(self):
         if os.getenv('ASTRA_MANAGED_BUILDER')!='1' or not os.getenv('ASTRA_FLEET_POSTGRES_URL') or not os.getenv('ASTRA_BUILD_DATABASE_URL'):
             return False
@@ -229,7 +238,10 @@ class DurableBuilds:
             if (type(approved_revision) is not int or config['revision']!=approved_revision or
                 config['ping_host']!=approved_host or not isinstance(approved_ca,str) or not hmac.compare_digest(ca,approved_ca)):
                 raise ValueError('The reviewed settings changed. Review the header again.')
-            return {'job':self.queue.enqueue(device,target,self.base.bundle_digest(),approved_revision,approved_host,ca)}
+            profile,current_ca=self._pins()
+            if not hmac.compare_digest(ca,current_ca):
+                raise ValueError('The reviewed settings changed. Review the header again.')
+            return {'job':self.queue.enqueue(device,target,profile,approved_revision,approved_host,ca)}
         finally:config.clear()
     def start_batch(self,fleet,target,source,entries):
         _,ca=self.validate_request(target,source)
@@ -254,7 +266,10 @@ class DurableBuilds:
                 finally:config.clear()
         # One database transaction: no partial batch if enqueue fails. The worker
         # rechecks credentials again before compiling each job.
-        return {'jobs':self.queue.enqueue_batch(target,self.base.bundle_digest(),clean)}
+        profile,current_ca=self._pins()
+        if not hmac.compare_digest(ca,current_ca):
+            raise ValueError('The reviewed settings changed. Review the header again.')
+        return {'jobs':self.queue.enqueue_batch(target,profile,clean)}
     def status(self,job):return self.queue.status(job)
     def list(self,cursor=None):return self.queue.recent(cursor)
     def discard(self,job):return self.queue.discard(job)
@@ -270,9 +285,15 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         if config['revision']!=job['revision'] or config['ping_host']!=job['ping_host']:
             raise ValueError('Reviewed credentials changed.')
         import managed_build
-        sketch_digest=managed_build.ManagedBuilds().source_digest()
+        manager=managed_build.ManagedBuilds()
+        sketch_digest=manager.source_digest()
+        bundle=manager.bundle_digest()
+        image=os.getenv('ASTRA_WORKER_IMAGE')
+        approved=os.getenv('ASTRA_APPROVED_WORKER_IMAGE')
+        if (image!=approved or not hmac.compare_digest(source_profile_pin(bundle,image),job['source_digest'])):
+            raise ValueError('Approved worker profile changed.')
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
-                    version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=job['source_digest'],
+                    version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
                     ping_host=config['ping_host'],timeout=900)
         queue.finish(job,package(raw))
     except Exception:
