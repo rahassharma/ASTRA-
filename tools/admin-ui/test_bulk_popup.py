@@ -3,6 +3,7 @@
 Run with Playwright installed and ASTRA_TEST_CHROMIUM set to a Chromium binary.
 The page and all API results are local mocks; no device or cloud is contacted.
 """
+import base64
 import hashlib
 import http.server
 import os
@@ -86,7 +87,7 @@ class BulkPopupBrowserTest(unittest.TestCase):
               };
               prepareManagedOTA(fixture,fixture.devices,{selectAll:false});
             }""")
-            custom=b'// uploaded sketch\nvoid setup(){}\nvoid loop(){}\n'
+            custom=(ROOT/'03_Core_OS_App/astra_node_uno_r4_v4/astra_node_uno_r4_v4.ino').read_bytes()
             page.evaluate('hash=>window.customDigest=hash',hashlib.sha256(custom).hexdigest())
             page.locator('input[name=target]').fill('3.0.5')
             page.locator('input[name=sketch]').set_input_files({'name':'custom.ino','mimeType':'text/plain','buffer':custom})
@@ -94,7 +95,7 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.locator('#fleet-form [type=submit]').click()
             page.locator('.approve-header').wait_for()
             self.assertEqual(page.evaluate('calls.map(c=>c.action)'),['build_upload_source','build_preview'])
-            self.assertEqual(page.evaluate('atob(calls[0].source_b64)'),custom.decode())
+            self.assertEqual(page.evaluate('calls[0].source_b64'),base64.b64encode(custom).decode())
             self.assertEqual(page.evaluate('calls[1].source_digest'),hashlib.sha256(custom).hexdigest())
             # Durable mode starts several devices before waiting for builds, and
             # can recover a completed job after the original tab disappeared.
