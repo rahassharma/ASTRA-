@@ -1042,7 +1042,7 @@ class Fleet:
                 raise ValueError("Choose a newer major.minor.patch version.")
             if expected_revision is not None:
                 stored = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
-                if not stored or stored["revision"] != expected_revision:
+                if (stored["revision"] if stored else 0) != expected_revision:
                     raise ValueError("Wi-Fi settings changed during the build. Build again.")
                 firebase, current_host = current_build_host(db,device,self.cloud)
                 if (firebase and not current_host) or current_host != expected_ping_host:
@@ -1064,7 +1064,7 @@ class Fleet:
             return dict(device=device, target=target, digest=digest, size=len(image))
 
     @contextmanager
-    def managed_build_reader(self, target):
+    def managed_build_reader(self, target, allow_missing_wifi=False):
         """One consistent fleet snapshot for a bounded batch; never expose secrets."""
         target_version=version(target)
         key=credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
@@ -1077,7 +1077,11 @@ class Fleet:
                     raise ValueError("Select an enrolled UNO R4 WiFi device.")
                 if not node["firmware"] or reported_ota_version(device,node["firmware"]) >= target_version:
                     raise ValueError("Device must report an older firmware version before building.")
-                settings=credential_vault.get_for_worker(db,key,device)
+                stored=db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
+                if not stored and allow_missing_wifi:
+                    settings={'revision':0,'ssid':None,'password':None}
+                else:
+                    settings=credential_vault.get_for_worker(db,key,device)
                 token=credential_vault.token_for_worker(db,key,device)
                 if not node["firebase"] and (not node["credential"] or not secrets.compare_digest(node["credential"],hashlib.sha256(token.encode()).hexdigest())):
                     raise ValueError("Stored device token no longer matches the enrollment.")
@@ -1086,9 +1090,9 @@ class Fleet:
                 return dict(settings, token=token, ping_host=self.cloud.host if node["firebase"] else None)
             yield read
 
-    def managed_build_config(self, device, target):
+    def managed_build_config(self, device, target, allow_missing_wifi=False):
         """Private worker input; callers must never return or log this object."""
-        with self.managed_build_reader(target) as read:
+        with self.managed_build_reader(target,allow_missing_wifi=allow_missing_wifi) as read:
             return read(device)
 
     def sync_wifi_credentials(self, token, p):
@@ -1259,7 +1263,7 @@ class Fleet:
                 binding = db.execute("SELECT revision FROM ota_build_bindings WHERE device=? AND target=? AND digest=?",(device,target,digest)).fetchone()
                 if binding:
                     current = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
-                    if not current or current["revision"] != binding["revision"]:
+                    if (current["revision"] if current else 0) != binding["revision"]:
                         raise ValueError(f"{device}: Wi-Fi settings changed since the build. Build again.")
                 if not build_runtime_pins_match(db,device,target,digest,self.cloud):
                     raise ValueError(f"{device}: OTA certificate or device connection changed since the build. Build again.")
@@ -1317,7 +1321,7 @@ class Fleet:
             audit(db,"OTA failed",job["device"],job["id"])
             return {}
         elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
-                            WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
+                            WHERE b.job=? AND (COALESCE(w.revision,0)<>b.revision)""",
                         (job["device"], job["id"])).fetchone():
             # Never install a staged image with stale Wi-Fi after credentials changed.
             db.execute("DELETE FROM grants WHERE job=?",(job["id"],))
@@ -1393,7 +1397,7 @@ class Fleet:
                 db.execute("DELETE FROM grants WHERE job=?",(row["id"],))
                 db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(now,row["id"]))
             elif db.execute("""SELECT 1 FROM ota_build_jobs b LEFT JOIN wifi_credential_vault w ON w.device=?
-                               WHERE b.job=? AND (w.revision IS NULL OR w.revision<>b.revision)""",
+                               WHERE b.job=? AND (COALESCE(w.revision,0)<>b.revision)""",
                             (row["device"],row["id"])).fetchone():
                 failure = "OTA_CREDENTIALS_CHANGED"
                 db.execute("DELETE FROM grants WHERE job=?",(row["id"],))

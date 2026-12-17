@@ -12,7 +12,7 @@ class Queue:
     def finish(self,job,image=None,error_code='build_failed'):self.finished.append((image,error_code));return True
 
 class Fleet:
-    def managed_build_config(self,device,target):
+    def managed_build_config(self,device,target,allow_missing_wifi=False):
         return {'revision':1,'ping_host':None,'ssid':'test-only','password':'test-only','token':'x'*43}
 
 class DurableProfileTests(unittest.TestCase):
@@ -130,7 +130,7 @@ class DurableProfileTests(unittest.TestCase):
         source=durable_build.source_profile_pin(manager.bundle_digest(),image)
         job={'id':'1'*32,'device':'node','target':'3.0.5','revision':1,'ping_host':None,'source_digest':source}
         class Missing:
-            def managed_build_config(self,*args):raise ValueError('secret test-only password')
+            def managed_build_config(self,*args,**kwargs):raise ValueError('secret test-only password')
         def fail(**kwargs):raise RuntimeError('secret test-only compiler output')
         with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':image}):
             queue=Queue(job);durable_build.run_one(queue,Missing(),fail,source,'c'*64,'test-ca')

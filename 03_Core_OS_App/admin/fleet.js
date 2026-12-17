@@ -558,7 +558,9 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   const rows = devices.map(d => {
     const f = farms.get(d.farm) || {}, blocked = d.revoked || d.pending || pending.has(d.id) || d.model !== "UNO R4 WiFi";
     const account=accounts.get(f.owner) || f.owner || "—";
-    return `<tr><td data-label="Select"><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td data-label="Device">${esc(d.id)}</td><td data-label="Farm / location">${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td data-label="Account">${esc(account)}</td><td data-label="Header status"><span class="managed-row-label">${blocked ? "Unavailable or update pending" : "Not checked"}</span><div class="managed-row-status" role="status"></div></td><td data-label="Device actions"><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
+    return `<tr><td data-label="Select"><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td data-label="Device">${esc(d.id)}</td><td data-label="Farm / location">${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td data-label="Account">${esc(account)}</td><td data-label="Header status"><span class="managed-row-label">${blocked ? "Unavailable or update pending" : "Not checked"}</span><div class="managed-row-status" role="status"></div><details class="initial-editor" data-device="${esc(d.id)}"><summary>Edit .h settings and Wi-Fi</summary><p>Wi-Fi is optional when already synced. Enter replacement credentials for this build; existing passwords remain hidden.</p><label>New Wi-Fi network<input class="initial-wifi-ssid" data-device="${esc(d.id)}" autocomplete="off" maxlength="32"></label><label>New Wi-Fi password<input class="initial-wifi-password" data-device="${esc(d.id)}" type="password" autocomplete="new-password" maxlength="64"></label><label>V4 non-secret .h settings<textarea class="initial-header" data-device="${esc(d.id)}" rows="4" spellcheck="false">#define ASTRA_MOISTURE_AIR_RAW 16288
+#define ASTRA_MOISTURE_WATER_RAW 7680
+#define ASTRA_RELAY_ACTIVE_LOW 1</textarea></label><p>Editable calibration requires the V4 sketch. Saved Wi-Fi on an existing board takes priority; use BLE to change its active network.</p></details></td><td data-label="Device actions"><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
   }).join("");
   fleetForm("Bulk firmware update", `
     <p>Upload a compatible UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
@@ -632,7 +634,11 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     if(!Array.isArray(review.devices) || review.devices.length!==ids.length || review.target!==params.target || review.source_digest!==hash ||
        new Set(review.devices.map(d=>d.device)).size!==ids.length || review.devices.some(d=>!ids.includes(d.device)))
       throw Error("Invalid device review response. Refresh and try again.");
-    return {managedReview:true,devices:devices.filter(d=>ids.includes(d.id)),fleet,pem:params.pem,target:params.target,hash,review:review.devices,editableHeader:supportsHeader && fleet.managed_builder_mode==='durable'};
+    const initial=new Map(ids.map(id=>{
+      const get=cls=>[...form.querySelectorAll(cls)].find(el=>el.dataset.device===id)?.value || '';
+      return [id,{ssid:get('.initial-wifi-ssid'),password:get('.initial-wifi-password'),header:get('.initial-header')}];
+    }));
+    return {managedReview:true,devices:devices.filter(d=>ids.includes(d.id)),fleet,pem:params.pem,target:params.target,hash,review:review.devices,editableHeader:supportsHeader && fleet.managed_builder_mode==='durable',initial};
   }
   form.querySelector('#managed-use-bins').onclick=()=>{
     const ids=[...form.querySelectorAll('.managed-select:checked')].map(box=>box.value);
@@ -659,7 +665,7 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     finally {if(button.isConnected)button.disabled=false;}
   };
 }
-function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHeader=false}) {
+function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHeader=false,initial=new Map()}) {
   const farms=new Map(fleet.farms.map(f=>[f.id,f])), byId=new Map(review.map(r=>[r.device,r]));
   const rows=devices.map(d=>{
     const farm=farms.get(d.farm)||{}, r=byId.get(d.id);
@@ -667,7 +673,7 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHead
     const editHeader=editableHeader && r.ready ? `<details><summary>Edit non-secret .h settings</summary><p>Dry and wet ADC calibration (0–16383), and relay polarity (0 or 1). Secrets and device identity remain hidden and unchanged.</p><textarea class="header-overrides" data-device="${esc(d.id)}" rows="4" spellcheck="false" aria-label="Edit header settings for ${esc(d.id)}">#define ASTRA_MOISTURE_AIR_RAW 16288
 #define ASTRA_MOISTURE_WATER_RAW 7680
 #define ASTRA_RELAY_ACTIVE_LOW 1</textarea></details>` : '';
-    const editWifi=fleet.managed_builder_mode==='durable' && r.ready ? `<details><summary>Replace Wi-Fi in this build</summary><p>Enter new credentials only to replace the build’s defaults. Existing passwords stay hidden. A board with saved Wi-Fi continues using its saved network; use BLE to change that board’s active Wi-Fi.</p><label>New Wi-Fi network<input class="build-wifi-ssid" data-device="${esc(d.id)}" autocomplete="off" maxlength="32"></label><label>New Wi-Fi password<input class="build-wifi-password" data-device="${esc(d.id)}" type="password" autocomplete="new-password" maxlength="64"></label></details>` : '';
+    const editWifi=fleet.managed_builder_mode==='durable' && r.ready ? `<details><summary>Replace Wi-Fi in this build</summary><p>Enter new credentials to replace the build’s defaults. ${r.wifi_required ? "A network is required because none is synced." : ""} Existing passwords stay hidden. A board with saved Wi-Fi continues using its saved network; use BLE to change that board’s active Wi-Fi.</p><label>New Wi-Fi network<input class="build-wifi-ssid" data-device="${esc(d.id)}" autocomplete="off" maxlength="32"></label><label>New Wi-Fi password<input class="build-wifi-password" data-device="${esc(d.id)}" type="password" autocomplete="new-password" maxlength="64"></label></details>` : '';
     return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>${editHeader}${editWifi}` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
   }).join("");
   const invalid=review.filter(r=>!r.ready).length;
@@ -697,6 +703,7 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHead
             if(editableHeader) entry.header_overrides=[...form.querySelectorAll('.header-overrides')].find(el=>el.dataset.device===d.id)?.value || '';
             const ssid=[...form.querySelectorAll('.build-wifi-ssid')].find(el=>el.dataset.device===d.id)?.value || '';
             const password=[...form.querySelectorAll('.build-wifi-password')].find(el=>el.dataset.device===d.id)?.value || '';
+            if(r.wifi_required && !ssid)throw Error(`Enter the Wi-Fi network for ${d.id}.`);
             if(ssid || password) {
               if(!ssid)throw Error(`Enter the new Wi-Fi network for ${d.id}.`);
               entry.wifi_override={ssid,password};
@@ -769,6 +776,12 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHead
       }
     });
   const form=$("#fleet-form");
+  for(const [id,values] of initial) {
+    for(const [selector,key] of [['.header-overrides','header'],['.build-wifi-ssid','ssid'],['.build-wifi-password','password']]) {
+      const el=[...form.querySelectorAll(selector)].find(x=>x.dataset.device===id);
+      if(el && values[key])el.value=values[key];
+    }
+  }
   form.closest('dialog')?.classList.add('bulk-update-popup');
   form.querySelector("#approve-all-headers").onclick=()=>form.querySelectorAll(".approve-header").forEach(box=>box.checked=true);
   if(invalid) form.querySelector('[type="submit"]').disabled=true;

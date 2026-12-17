@@ -51,7 +51,7 @@ def source_profile_pin(bundle, image, auto_stage=False):
     if (not isinstance(bundle,str) or not re.fullmatch(r'[a-f0-9]{64}',bundle) or
         not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image)):
         raise ValueError('Configure the reviewed immutable worker image and source bundle.')
-    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/3-WIFI-OVERRIDE\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/4-MISSING-WIFI\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
     if auto_stage:
         return hashlib.sha256(f'ASTRA-AUTO-STAGE/1\n{profile}\n'.encode('ascii')).hexdigest()
     return profile
@@ -331,12 +331,23 @@ class DurableBuilds:
         pem=os.environ['ASTRA_OTA_CA_PEM'];cert=x509.load_pem_x509_certificate(pem.encode('ascii'))
         return pem,cert.fingerprint(hashes.SHA256()).hex()
     def preview(self,fleet,devices,target,source):
-        # Reuse exactly the existing masked validation without mutating global state.
         import managed_build
-        base=managed_build.ManagedBuilds(build=lambda **kwargs: None)
-        base.configured=lambda: self.configured()
-        base.validate_request=self.validate_request
-        return base.preview(fleet,devices,target,source)
+        pem,ca=self.validate_request(target,source)
+        if (not isinstance(devices,list) or not 1<=len(devices)<=1000 or
+            any(not isinstance(d,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',d) for d in devices) or len(set(devices))!=len(devices)):
+            raise ValueError('Select 1–1000 distinct enrolled devices.')
+        rows=[]
+        with fleet.managed_build_reader(target,allow_missing_wifi=True) as read:
+            for device in devices:
+                config=None
+                try:
+                    config=read(device)
+                    managed_build._worker.make_header(device,config['token'],config['ssid'] or 'temporary',config['password'] or '',target,pem,config['ping_host'])
+                    rows.append(dict(device=device,ready=True,revision=config['revision'],wifi_required=config['revision']==0,ping_host=config['ping_host'],ca_fingerprint=ca))
+                except ValueError as error:rows.append(dict(device=device,ready=False,error=str(error)))
+                finally:
+                    if config is not None:config.clear()
+        return dict(target=target,source_digest=source,devices=rows)
     def start(self,fleet,device,target,source,approved_revision,approved_host,approved_ca):
         _,ca=self.validate_request(target,source)
         config=fleet.managed_build_config(device,target)
@@ -361,7 +372,7 @@ class DurableBuilds:
                       else self.queue.get_source(source))
         supports_header=b'ASTRA_MANAGED_HEADER_OVERRIDES_V1' in source_bytes
         seen=set();clean=[]
-        with fleet.managed_build_reader(target) as read:
+        with fleet.managed_build_reader(target,allow_missing_wifi=True) as read:
             for entry in entries:
                 if (not isinstance(entry,dict) or not {'device','revision','ping_host','ca_fingerprint'} <= set(entry) or set(entry)-{'device','revision','ping_host','ca_fingerprint','header_overrides','wifi_override'}):
                     raise ValueError('Invalid approved device review.')
@@ -379,6 +390,8 @@ class DurableBuilds:
                     raise ValueError('Selected sketch does not support editable header settings.')
                 config=read(device)
                 try:
+                    if config['revision']==0 and wifi is None:
+                        raise ValueError(f'{device}: enter Wi-Fi settings before building.')
                     if (type(entry['revision']) is not int or config['revision']!=entry['revision'] or
                         config['ping_host']!=entry['ping_host'] or not isinstance(entry['ca_fingerprint'],str) or
                         not hmac.compare_digest(ca,entry['ca_fingerprint'])):
@@ -411,7 +424,7 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
     config=None
     error_code='settings_unavailable'
     try:
-        config=fleet.managed_build_config(job['device'],job['target'])
+        config=fleet.managed_build_config(job['device'],job['target'],allow_missing_wifi=True)
         error_code='settings_changed'
         if config['revision']!=job['revision'] or config['ping_host']!=job['ping_host']:
             raise ValueError('Reviewed credentials changed.')
@@ -434,6 +447,7 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         if job.get('header_overrides'):
             extra['header_overrides']=job['header_overrides']
         wifi=queue.build_wifi(job)
+        if config['revision']==0 and wifi is None:raise ValueError('Missing Wi-Fi override.')
         raw=builder(device=job['device'],token=config['token'],ssid=wifi['ssid'] if wifi else config['ssid'],password=wifi['password'] if wifi else config['password'],
                     version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
                     ping_host=config['ping_host'],timeout=900,**extra)

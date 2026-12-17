@@ -111,14 +111,18 @@ class NativeHTTPTests(unittest.TestCase):
             token=fleet.admin({'action':'enroll','device':'synthetic','farm':'workflow-alice'})['credential']
             beat={'device':'synthetic','firmware':'3.0.4','mode':'Auto','ota':True}
             fleet.heartbeat(token,beat)
-            fleet.sync_wifi_credentials(token,{'device':'synthetic','revision':1,'ssid':'fixture','password':'test password'})
             queue=durable_build.Queue(connect);worker.check_databases(queue,URL,connect_fleet=connect)
             manager=durable_build.DurableBuilds(managed_build.ManagedBuilds(),queue)
             source,ca=manager._pins();queue.heartbeat('synthetic',source,ca)
             sketch_bytes=b'// synthetic uploaded source\nvoid setup(){}\nvoid loop(){}\n'
             sketch=manager.upload_source(base64.b64encode(sketch_bytes).decode())['source_digest']
             review=manager.preview(fleet,['synthetic'],'3.0.5',sketch)['devices'][0]
-            job=manager.start(fleet,'synthetic','3.0.5',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
+            self.assertTrue(review['wifi_required']);self.assertEqual(review['revision'],0)
+            entry={k:review[k] for k in ('device','revision','ping_host','ca_fingerprint')}
+            with self.assertRaisesRegex(ValueError,'enter Wi-Fi'):
+                manager.start_batch(fleet,'3.0.5',sketch,[entry])
+            entry['wifi_override']={'ssid':'fixture','password':'test password'}
+            job=manager.start_batch(fleet,'3.0.5',sketch,[entry])['jobs'][0]['job']
             def build(**kwargs):
                 self.assertEqual((kwargs['token'],kwargs['ssid']),(token,'fixture'))
                 self.assertEqual(base64.b64decode(kwargs['source_b64']),sketch_bytes)

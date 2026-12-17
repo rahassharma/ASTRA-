@@ -207,7 +207,7 @@ class DurableQueueTests(unittest.TestCase):
         from contextlib import contextmanager
         class Fleet:
             @contextmanager
-            def managed_build_reader(self,target):
+            def managed_build_reader(self,target,allow_missing_wifi=False):
                 yield lambda device: {'revision':1,'ping_host':None}
         fleet=Fleet()
         class Base:
@@ -279,7 +279,7 @@ class DurableQueueTests(unittest.TestCase):
     def test_worker_rechecks_revision_and_does_not_expose_credentials(self):
         job=self.enqueue()
         class Fleet:
-            def managed_build_config(self,device,target):
+            def managed_build_config(self,device,target,allow_missing_wifi=False):
                 return {'revision':2,'ping_host':None,'ssid':'secret','password':'secret','token':'x'*43}
         self.assertTrue(durable.run_one(self.q,Fleet(),lambda **kw: self.fail('must not build'),self.source,self.ca,'fixture'))
         status=self.q.status(job);self.assertEqual(status['status'],'failed');self.assertIn('changed',status['error']);self.assertNotIn('secret',str(status))
