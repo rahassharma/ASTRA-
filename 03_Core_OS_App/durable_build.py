@@ -50,7 +50,7 @@ def source_profile_pin(bundle, image, auto_stage=False):
     if (not isinstance(bundle,str) or not re.fullmatch(r'[a-f0-9]{64}',bundle) or
         not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image)):
         raise ValueError('Configure the reviewed immutable worker image and source bundle.')
-    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/1\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/2-EXPLICIT-SIGN\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
     if auto_stage:
         return hashlib.sha256(f'ASTRA-AUTO-STAGE/1\n{profile}\n'.encode('ascii')).hexdigest()
     return profile
@@ -126,9 +126,9 @@ class Queue:
         with self.transaction() as db:
             with db.cursor() as cur:
                 cur.executemany("""INSERT INTO astra_private.uno_build_jobs
-                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s)""",
-                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'],source_ref)
+                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref,header_overrides)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s)""",
+                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'],source_ref,entry.get('header_overrides',''))
                      for job,entry in zip(jobs,entries)])
         return jobs
     def status(self,job):
@@ -140,6 +140,18 @@ class Queue:
         status='building' if row[0] in ('queued','building') else row[0]
         return {k:v for k,v in zip(('status','device','target','revision','digest','size','error'),
                                     (status,*row[1:])) if v is not None}
+    def status_batch(self, jobs):
+        if (not isinstance(jobs,list) or not 1<=len(jobs)<=1000 or
+            any(not isinstance(j,str) or not re.fullmatch(r'[a-f0-9]{32}',j) for j in jobs) or len(set(jobs))!=len(jobs)):
+            raise ValueError('Select 1–1000 distinct build jobs.')
+        with self.transaction() as db:
+            rows=db.execute("""SELECT id,state,device,target,digest,error FROM astra_private.uno_build_jobs
+                               WHERE id=ANY(%s)""",(jobs,)).fetchall()
+        found={r[0]:dict(zip(('job','status','device','target','digest','error'),r)) for r in rows}
+        if len(found)!=len(jobs) or any(found[j]['status']=='discarded' for j in jobs):
+            raise ValueError('A build is unavailable. Refresh and review again.')
+        return {'jobs':[found[j] for j in jobs]}
+
     def recent(self, cursor=None):
         """List pending builds with a stable creation-time/id keyset cursor.
 
@@ -190,10 +202,10 @@ class Queue:
                 UPDATE astra_private.uno_build_jobs j SET state='building',lease_id=%s,
                   lease_until=now()+(%s * interval '1 second'),attempts=j.attempts+1,updated_at=now()
                 FROM picked WHERE j.id=picked.id RETURNING j.id,j.device,j.target,j.source_digest,
-                  j.revision,j.ping_host,j.ca_fingerprint,j.source_ref''',
+                  j.revision,j.ping_host,j.ca_fingerprint,j.source_ref,j.header_overrides''',
                 (source,ca,MAX_ATTEMPTS,lease,LEASE_SECONDS)).fetchone()
         if not row:return None
-        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint','source_ref'),row),lease=lease)
+        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint','source_ref','header_overrides'),row),lease=lease)
     def finish(self, job, image=None, error_code='build_failed'):
         if error_code not in BUILD_ERRORS:
             raise ValueError('Invalid build error code.')
@@ -207,10 +219,32 @@ class Queue:
                      error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
                      AND lease_until > now()''',
                      (state,nonce,encrypted,digest,size,error,job['id'],job['lease'])).rowcount==1
+    def authorize_signatures(self, entries, pins):
+        """Approve exact ready image digests, atomically, without holding signing keys."""
+        if not isinstance(entries,list) or not 1<=len(entries)<=1000:
+            raise ValueError('Select 1–1000 ready builds to sign.')
+        seen=set()
+        with self.transaction() as db:
+            for entry in entries:
+                if (not isinstance(entry,dict) or set(entry)!={'job','digest'} or
+                    not isinstance(entry['job'],str) or not re.fullmatch(r'[a-f0-9]{32}',entry['job']) or
+                    not isinstance(entry['digest'],str) or not re.fullmatch(r'[a-f0-9]{64}',entry['digest']) or
+                    entry['job'] in seen):
+                    raise ValueError('Invalid or duplicate build selection.')
+                seen.add(entry['job'])
+                row=db.execute("""SELECT state,digest,source_digest,ca_fingerprint FROM astra_private.uno_build_jobs
+                                  WHERE id=%s FOR UPDATE""",(entry['job'],)).fetchone()
+                if (not row or row[0]!='ready' or not hmac.compare_digest(row[1] or '',entry['digest']) or
+                    not hmac.compare_digest(row[2],pins[0]) or not hmac.compare_digest(row[3],pins[1])):
+                    raise ValueError('A selected build changed or is no longer ready. Refresh the review.')
+                db.execute("UPDATE astra_private.uno_build_jobs SET sign_digest=%s,updated_at=now() WHERE id=%s",
+                           (entry['digest'],entry['job']))
+        return {'authorized':len(entries)}
+
     def auto_candidate(self, source, ca):
         with self.transaction() as db:
             row=db.execute("""SELECT id,device,target,digest FROM astra_private.uno_build_jobs
-                WHERE state='ready' AND source_digest=%s AND ca_fingerprint=%s
+                WHERE state='ready' AND sign_digest=digest AND source_digest=%s AND ca_fingerprint=%s
                 AND updated_at < now()-interval '5 seconds' ORDER BY updated_at,id LIMIT 1""",(source,ca)).fetchone()
         return dict(zip(('job','device','target','digest'),row)) if row else None
 
@@ -303,22 +337,31 @@ class DurableBuilds:
         _,ca=self.validate_request(target,source)
         if not isinstance(entries,list) or not 1<=len(entries)<=1000:
             raise ValueError('Select 1–1000 approved devices.')
+        import managed_build
+        if not managed_build._worker:
+            raise ValueError('Managed builder source is unavailable.')
+        source_bytes=(managed_build._worker.SKETCH.read_bytes() if hmac.compare_digest(source,self.source_digest())
+                      else self.queue.get_source(source))
+        supports_header=b'ASTRA_MANAGED_HEADER_OVERRIDES_V1' in source_bytes
         seen=set();clean=[]
         with fleet.managed_build_reader(target) as read:
             for entry in entries:
-                if not isinstance(entry,dict) or set(entry)!={'device','revision','ping_host','ca_fingerprint'}:
+                if not isinstance(entry,dict) or set(entry) not in ({'device','revision','ping_host','ca_fingerprint'}, {'device','revision','ping_host','ca_fingerprint','header_overrides'}):
                     raise ValueError('Invalid approved device review.')
                 device=entry['device']
                 if not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',device) or device in seen:
                     raise ValueError('Select distinct enrolled devices.')
                 seen.add(device)
+                header=managed_build._worker.validate_header_overrides(entry.get('header_overrides'))
+                if header and not supports_header:
+                    raise ValueError('Selected sketch does not support editable header settings.')
                 config=read(device)
                 try:
                     if (type(entry['revision']) is not int or config['revision']!=entry['revision'] or
                         config['ping_host']!=entry['ping_host'] or not isinstance(entry['ca_fingerprint'],str) or
                         not hmac.compare_digest(ca,entry['ca_fingerprint'])):
                         raise ValueError(f'{device}: reviewed settings changed. Review again.')
-                    clean.append(dict(device=device,revision=entry['revision'],ping_host=entry['ping_host'],ca_fingerprint=ca))
+                    clean.append(dict(device=device,revision=entry['revision'],ping_host=entry['ping_host'],ca_fingerprint=ca,header_overrides=header))
                 finally:config.clear()
         # One database transaction: no partial batch if enqueue fails. The worker
         # rechecks credentials again before compiling each job.
@@ -328,7 +371,13 @@ class DurableBuilds:
         source_ref=None if hmac.compare_digest(source,self.source_digest()) else source
         return {'jobs':self.queue.enqueue_batch(target,profile,clean,source_ref)}
     def upload_source(self, encoded):return self.queue.put_source(encoded)
+    def authorize_signatures(self,entries,confirm):
+        if confirm!='SIGN':raise ValueError('Type SIGN to authorize the worker to digitally sign.')
+        if os.getenv('ASTRA_MANAGED_AUTO_STAGE')!='1':
+            raise ValueError('The worker signer is not configured.')
+        return self.queue.authorize_signatures(entries,self._pins())
     def status(self,job):return self.queue.status(job)
+    def status_batch(self,jobs):return self.queue.status_batch(jobs)
     def list(self,cursor=None):return self.queue.recent(cursor)
     def discard(self,job):return self.queue.discard(job)
     def stage(self,fleet,job,signature):return self.queue.stage(fleet,job,signature,self._pins())
@@ -360,6 +409,8 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
             sketch=queue.get_source(source_ref)
             sketch_digest=source_ref
             extra['source_b64']=base64.b64encode(sketch).decode('ascii')
+        if job.get('header_overrides'):
+            extra['header_overrides']=job['header_overrides']
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
                     version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
                     ping_host=config['ping_host'],timeout=900,**extra)

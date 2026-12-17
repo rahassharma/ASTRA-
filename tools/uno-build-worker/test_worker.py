@@ -54,6 +54,19 @@ class WorkerTests(unittest.TestCase):
                 worker.make_header(**args)
             self.assertNotIn(str(value), str(error.exception))
 
+    def test_editable_non_secret_header_is_validated_and_generated(self):
+        overrides=('#define ASTRA_MOISTURE_AIR_RAW 15000\n'
+                   '#define ASTRA_MOISTURE_WATER_RAW 7000\n'
+                   '#define ASTRA_RELAY_ACTIVE_LOW 0\n')
+        header=worker.make_header(**self.values(),header_overrides=overrides).decode()
+        self.assertIn('#define ASTRA_MOISTURE_AIR_RAW 15000',header)
+        self.assertIn('#define ASTRA_MOISTURE_WATER_RAW 7000',header)
+        self.assertIn('#define ASTRA_RELAY_ACTIVE_LOW 0',header)
+        for bad in (overrides+'#define SECRET_SSID evil\n',overrides+'#include "x"',
+                    overrides.replace('15000','7000'),overrides.replace('LOW 0','LOW 2'),
+                    overrides.replace('15000','15000 // trailing')):
+            with self.assertRaises(ValueError): worker.validate_header_overrides(bad)
+
     def test_fake_compiler_separate_credentials_and_cleaned_workspaces(self):
         with tempfile.TemporaryDirectory() as tmp:
             cli=Path(tmp)/'fake-cli'

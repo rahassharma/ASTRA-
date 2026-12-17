@@ -61,7 +61,28 @@ def _c_string(value: str, maximum: int, *, empty=False) -> str:
     return '"' + ''.join('\\%03o' % c for c in raw) + '"'
 
 
-def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
+def validate_header_overrides(value):
+    """Allow only non-secret V4 calibration/polarity defines; never arbitrary C."""
+    if value in (None, ''): return ''
+    if not isinstance(value,str) or len(value)>400:
+        raise ValueError('Invalid non-secret header settings.')
+    allowed={'ASTRA_MOISTURE_AIR_RAW','ASTRA_MOISTURE_WATER_RAW','ASTRA_RELAY_ACTIVE_LOW'}
+    values={}
+    for line in value.splitlines():
+        if not line.strip():continue
+        match=re.fullmatch(r'\s*#define\s+(ASTRA_[A-Z_]+)\s+([0-9]{1,5})\s*',line)
+        if not match or match.group(1) not in allowed or match.group(1) in values:
+            raise ValueError('Header may contain only the three supported non-secret settings.')
+        values[match.group(1)]=int(match.group(2))
+    if set(values)!=allowed:
+        raise ValueError('Provide air calibration, water calibration and relay polarity.')
+    dry,wet,relay=(values['ASTRA_MOISTURE_AIR_RAW'],values['ASTRA_MOISTURE_WATER_RAW'],values['ASTRA_RELAY_ACTIVE_LOW'])
+    if not (0<=wet<dry<=16383 and relay in (0,1)):
+        raise ValueError('Use 14-bit calibration values with dry greater than wet, and relay polarity 0 or 1.')
+    return ''.join(f'#define {name} {values[name]}\n' for name in sorted(allowed))
+
+
+def make_header(device, token, ssid, password, version, ca_pem, ping_host=None, header_overrides=None):
     if not isinstance(device, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', device):
         raise ValueError('Invalid device ID.')
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
@@ -91,18 +112,19 @@ def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
         lines.append('#define ASTRA_FIREBASE_PING_HOST ' + _c_string(ping_host, 127))
     lines.append('#define ASTRA_ENABLE_CREDENTIAL_SYNC 1')
     lines.append('#define ASTRA_ENABLE_WIFI_PROVISIONING 1')
+    lines.append(validate_header_overrides(header_overrides).rstrip('\n'))
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
 def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, bundle_sha256,
-              arduino_cli='arduino-cli', timeout=300, ping_host=None, source_b64=None):
+              arduino_cli='arduino-cli', timeout=300, ping_host=None, source_b64=None, header_overrides=None):
     """Build a digest-checked sketch with fixed headers in a private temporary directory.
 
     Result is raw application BIN containing secrets. Caller must isolate this
     process and handle output as secret. The compiler and its libraries are
     trusted local configuration, never a value supplied by a remote requester.
     """
-    header = make_header(device, token, ssid, password, version, ca_pem, ping_host)
+    header = make_header(device, token, ssid, password, version, ca_pem, ping_host, header_overrides)
     bundle = read_bundle()
     source = bundle[SKETCH.name]
     if source_b64 is not None:
@@ -113,6 +135,8 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, 
             if not 0<len(source)<=512*1024 or b'\0' in source:raise ValueError()
             source.decode('utf-8')
         except (ValueError,UnicodeDecodeError):raise ValueError('Invalid uploaded sketch.') from None
+    if header_overrides and b'ASTRA_MANAGED_HEADER_OVERRIDES_V1' not in source:
+        raise ValueError('Selected sketch does not support these header settings.')
     if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
         raise ValueError('Selected sketch digest does not match its source.')
     if not isinstance(bundle_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', bundle_sha256) or not hmac.compare_digest(bundle_digest(bundle), bundle_sha256):

@@ -127,6 +127,7 @@ class NativeHTTPTests(unittest.TestCase):
                 return bytes(raw)
             self.assertTrue(durable_build.run_one(queue,fleet,build,source,ca,cert))
             status=manager.status(job);self.assertEqual(status['status'],'ready')
+            manager.authorize_signatures([{'job':job,'digest':status['digest']}], 'SIGN')
             with connect(URL) as db:
                 db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
             self.assertTrue(durable_build.auto_stage_one(queue,fleet,durable_build.load_auto_signer(),source,ca))

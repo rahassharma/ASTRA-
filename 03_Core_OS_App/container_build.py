@@ -19,7 +19,7 @@ def build_one(**kwargs):
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
         raise ValueError('Configure a reviewed local worker image by immutable sha256 ID.')
     expected = {'device','token','ssid','password','version','ca_pem','source_sha256','bundle_sha256','ping_host','timeout'}
-    if set(kwargs) not in (expected, expected | {'source_b64'}) or type(kwargs['timeout']) is not int or not 1 <= kwargs['timeout'] <= 1800:
+    if not expected <= set(kwargs) or set(kwargs)-expected-{'source_b64','header_overrides'} or type(kwargs['timeout']) is not int or not 1 <= kwargs['timeout'] <= 1800:
         raise ValueError('Invalid isolated worker request.')
     request=json.dumps(kwargs,ensure_ascii=True,separators=(',',':')).encode()
     if len(request)>720000:

@@ -97,6 +97,9 @@ class BulkPopupBrowserTest(unittest.TestCase):
             self.assertEqual(page.evaluate('calls.map(c=>c.action)'),['build_upload_source','build_preview'])
             self.assertEqual(page.evaluate('calls[0].source_b64'),base64.b64encode(custom).decode())
             self.assertEqual(page.evaluate('calls[1].source_digest'),hashlib.sha256(custom).hexdigest())
+            self.assertEqual(page.locator('.header-overrides').count(),1)
+            self.assertIn('ASTRA_MOISTURE_AIR_RAW 16288',page.locator('.header-overrides').input_value())
+            self.assertNotIn('fixture password',page.locator('.header-overrides').input_value())
             # Durable mode starts several devices before waiting for builds, and
             # can recover a completed job after the original tab disappeared.
             page.evaluate("""() => {
@@ -181,7 +184,8 @@ class BulkPopupBrowserTest(unittest.TestCase):
               AstraOta.getKey=async()=>{window.keyRequested=true;throw Error('Browser key must not be used')};
               window.api=async(url,data)=>{calls.push(data);
                 if(data.action==='build_start_batch')return {jobs:data.devices.map(d=>({job:'d'.repeat(32),device:d.device}))};
-                if(data.action==='build_status')return {status:'staged',device:'good',target:'3.0.5',digest:'a'.repeat(64)};
+                if(data.action==='build_status_batch')return {jobs:data.jobs.map(job=>({job,status:'ready',device:'good',target:'3.0.5',digest:'a'.repeat(64)}))};
+                if(data.action==='build_authorize_sign')return {authorized:data.jobs.length};
                 throw Error('Unexpected action '+data.action);
               };
               reviewManagedHeaders({fleet:fixture,devices:fixture.devices.slice(0,1),pem:null,target:'3.0.5',hash:'x'.repeat(64),review:[{device:'good',ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)}]});
@@ -189,6 +193,11 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.locator('#approve-all-headers').click()
             page.locator('#fleet-form [type=submit]').click()
             page.locator('input[name=confirm]').wait_for(timeout=8000)
+            page.wait_for_function("!document.querySelector('#fleet-form [type=submit]').disabled")
+            self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_authorize_sign').length"),0)
+            page.locator('input[name=confirm]').fill('SIGN')
+            page.locator('#fleet-form [type=submit]').click()
+            page.wait_for_function("calls.some(c=>c.action==='build_authorize_sign' && c.confirm==='SIGN' && c.jobs[0].digest==='a'.repeat(64))")
             self.assertFalse(page.evaluate('window.keyRequested'))
             self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_stage').length"),0)
             page.evaluate('fixture.managed_auto_stage=false')

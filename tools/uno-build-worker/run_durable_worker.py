@@ -34,7 +34,7 @@ def check_databases(queue, fleet_url, connect_fleet=open_postgres):
             db.execute('SELECT id FROM astra_private.uno_build_jobs WHERE false')
             db.execute('SELECT id FROM astra_private.uno_build_workers WHERE false')
             db.execute('SELECT digest,nonce,source FROM astra_private.uno_build_sources WHERE false')
-            db.execute('SELECT source_ref FROM astra_private.uno_build_jobs WHERE false')
+            db.execute('SELECT source_ref,sign_digest,header_overrides FROM astra_private.uno_build_jobs WHERE false')
             privileges=db.execute("""SELECT
                 has_schema_privilege(current_user,'astra_private','USAGE') AND
                 has_table_privilege(current_user,'astra_private.uno_build_jobs','SELECT') AND

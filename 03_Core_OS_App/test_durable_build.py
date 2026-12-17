@@ -64,6 +64,10 @@ class DurableQueueTests(unittest.TestCase):
         from releases import signed_message
         key=Ed25519PrivateKey.generate();job=self.enqueue();claim=self.q.claim(self.source,self.ca)
         image=b'synthetic test image';self.assertTrue(self.q.finish(claim,image))
+        digest=self.q.status(job)['digest']
+        self.assertIsNone(self.q.auto_candidate(self.source,self.ca))
+        with self.assertRaises(ValueError):self.q.authorize_signatures([{'job':job,'digest':'0'*64}],(self.source,self.ca))
+        self.assertEqual(self.q.authorize_signatures([{'job':job,'digest':digest}],(self.source,self.ca))['authorized'],1)
         with self.connect(URL) as db:
             db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
         class Fleet:
@@ -87,10 +91,23 @@ class DurableQueueTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT image,nonce,error FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone(),(None,None,None))
         self.assertFalse(durable.auto_stage_one(self.q,fleet,key,self.source,self.ca))
 
+    def test_signature_authorization_is_atomic_and_requires_reviewed_digest(self):
+        one=self.enqueue('one');two=self.enqueue('two')
+        for _ in (one,two):
+            claim=self.q.claim(self.source,self.ca);self.assertTrue(self.q.finish(claim,b'fixture '+claim['device'].encode()))
+        entries=[{'job':j,'digest':self.q.status(j)['digest']} for j in (one,two)]
+        with self.assertRaises(ValueError):
+            self.q.authorize_signatures([entries[0],dict(entries[1],digest='0'*64)],(self.source,self.ca))
+        with self.connect(URL) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM astra_private.uno_build_jobs WHERE sign_digest IS NOT NULL').fetchone()[0],0)
+        self.assertEqual(self.q.authorize_signatures(entries,(self.source,self.ca))['authorized'],2)
+        with self.assertRaises(ValueError):self.q.authorize_signatures([entries[0],entries[0]],(self.source,self.ca))
+
     def test_two_automatic_signers_stage_a_ready_job_once(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         key=Ed25519PrivateKey.generate();job=self.enqueue();claim=self.q.claim(self.source,self.ca)
         self.assertTrue(self.q.finish(claim,b'synthetic'))
+        self.q.authorize_signatures([{'job':job,'digest':self.q.status(job)['digest']}],(self.source,self.ca))
         with self.connect(URL) as db:
             db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
         barrier=threading.Barrier(2);errors=[];staged=[]
@@ -127,6 +144,19 @@ class DurableQueueTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'decrypt'): self.q.get_source(digest)
         for bad in ('invalid!',base64.b64encode(b'\0').decode(),base64.b64encode(b'\xff').decode()):
             with self.assertRaises(ValueError):self.q.put_source(bad)
+
+    def test_batch_status_and_reviewed_header_settings_are_persisted(self):
+        overrides='#define ASTRA_MOISTURE_AIR_RAW 15000\n#define ASTRA_MOISTURE_WATER_RAW 7000\n#define ASTRA_RELAY_ACTIVE_LOW 0\n'
+        entries=[dict(device='board',revision=1,ping_host=None,ca_fingerprint=self.ca,header_overrides=overrides)]
+        job=self.q.enqueue_batch('4.0.0',self.source,entries)[0]['job']
+        self.assertEqual(self.q.status_batch([job])['jobs'][0]['status'],'queued')
+        claim=self.q.claim(self.source,self.ca)
+        self.assertEqual(claim['header_overrides'],overrides)
+        self.assertTrue(self.q.finish(claim,b'build'))
+        row=self.q.status_batch([job])['jobs'][0]
+        self.assertEqual((row['status'],row['device']),('ready','board'))
+        with self.assertRaises(ValueError):self.q.status_batch([job,job])
+        with self.assertRaises(ValueError):self.q.status_batch(['bad'])
 
     def test_concurrent_claims_are_unique_and_leases_are_fenced(self):
         jobs={self.enqueue(f'node{i}') for i in range(30)};claimed=[];errors=[];lock=threading.Lock()

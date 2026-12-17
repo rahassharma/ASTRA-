@@ -211,6 +211,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
       if (result?.staged) return reviewOTA(result);
       if (result?.bulkStaged) return reviewBulkOTA(result);
       if (result?.managedReview) return reviewManagedHeaders(result);
+      if (result?.buildsQueued) return reviewWorkerBatch(result.fleet,result.jobs,result.devices,result.target);
       if (result?.sharedStaged) return reviewSharedOTA(result);
       if (result?.credential) {
         const search = $("#tab-devices input[type=search]"),
@@ -561,13 +562,13 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   }).join("");
   fleetForm("Bulk firmware update", `
     <p>Upload a compatible UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
-    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? (fleet.managed_auto_stage ? 'Workers continue building, signing and staging while this window is closed. INSTALL remains separate.' : 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.') : 'The current local builder requires this window to remain open.'}</p>
+    <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? (fleet.managed_auto_stage ? 'Workers continue building while this window is closed. Review the completed digests and explicitly authorize worker signatures; INSTALL remains separate.' : 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.') : 'The current local builder requires this window to remain open.'}</p>
     ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
     ${inputField("sketch","Select compatible UNO sketch (.ino)",'type="file" accept=".ino"')}
     <button type="button" id="managed-prelim" class="button button--secondary">Create Prelim Header</button>
     <p>Creates masked previews using the latest fleet information. Select devices below first, or leave none selected to preview all eligible devices. This does not build or validate the sketch.</p>
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
-    ${fleet.managed_auto_stage ? '<p>The configured worker signs and stages completed builds automatically; its persistent signing key stays on the worker.</p>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
+    ${fleet.managed_auto_stage ? '<p>After building, explicitly authorize the configured worker to digitally sign each selected image. Its private signing key stays on the worker.</p>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
     <p>Uploaded sketches must be compatible with the ASTRA UNO firmware, its generated header and installed libraries; compilation alone cannot prove OTA or device compatibility. The sketch can access device credentials. A standard compiled BIN cannot be given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
     <button type="button" id="managed-use-bins" class="button button--secondary">Use already-built device-specific BINs instead</button>
     <div class="line"><button type="button" id="managed-select-all" class="button button--secondary">Select all eligible</button><button type="button" id="managed-select-none" class="button button--secondary">Clear selection</button></div>
@@ -612,6 +613,9 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     if(!params.sketch || !params.sketch.size || params.sketch.size>512*1024 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
     const sourceBytes=new Uint8Array(await params.sketch.arrayBuffer());
     const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",sourceBytes)));
+    let supportsHeader=false;
+    try { supportsHeader=new TextDecoder('utf-8',{fatal:true}).decode(sourceBytes).includes('ASTRA_MANAGED_HEADER_OVERRIDES_V1'); }
+    catch { throw Error('Sketch must be valid UTF-8.'); }
     if(hash!==fleet.managed_source_digest) {
       if(fleet.managed_builder_mode!=='durable') throw Error("Custom sketches require the durable worker.");
       let binary='';
@@ -628,7 +632,7 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     if(!Array.isArray(review.devices) || review.devices.length!==ids.length || review.target!==params.target || review.source_digest!==hash ||
        new Set(review.devices.map(d=>d.device)).size!==ids.length || review.devices.some(d=>!ids.includes(d.device)))
       throw Error("Invalid device review response. Refresh and try again.");
-    return {managedReview:true,devices:devices.filter(d=>ids.includes(d.id)),fleet,pem:params.pem,target:params.target,hash,review:review.devices};
+    return {managedReview:true,devices:devices.filter(d=>ids.includes(d.id)),fleet,pem:params.pem,target:params.target,hash,review:review.devices,editableHeader:supportsHeader && fleet.managed_builder_mode==='durable'};
   }
   form.querySelector('#managed-use-bins').onclick=()=>{
     const ids=[...form.querySelectorAll('.managed-select:checked')].map(box=>box.value);
@@ -655,27 +659,30 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     finally {if(button.isConnected)button.disabled=false;}
   };
 }
-function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
+function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHeader=false}) {
   const farms=new Map(fleet.farms.map(f=>[f.id,f])), byId=new Map(review.map(r=>[r.device,r]));
   const rows=devices.map(d=>{
     const farm=farms.get(d.farm)||{}, r=byId.get(d.id);
     const header=r.ready ? managedHeaderSummary(d.id,target,r) : "";
-    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
+    const editHeader=editableHeader && r.ready ? `<details><summary>Edit non-secret .h settings</summary><p>Dry and wet ADC calibration (0–16383), and relay polarity (0 or 1). Secrets and device identity remain hidden and unchanged.</p><textarea class="header-overrides" data-device="${esc(d.id)}" rows="4" spellcheck="false" aria-label="Edit header settings for ${esc(d.id)}">#define ASTRA_MOISTURE_AIR_RAW 16288
+#define ASTRA_MOISTURE_WATER_RAW 7680
+#define ASTRA_RELAY_ACTIVE_LOW 1</textarea></details>` : '';
+    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>${editHeader}` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
   }).join("");
   const invalid=review.filter(r=>!r.ready).length;
   fleetForm("Review device headers", `
     <p>Version ${esc(target)} · ${devices.length} device(s). Private fields are masked; this is a summary, not the downloadable header.</p>
-    <p>Certificate fingerprints show the configured certificate, not proof it trusts the endpoint. Approving headers does not install firmware.</p>
+    <p>Certificate fingerprints show the configured certificate, not proof it trusts the endpoint. Approving headers does not install firmware.</p>${editableHeader ? "<p>Edit each device’s non-secret .h settings below. Device identity, tokens, Wi-Fi and the trusted certificate remain managed separately.</p>" : "<p>This sketch does not declare editable .h settings; its managed identity and credentials remain protected.</p>"}
     <div class="data-table-wrap"><table><thead><tr><th>Device</th><th>Farm</th><th>Account</th><th>Header / validation</th><th>Approval</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p>${invalid ? `${invalid} device(s) have errors. Correct them and reopen this review.` : ""}</p>
     <button type="button" id="approve-all-headers" class="button button--secondary">Approve all valid headers</button>
     <p>Each approved revision, check-in host, certificate and source is rechecked before building. Staged images contain the private settings.</p>
-    <p id="managed-state" role="status" aria-live="polite"></p>`,"Build and stage",async ()=>{
+    <p id="managed-state" role="status" aria-live="polite"></p>`,"Start builds",async ()=>{
       const form=$("#fleet-form"),status=$("#managed-state");
       if(invalid || [...form.querySelectorAll('.approve-header')].length!==devices.length ||
          [...form.querySelectorAll('.approve-header')].some(box=>!box.checked)) throw Error("Approve every valid device header and fix all errors first.");
       const autoStage=fleet.managed_builder_mode==='durable' && fleet.managed_auto_stage===true;
-      status.textContent=autoStage ? "Preparing automatic staging…" : "Checking signing key…";
+      status.textContent=autoStage ? "Preparing builds for explicit signature review…" : "Checking signing key…";
       const key=autoStage ? null : (pem && pem.size ? await AstraOta.importPem(pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id));
       let done=0,job=null;
       if (fleet.managed_builder_mode === 'durable') {
@@ -685,7 +692,9 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
         let batch;
         try {
           batch=await fleetCall('build_start_batch',{target,source_digest:hash,devices:devices.map(d=>{
-            const r=byId.get(d.id);return {device:d.id,revision:r.revision,ping_host:r.ping_host,ca_fingerprint:r.ca_fingerprint};
+            const r=byId.get(d.id), entry={device:d.id,revision:r.revision,ping_host:r.ping_host,ca_fingerprint:r.ca_fingerprint};
+            if(editableHeader) entry.header_overrides=[...form.querySelectorAll('.header-overrides')].find(el=>el.dataset.device===d.id)?.value || '';
+            return entry;
           })});
         } catch(error) {
           throw Error(`${error.message || 'Could not queue builds'}. If the response was lost, check Updates → Recover builds before retrying.`);
@@ -693,6 +702,7 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
         if(!Array.isArray(batch.jobs) || batch.jobs.length!==devices.length ||
            new Set(batch.jobs.map(j=>j.device)).size!==devices.length || batch.jobs.some(j=>!devices.some(d=>d.id===j.device) || !/^[a-f0-9]{32}$/.test(j.job)))
           throw Error('Unexpected build queue response. Check Updates → Recover builds before retrying.');
+        if(autoStage) return {buildsQueued:true,fleet,jobs:batch.jobs,devices,target};
         const jobs=new Map(batch.jobs.map(j=>[j.device,j.job]));
         let next=0;const failures=[];
         async function compileNext() {
@@ -757,8 +767,44 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review}) {
   if(invalid) form.querySelector('[type="submit"]').disabled=true;
 }
 
-// Resume signing completed durable jobs after a browser disconnect. The worker
-// never holds the private signing key and this does not authorize installation.
+// One explicit signature authorization for the entire selected build batch.
+function reviewWorkerBatch(fleet,jobs,devices,target) {
+  let current=[];
+  fleetForm('Review builds and digitally sign', `<p>${jobs.length} builds queued for version ${esc(target)}. The worker compiles each device privately. When all are ready, review the digests and type SIGN to authorize the worker to digitally sign and stage them. This does not install firmware.</p>
+    <p id="batch-sign-status" role="status">Loading build statuses…</p>
+    <div class="data-table-wrap"><table><thead><tr><th>Device</th><th>Status</th><th>SHA-256</th></tr></thead><tbody id="batch-sign-rows"></tbody></table></div>
+    <label>Type SIGN to authorize worker digital signatures<input name="confirm" autocomplete="off"></label>`, 'Authorize digital signatures',async params=>{
+      if(params.confirm!=='SIGN')throw Error('Type SIGN to authorize digital signatures.');
+      if(current.length!==jobs.length || current.some(j=>j.status!=='ready' || !/^[a-f0-9]{64}$/.test(j.digest || '')))
+        throw Error('Wait until every build is ready, or use Recover builds to review failures.');
+      const result=await fleetCall('build_authorize_sign',{confirm:'SIGN',jobs:current.map(j=>({job:j.job,digest:j.digest}))});
+      if(result.authorized!==jobs.length)throw Error('Signature authorization was not confirmed. Review Recover builds.');
+      setTimeout(()=>{openPanel('Signatures authorized',`<p>The worker will digitally sign and stage ${jobs.length} approved image(s). Once staged, select them in Recover builds to review the separate INSTALL confirmation.</p><button type="button" id="return-recover" class="button button--primary">Recover builds</button>`);$('#return-recover').onclick=()=>recoverDurableBuilds(fleet);},0);
+      return {};
+    });
+  const form=$('#fleet-form'),button=form.querySelector('[type="submit"]');button.disabled=true;
+  async function update() {
+    if(!form.isConnected || !popup.open)return;
+    try {
+      const result=await fleetCall('build_status_batch',{jobs:jobs.map(j=>j.job)});
+      if(!form.isConnected || !popup.open)return;
+      if(!Array.isArray(result.jobs) || result.jobs.length!==jobs.length)throw Error('Invalid build status response.');
+      const expected=new Map(jobs.map(j=>[j.job,j.device]));
+      if(new Set(result.jobs.map(j=>j.job)).size!==jobs.length || result.jobs.some(j=>expected.get(j.job)!==j.device || j.target!==target))
+        throw Error('Build identity or version changed. Use Recover builds.');
+      current=result.jobs;
+      const ready=current.filter(j=>j.status==='ready').length;
+      $('#batch-sign-status').textContent=`${ready}/${jobs.length} ready for signature. Builds continue if this window closes; use Updates → Recover builds.`;
+      $('#batch-sign-rows').innerHTML=current.map(j=>`<tr><td>${esc(j.device)}</td><td>${esc(j.status)}${j.error ? `<br>${esc(j.error)}` : ''}</td><td><small>${esc(j.digest||'Pending')}</small></td></tr>`).join('');
+      button.disabled=ready!==jobs.length;
+    } catch(error) { if(form.isConnected) $('#batch-sign-status').textContent=error.message || 'Status unavailable; retrying.';button.disabled=true; }
+    if(form.isConnected && popup.open)setTimeout(update,3000);
+  }
+  update();
+}
+
+// Review finished durable builds and explicitly authorize a worker signature.
+// Authorization does not install firmware.
 async function recoverDurableBuilds(fleet,cursor=null) {
   if(preview || fleet.managed_builder_mode!=='durable')
     return openPanel('Recover builds','<p>Durable worker mode is not configured.</p>');
@@ -769,19 +815,29 @@ async function recoverDurableBuilds(fleet,cursor=null) {
     if(!loading.isConnected || !popup.open)return;
     if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
     const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
-    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ready ${esc(j.device)}">` : j.status==='staged' && byId.has(j.device) ? `<input type="checkbox" class="recover-staged-select" value="${esc(j.job)}" aria-label="Select staged ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td>${j.status==='staged' ? 'Staged' : `<button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button>`}</td></tr>`).join('');
+    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ready ${esc(j.device)}">` : j.status==='staged' && byId.has(j.device) ? `<input type="checkbox" class="recover-staged-select" value="${esc(j.job)}" aria-label="Select staged ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}${j.digest ? `<br><small>SHA-256 ${esc(j.digest)}</small>` : ''}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td>${j.status==='staged' ? 'Staged' : `<button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button>`}</td></tr>`).join('');
     popup.close();
-    fleetForm('Recover builds',`<p>Ready builds can be signed and staged. Select staged builds for one version to review a separate INSTALL; nothing is installed here.</p>
+    fleetForm('Recover builds',`<p>Ready builds require your explicit authorization before the worker digitally signs and stages them. Review the device, version and SHA-256, then type SIGN. Select staged builds to review the separate INSTALL step.</p>
       <p>Showing up to 200 jobs, newest first. Refresh to see newly queued builds.</p>
       <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear selection</button><button type="button" id="recover-select-staged" class="button button--secondary">Select staged on this page</button><button type="button" id="recover-review-staged" class="button button--secondary">Review staged for INSTALL</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
       <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No pending builds.</td></tr>'}</tbody></table></div>
-      <label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>
-      <p id="recover-state" role="status"></p>`, 'Sign and stage selected',async params=>{
+      ${fleet.managed_auto_stage ? '<label>Type SIGN to authorize worker digital signatures<input name="confirm" autocomplete="off"></label>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
+      <p id="recover-state" role="status"></p>`, fleet.managed_auto_stage ? 'Authorize digital signatures' : 'Sign and stage selected',async params=>{
         const form=$('#fleet-form'),ids=[...form.querySelectorAll('.recover-select:checked')].map(box=>box.value);
         if(!ids.length)throw Error('Select at least one ready build.');
         const selected=ids.map(id=>result.jobs.find(j=>j.job===id));
         if(new Set(selected.map(j=>j.target)).size!==1)throw Error('Select builds for one version at a time.');
         if(new Set(selected.map(j=>j.device)).size!==selected.length)throw Error('Select only one build per device.');
+        if(fleet.managed_auto_stage) {
+          if(params.confirm!=='SIGN')throw Error('Type SIGN to authorize digital signatures.');
+          const jobs=selected.map(j=>({job:j.job,digest:j.digest}));
+          if(jobs.some(j=>!/^[a-f0-9]{64}$/.test(j.digest || '')))throw Error('A build digest is missing; refresh.');
+          const approved=await fleetCall('build_authorize_sign',{jobs,confirm:'SIGN'});
+          if(approved.authorized!==jobs.length)throw Error('Signature authorization was not confirmed; refresh.');
+          setTimeout(()=>openPanel('Signatures authorized',`<p>The worker will digitally sign and stage ${jobs.length} approved build(s). Refresh Recover builds to review staged images and proceed to the separate INSTALL confirmation.</p><button type="button" id="return-recover" class="button button--primary">Recover builds</button>`),0);
+          setTimeout(()=>{const button=$('#return-recover');if(button)button.onclick=()=>recoverDurableBuilds(fleet);},0);
+          return {};
+        }
         const key=params.pem && params.pem.size ? await AstraOta.importPem(params.pem,fleet.ota_key_id) : await AstraOta.getKey(fleet.ota_key_id);
         let done=0;
         for(const job of selected) {

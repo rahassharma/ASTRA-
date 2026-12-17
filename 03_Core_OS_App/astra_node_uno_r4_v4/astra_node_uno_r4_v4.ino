@@ -26,6 +26,23 @@
 #include <WiFiS3.h>
 #include "arduino_secrets.h"  // SECRET_SSID / SECRET_PASS -- gitignored, not in git history
 
+// ASTRA_MANAGED_HEADER_OVERRIDES_V1: values are editable in Admin without
+// exposing per-device identity, token, Wi-Fi, or the trusted server certificate.
+#ifndef ASTRA_MOISTURE_AIR_RAW
+#define ASTRA_MOISTURE_AIR_RAW 16288
+#endif
+#ifndef ASTRA_MOISTURE_WATER_RAW
+#define ASTRA_MOISTURE_WATER_RAW 7680
+#endif
+#ifndef ASTRA_RELAY_ACTIVE_LOW
+#define ASTRA_RELAY_ACTIVE_LOW 1
+#endif
+static_assert(ASTRA_MOISTURE_WATER_RAW >= 0 && ASTRA_MOISTURE_AIR_RAW <= 16383 &&
+              ASTRA_MOISTURE_WATER_RAW < ASTRA_MOISTURE_AIR_RAW,
+              "Moisture calibration must have 0 <= wet < dry <= 16383");
+static_assert(ASTRA_RELAY_ACTIVE_LOW == 0 || ASTRA_RELAY_ACTIVE_LOW == 1,
+              "Relay polarity must be 0 or 1");
+
 // V4 is a managed UNO R4 WiFi release. Identity and the network are supplied
 // per device by the Admin build worker, or in the private Arduino IDE header.
 // The header must also define ASTRA_ROOT_CA for the Core HTTPS OTA service.
@@ -258,7 +275,7 @@ bool bleInitialized = false;
 // relay modules with an opto-isolator. Set to false for an "active HIGH" board/driver
 // transistor. If the pump comes on backwards (off when it should be on, or vice versa),
 // flip this one constant -- nothing else needs to change.
-const bool RELAY_ACTIVE_LOW = true;
+const bool RELAY_ACTIVE_LOW = ASTRA_RELAY_ACTIVE_LOW != 0;
 
 bool relayState = false;  // logical state: true = pump ON, false = pump OFF
 const unsigned long RELAY_MAX_ON_MS = 30UL * 60UL * 1000UL;  // hardware failsafe: auto-off
@@ -419,8 +436,8 @@ bool lightMeterInitialized = false;
 // CALIBRATION
 // ============================================================================
 
-const int MOISTURE_AIR_RAW = 16288;   // 14-bit scale (1018 << 4): dry-air raw ADC baseline
-const int MOISTURE_WATER_RAW = 7680;  // 14-bit scale (480 << 4): fully-wet raw ADC baseline
+const int MOISTURE_AIR_RAW = ASTRA_MOISTURE_AIR_RAW;   // 14-bit scale (1018 << 4): dry-air raw ADC baseline
+const int MOISTURE_WATER_RAW = ASTRA_MOISTURE_WATER_RAW;  // 14-bit scale (480 << 4): fully-wet raw ADC baseline
 
 // UNO R4 (Renesas RA4M1) supports a native 14-bit ADC via analogReadResolution(14),
 // four times the resolution of the classic AVR default (10-bit / 0-1023). AR_DEFAULT on

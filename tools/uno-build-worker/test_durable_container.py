@@ -83,7 +83,10 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     sketch=manager.upload_source(base64.b64encode(sketch_bytes).decode())['source_digest']
     assert sketch==hashlib.sha256(sketch_bytes).hexdigest()
     review=manager.preview(fleet,['SYNTHETIC-UNO'],'4.0.0',sketch)['devices'][0]
-    job=manager.start(fleet,'SYNTHETIC-UNO','4.0.0',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
+    headers='#define ASTRA_MOISTURE_AIR_RAW 15000\n#define ASTRA_MOISTURE_WATER_RAW 7000\n#define ASTRA_RELAY_ACTIVE_LOW 0\n'
+    entries=[dict(device='SYNTHETIC-UNO',revision=review['revision'],ping_host=review['ping_host'],
+                  ca_fingerprint=review['ca_fingerprint'],header_overrides=headers)]
+    job=manager.start_batch(fleet,'4.0.0',sketch,entries)['jobs'][0]['job']
     assert manager.status(job)['status']=='building'
     assert durable_build.run_one(queue,fleet,container_build.build_one,source,ca,cert)
     status=manager.status(job)
@@ -100,6 +103,7 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
         else:raise AssertionError('Changed worker image was accepted for staging')
     assert manager.status(job)['status']=='ready'
     if native:
+        manager.authorize_signatures([{'job':job,'digest':status['digest']}], 'SIGN')
         with connect(url) as db:
             db.execute("UPDATE astra_private.uno_build_jobs SET updated_at=now()-interval '10 seconds' WHERE id=%s",(job,))
         assert durable_build.auto_stage_one(queue,fleet,durable_build.load_auto_signer(),source,ca)

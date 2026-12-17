@@ -31,3 +31,7 @@ CREATE TABLE IF NOT EXISTS astra_private.uno_build_sources (
 ALTER TABLE astra_private.uno_build_sources ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON astra_private.uno_build_sources FROM PUBLIC, anon, authenticated, service_role;
 ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS source_ref text REFERENCES astra_private.uno_build_sources(digest);
+
+-- A worker may sign only a ready digest explicitly approved by an admin.
+ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS sign_digest text;
+ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS header_overrides text NOT NULL DEFAULT '';

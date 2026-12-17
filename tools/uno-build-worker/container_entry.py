@@ -14,7 +14,7 @@ def main():
         if len(payload) > MAX_REQUEST:
             raise ValueError('request too large')
         args = json.loads(payload)
-        if not isinstance(args, dict) or set(args) not in (FIELDS, FIELDS | {'source_b64'}):
+        if not isinstance(args, dict) or (not FIELDS <= set(args) or set(args)-FIELDS-{'source_b64','header_overrides'}):
             raise ValueError('invalid request')
         image = build_one(**args)
         sys.stdout.buffer.write(image)
