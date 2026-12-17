@@ -35,3 +35,5 @@ ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS source_ref tex
 -- A worker may sign only a ready digest explicitly approved by an admin.
 ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS sign_digest text;
 ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS header_overrides text NOT NULL DEFAULT '';
+ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS wifi_nonce bytea;
+ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS wifi_override bytea;

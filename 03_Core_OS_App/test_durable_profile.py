@@ -6,6 +6,7 @@ import durable_build
 import managed_build
 
 class Queue:
+    def build_wifi(self,job):return None
     def __init__(self,job):self.job=job;self.finished=[]
     def claim(self,source,ca):return dict(self.job)
     def finish(self,job,image=None,error_code='build_failed'):self.finished.append((image,error_code));return True
@@ -88,6 +89,22 @@ class DurableProfileTests(unittest.TestCase):
             queue=Queue(job)
             self.assertTrue(durable_build.run_one(queue,Fleet(),builder,source,'c'*64,'test-ca'))
             self.assertEqual(len(calls),1);self.assertEqual(queue.finished,[(None,'profile_changed')])
+
+    def test_worker_uses_private_build_wifi_override(self):
+        image='sha256:'+'b'*64
+        manager=managed_build.ManagedBuilds();bundle=manager.bundle_digest()
+        profile=durable_build.source_profile_pin(bundle,image)
+        job={'id':'1'*32,'device':'node','target':'3.0.5','revision':1,'ping_host':None,'source_digest':profile}
+        queue=Queue(job);queue.build_wifi=lambda job: {'ssid':'new-network','password':'new-password'}
+        seen=[]
+        def builder(**kwargs):
+            seen.append((kwargs['ssid'],kwargs['password']))
+            raw=bytearray(256);raw[:4]=(0x20007000).to_bytes(4,'little');raw[4:8]=(0x4009).to_bytes(4,'little')
+            return bytes(raw)
+        with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':image}):
+            durable_build.run_one(queue,Fleet(),builder,profile,'c'*64,'test-ca')
+        self.assertEqual(seen,[('new-network','new-password')])
+        self.assertIsNotNone(queue.finished[0][0])
 
     def test_worker_passes_uploaded_source_and_digest(self):
         import base64,hashlib

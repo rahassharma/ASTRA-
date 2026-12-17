@@ -667,7 +667,8 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHead
     const editHeader=editableHeader && r.ready ? `<details><summary>Edit non-secret .h settings</summary><p>Dry and wet ADC calibration (0–16383), and relay polarity (0 or 1). Secrets and device identity remain hidden and unchanged.</p><textarea class="header-overrides" data-device="${esc(d.id)}" rows="4" spellcheck="false" aria-label="Edit header settings for ${esc(d.id)}">#define ASTRA_MOISTURE_AIR_RAW 16288
 #define ASTRA_MOISTURE_WATER_RAW 7680
 #define ASTRA_RELAY_ACTIVE_LOW 1</textarea></details>` : '';
-    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>${editHeader}` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
+    const editWifi=fleet.managed_builder_mode==='durable' && r.ready ? `<details><summary>Replace Wi-Fi in this build</summary><p>Enter new credentials only to replace the build’s defaults. Existing passwords stay hidden. A board with saved Wi-Fi continues using its saved network; use BLE to change that board’s active Wi-Fi.</p><label>New Wi-Fi network<input class="build-wifi-ssid" data-device="${esc(d.id)}" autocomplete="off" maxlength="32"></label><label>New Wi-Fi password<input class="build-wifi-password" data-device="${esc(d.id)}" type="password" autocomplete="new-password" maxlength="64"></label></details>` : '';
+    return `<tr><td>${esc(d.id)}</td><td>${esc(farm.name||d.farm||"—")}<br><small>${esc(farm.district||"Location not set")}</small></td><td>${esc((fleet.users||[]).find(u=>u.id===farm.owner)?.email||farm.owner||"—")}</td><td>${r.ready ? `Ready · revision ${esc(r.revision)}<details><summary>View .h summary</summary><pre>${esc(header)}</pre></details>${editHeader}${editWifi}` : `<span role="alert">${esc(r.error||"Settings unavailable")}</span>`}</td><td>${r.ready ? `<label><input type="checkbox" class="approve-header" data-device="${esc(d.id)}" required> Approve</label>` : "Fix errors first"}</td></tr>`;
   }).join("");
   const invalid=review.filter(r=>!r.ready).length;
   fleetForm("Review device headers", `
@@ -694,6 +695,12 @@ function reviewManagedHeaders({fleet,devices,pem,target,hash,review,editableHead
           batch=await fleetCall('build_start_batch',{target,source_digest:hash,devices:devices.map(d=>{
             const r=byId.get(d.id), entry={device:d.id,revision:r.revision,ping_host:r.ping_host,ca_fingerprint:r.ca_fingerprint};
             if(editableHeader) entry.header_overrides=[...form.querySelectorAll('.header-overrides')].find(el=>el.dataset.device===d.id)?.value || '';
+            const ssid=[...form.querySelectorAll('.build-wifi-ssid')].find(el=>el.dataset.device===d.id)?.value || '';
+            const password=[...form.querySelectorAll('.build-wifi-password')].find(el=>el.dataset.device===d.id)?.value || '';
+            if(ssid || password) {
+              if(!ssid)throw Error(`Enter the new Wi-Fi network for ${d.id}.`);
+              entry.wifi_override={ssid,password};
+            }
             return entry;
           })});
         } catch(error) {

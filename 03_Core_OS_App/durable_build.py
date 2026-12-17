@@ -9,6 +9,7 @@ import base64
 import datetime
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -50,7 +51,7 @@ def source_profile_pin(bundle, image, auto_stage=False):
     if (not isinstance(bundle,str) or not re.fullmatch(r'[a-f0-9]{64}',bundle) or
         not isinstance(image,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image)):
         raise ValueError('Configure the reviewed immutable worker image and source bundle.')
-    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/2-EXPLICIT-SIGN\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
+    profile=hashlib.sha256(f'ASTRA-UNO-BUILD-PROFILE/3-WIFI-OVERRIDE\n{bundle}\n{image}\n'.encode('ascii')).hexdigest()
     if auto_stage:
         return hashlib.sha256(f'ASTRA-AUTO-STAGE/1\n{profile}\n'.encode('ascii')).hexdigest()
     return profile
@@ -123,14 +124,30 @@ class Queue:
         return job
     def enqueue_batch(self, target, source, entries, source_ref=None):
         jobs=[dict(job=secrets.token_hex(16), device=item['device']) for item in entries]
+        rows=[]
+        for job,entry in zip(jobs,entries):
+            nonce=cipher=None
+            if entry.get('wifi_override') is not None:
+                raw=credential_vault._serialize(entry['wifi_override']['ssid'],entry['wifi_override']['password'])
+                nonce=os.urandom(12)
+                cipher=AESGCM(_key()).encrypt(nonce,raw,b'ASTRA-BUILD-WIFI/1\n'+_aad(job['job'],entry['device'],target))
+            rows.append((job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'],source_ref,entry.get('header_overrides',''),nonce,cipher))
         with self.transaction() as db:
             with db.cursor() as cur:
                 cur.executemany("""INSERT INTO astra_private.uno_build_jobs
-                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref,header_overrides)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s)""",
-                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'],source_ref,entry.get('header_overrides',''))
-                     for job,entry in zip(jobs,entries)])
+                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref,header_overrides,wifi_nonce,wifi_override)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s,%s,%s)""",rows)
         return jobs
+    def build_wifi(self,job):
+        if job.get('wifi_nonce') is None and job.get('wifi_override') is None:return None
+        try:
+            raw=AESGCM(_key()).decrypt(bytes(job['wifi_nonce']),bytes(job['wifi_override']),b'ASTRA-BUILD-WIFI/1\n'+_aad(job['id'],job['device'],job['target']))
+            value=json.loads(raw)
+            if not isinstance(value,dict) or set(value)!={'ssid','password'}:raise ValueError()
+            credential_vault._serialize(value['ssid'],value['password'])
+            return value
+        except Exception:
+            raise ValueError('Build Wi-Fi settings cannot be decrypted.') from None
     def status(self,job):
         with self.transaction() as db:
             row=db.execute('''SELECT state,device,target,revision,digest,size,error
@@ -184,7 +201,7 @@ class Queue:
     def discard(self,job):
         with self.transaction() as db:
             # Fences running workers. An already staged image is never deleted.
-            changed=db.execute('''UPDATE astra_private.uno_build_jobs SET state='discarded',image=NULL,nonce=NULL,
+            changed=db.execute('''UPDATE astra_private.uno_build_jobs SET state='discarded',image=NULL,nonce=NULL,wifi_nonce=NULL,wifi_override=NULL,
                        lease_id=NULL,lease_until=NULL,updated_at=now()
                        WHERE id=%s AND state IN ('queued','building','ready','failed')''',(job,)).rowcount
         return {'discarded':changed==1}
@@ -193,7 +210,7 @@ class Queue:
         with self.transaction() as db:
             # Exhausted leases fail rather than being restarted indefinitely.
             db.execute('''UPDATE astra_private.uno_build_jobs SET state='failed',error='Worker stopped repeatedly; review and retry.',
-                       lease_id=NULL,lease_until=NULL,updated_at=now() WHERE state='building'
+                       wifi_nonce=NULL,wifi_override=NULL,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE state='building'
                        AND lease_until < now() AND attempts >= %s''',(MAX_ATTEMPTS,))
             row=db.execute('''WITH picked AS (
                 SELECT id FROM astra_private.uno_build_jobs WHERE source_digest=%s AND ca_fingerprint=%s
@@ -202,10 +219,10 @@ class Queue:
                 UPDATE astra_private.uno_build_jobs j SET state='building',lease_id=%s,
                   lease_until=now()+(%s * interval '1 second'),attempts=j.attempts+1,updated_at=now()
                 FROM picked WHERE j.id=picked.id RETURNING j.id,j.device,j.target,j.source_digest,
-                  j.revision,j.ping_host,j.ca_fingerprint,j.source_ref,j.header_overrides''',
+                  j.revision,j.ping_host,j.ca_fingerprint,j.source_ref,j.header_overrides,j.wifi_nonce,j.wifi_override''',
                 (source,ca,MAX_ATTEMPTS,lease,LEASE_SECONDS)).fetchone()
         if not row:return None
-        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint','source_ref','header_overrides'),row),lease=lease)
+        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint','source_ref','header_overrides','wifi_nonce','wifi_override'),row),lease=lease)
     def finish(self, job, image=None, error_code='build_failed'):
         if error_code not in BUILD_ERRORS:
             raise ValueError('Invalid build error code.')
@@ -216,7 +233,7 @@ class Queue:
             nonce=encrypted=digest=size=None;state='failed';error=BUILD_ERRORS[error_code]
         with self.transaction() as db:
             return db.execute('''UPDATE astra_private.uno_build_jobs SET state=%s,nonce=%s,image=%s,digest=%s,size=%s,
-                     error=%s,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
+                     error=%s,wifi_nonce=NULL,wifi_override=NULL,lease_id=NULL,lease_until=NULL,updated_at=now() WHERE id=%s AND state='building' AND lease_id=%s
                      AND lease_until > now()''',
                      (state,nonce,encrypted,digest,size,error,job['id'],job['lease'])).rowcount==1
     def authorize_signatures(self, entries, pins):
@@ -346,13 +363,18 @@ class DurableBuilds:
         seen=set();clean=[]
         with fleet.managed_build_reader(target) as read:
             for entry in entries:
-                if not isinstance(entry,dict) or set(entry) not in ({'device','revision','ping_host','ca_fingerprint'}, {'device','revision','ping_host','ca_fingerprint','header_overrides'}):
+                if (not isinstance(entry,dict) or not {'device','revision','ping_host','ca_fingerprint'} <= set(entry) or set(entry)-{'device','revision','ping_host','ca_fingerprint','header_overrides','wifi_override'}):
                     raise ValueError('Invalid approved device review.')
                 device=entry['device']
                 if not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',device) or device in seen:
                     raise ValueError('Select distinct enrolled devices.')
                 seen.add(device)
                 header=managed_build._worker.validate_header_overrides(entry.get('header_overrides'))
+                wifi=entry.get('wifi_override')
+                if wifi is not None:
+                    if not isinstance(wifi,dict) or set(wifi)!={'ssid','password'}:
+                        raise ValueError('Provide a new Wi-Fi network and password.')
+                    credential_vault._serialize(wifi['ssid'],wifi['password'])
                 if header and not supports_header:
                     raise ValueError('Selected sketch does not support editable header settings.')
                 config=read(device)
@@ -361,7 +383,7 @@ class DurableBuilds:
                         config['ping_host']!=entry['ping_host'] or not isinstance(entry['ca_fingerprint'],str) or
                         not hmac.compare_digest(ca,entry['ca_fingerprint'])):
                         raise ValueError(f'{device}: reviewed settings changed. Review again.')
-                    clean.append(dict(device=device,revision=entry['revision'],ping_host=entry['ping_host'],ca_fingerprint=ca,header_overrides=header))
+                    clean.append(dict(device=device,revision=entry['revision'],ping_host=entry['ping_host'],ca_fingerprint=ca,header_overrides=header,wifi_override=wifi))
                 finally:config.clear()
         # One database transaction: no partial batch if enqueue fails. The worker
         # rechecks credentials again before compiling each job.
@@ -411,7 +433,8 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
             extra['source_b64']=base64.b64encode(sketch).decode('ascii')
         if job.get('header_overrides'):
             extra['header_overrides']=job['header_overrides']
-        raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
+        wifi=queue.build_wifi(job)
+        raw=builder(device=job['device'],token=config['token'],ssid=wifi['ssid'] if wifi else config['ssid'],password=wifi['password'] if wifi else config['password'],
                     version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
                     ping_host=config['ping_host'],timeout=900,**extra)
         queue.finish(job,package(raw))

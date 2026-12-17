@@ -145,6 +145,25 @@ class DurableQueueTests(unittest.TestCase):
         for bad in ('invalid!',base64.b64encode(b'\0').decode(),base64.b64encode(b'\xff').decode()):
             with self.assertRaises(ValueError):self.q.put_source(bad)
 
+    def test_wifi_override_is_encrypted_job_bound_and_erased(self):
+        entry=dict(device='board',revision=1,ping_host=None,ca_fingerprint=self.ca,
+                   wifi_override={'ssid':'fixture-network','password':'fixture-password'})
+        job=self.q.enqueue_batch('4.0.0',self.source,[entry])[0]['job']
+        with self.connect(URL) as db:
+            row=db.execute('SELECT wifi_nonce,wifi_override FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone()
+            self.assertNotIn(b'fixture-password',bytes(row[1]))
+            self.assertNotIn(b'fixture-network',bytes(row[1]))
+        claim=self.q.claim(self.source,self.ca)
+        self.assertEqual(self.q.build_wifi(claim),entry['wifi_override'])
+        with self.assertRaises(ValueError):self.q.build_wifi(dict(claim,device='different'))
+        self.assertTrue(self.q.finish(claim,b'fixture image'))
+        with self.connect(URL) as db:
+            self.assertEqual(db.execute('SELECT wifi_nonce,wifi_override FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone(),(None,None))
+        second=self.q.enqueue_batch('4.0.0',self.source,[entry])[0]['job']
+        self.q.discard(second)
+        with self.connect(URL) as db:
+            self.assertEqual(db.execute('SELECT wifi_nonce,wifi_override FROM astra_private.uno_build_jobs WHERE id=%s',(second,)).fetchone(),(None,None))
+
     def test_batch_status_and_reviewed_header_settings_are_persisted(self):
         overrides='#define ASTRA_MOISTURE_AIR_RAW 15000\n#define ASTRA_MOISTURE_WATER_RAW 7000\n#define ASTRA_RELAY_ACTIVE_LOW 0\n'
         entries=[dict(device='board',revision=1,ping_host=None,ca_fingerprint=self.ca,header_overrides=overrides)]

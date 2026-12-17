@@ -190,9 +190,13 @@ class BulkPopupBrowserTest(unittest.TestCase):
               };
               reviewManagedHeaders({fleet:fixture,devices:fixture.devices.slice(0,1),pem:null,target:'3.0.5',hash:'x'.repeat(64),review:[{device:'good',ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)}]});
             }""")
+            page.get_by_text('Replace Wi-Fi in this build').click()
+            page.locator('.build-wifi-ssid').fill('fixture-network')
+            page.locator('.build-wifi-password').fill('fixture-password')
             page.locator('#approve-all-headers').click()
             page.locator('#fleet-form [type=submit]').click()
             page.locator('input[name=confirm]').wait_for(timeout=8000)
+            self.assertEqual(page.evaluate("calls.find(c=>c.action==='build_start_batch').devices[0].wifi_override"),{'ssid':'fixture-network','password':'fixture-password'})
             page.wait_for_function("!document.querySelector('#fleet-form [type=submit]').disabled")
             self.assertEqual(page.evaluate("calls.filter(c=>c.action==='build_authorize_sign').length"),0)
             page.locator('input[name=confirm]').fill('SIGN')
