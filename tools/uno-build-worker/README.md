@@ -24,8 +24,9 @@ network access, authenticated jobs and secure artifact transfer. The primitive a
 adapter below adds some isolation. The Admin flow integrates this primitive with
 the vault, browser signing and staging. Durable queue mode is described below. It does not
 recover original tokens from hashes, persist credentials, or prove BLE changes
-survive OTA. Builds still hard-code the supplied Wi-Fi credentials, and require
-an explicit reconciliation strategy before any real use.
+survive OTA. Managed builds include BLE Wi-Fi provisioning and credential synchronization;
+board RNG, BLE interoperability and data-flash persistence still require physical
+verification. The supplied Wi-Fi remains embedded in the image as a fallback.
 
 Run host tests: `python tools/uno-build-worker/test_worker.py`. GitHub Actions
 also compiles two real images with synthetic identities and a synthetic CA;
@@ -169,3 +170,14 @@ OTA/flash retention; do not use an unverified build on a field device.
 7. Back up the vault key securely: losing or changing it makes the encrypted
    credentials and pending build images unreadable. Database access and backups
    remain sensitive. Rotate keys only with a verified migration procedure.
+
+### BLE provisioning in managed builds
+
+Managed images enable `ASTRA_ENABLE_WIFI_PROVISIONING` together with credential
+synchronization. Install Arduino Crypto 0.4.0 before creating the worker context;
+the context requires the `Crypto` library. Rebuild the worker image and update
+its exact image ID in both web and worker after upgrading. Existing queued builds
+bound to an older image/source profile must be inspected and rebuilt. A real
+board must already have a compatible initial firmware and authenticated token
+before it can sync credentials or receive a managed build. Compiler/host tests
+do not prove BLE, RNG or flash persistence on physical hardware.

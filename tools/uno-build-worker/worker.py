@@ -89,6 +89,7 @@ def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
             raise ValueError('Invalid Firebase ping host.')
         lines.append('#define ASTRA_FIREBASE_PING_HOST ' + _c_string(ping_host, 127))
     lines.append('#define ASTRA_ENABLE_CREDENTIAL_SYNC 1')
+    lines.append('#define ASTRA_ENABLE_WIFI_PROVISIONING 1')
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 

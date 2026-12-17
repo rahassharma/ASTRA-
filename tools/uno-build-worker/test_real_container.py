@@ -44,6 +44,8 @@ except RuntimeError:
     print('::error::Synthetic-only isolated diagnostic: '+log.replace('%','%25').replace('\n','%0A').replace('\r','%0D'),flush=True)
     raise
 assert b'CI-ISOLATED' in image and b'z'*43 in image and b'9.8.7' in image
+# This proves the feature was compiled into the image, not hardware behavior.
+assert b'ASTRA-WIFI-STORE-V1\0' in image, 'Wi-Fi provisioning marker missing from managed build'
 # A real container must refuse a mismatched sketch or support bundle before
 # compilation, not merely rely on host-side checks or synthetic mocks.
 for field in ('source_sha256','bundle_sha256'):

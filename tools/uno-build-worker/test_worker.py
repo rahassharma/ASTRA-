@@ -39,6 +39,8 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('no-log', header)
         self.assertNotIn('Farm', header)
         self.assertIn('#define ASTRA_ENABLE_OTA 1', header)
+        self.assertIn('#define ASTRA_ENABLE_CREDENTIAL_SYNC 1', header)
+        self.assertIn('#define ASTRA_ENABLE_WIFI_PROVISIONING 1', header)
         self.assertIn('static const char ASTRA_ROOT_CA[]', header)
         firebase = worker.make_header(**self.values(), ping_host='asia-test.cloudfunctions.net').decode()
         self.assertIn('#define ASTRA_FIREBASE_PING_HOST', firebase)

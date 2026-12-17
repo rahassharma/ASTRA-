@@ -38,7 +38,7 @@ jobs:
         run: |
           arduino-cli core update-index
           arduino-cli core install arduino:renesas_uno@1.5.3
-          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750
+          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 'Crypto@0.4.0'
       - name: Build sandbox and compile synthetic device
         shell: bash
         run: |

@@ -34,7 +34,7 @@ def main():
             shutil.copytree(source,dest/'packages'/vendor,symlinks=False)
     libraries=context/'arduino-user'/'libraries'
     libraries.mkdir(parents=True)
-    required=('ArduinoJson','DHT_sensor_library','OneWire','DallasTemperature','ArduinoBLE','BH1750')
+    required=('ArduinoJson','DHT_sensor_library','OneWire','DallasTemperature','ArduinoBLE','BH1750','Crypto')
     optional=('Adafruit_Unified_Sensor','Arduino_ESP32_OTA','ArduinoHttpClient','Arduino_DebugUtils')
     for name in required+optional:
         source=args.arduino_libraries/name
