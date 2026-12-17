@@ -79,11 +79,11 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     source,ca=manager._pins();queue.heartbeat('synthetic-worker',source,ca)
     assert manager.configured()
     # Exercise an uploaded compatible sketch, not just the built-in digest.
-    sketch_bytes=(managed_build._worker.SKETCH.read_bytes()+b"\n// uploaded synthetic CI sketch\n")
+    sketch_bytes=(Path(managed_build.__file__).with_name('astra_node_uno_r4_v4') / 'astra_node_uno_r4_v4.ino').read_bytes()
     sketch=manager.upload_source(base64.b64encode(sketch_bytes).decode())['source_digest']
     assert sketch==hashlib.sha256(sketch_bytes).hexdigest()
-    review=manager.preview(fleet,['SYNTHETIC-UNO'],'3.0.5',sketch)['devices'][0]
-    job=manager.start(fleet,'SYNTHETIC-UNO','3.0.5',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
+    review=manager.preview(fleet,['SYNTHETIC-UNO'],'4.0.0',sketch)['devices'][0]
+    job=manager.start(fleet,'SYNTHETIC-UNO','4.0.0',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
     assert manager.status(job)['status']=='building'
     assert durable_build.run_one(queue,fleet,container_build.build_one,source,ca,cert)
     status=manager.status(job)
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     with connect(url) as db:
         encrypted=bytes(db.execute('SELECT image FROM astra_private.uno_build_jobs WHERE id=%s',(job,)).fetchone()[0])
     assert token.encode() not in encrypted and b'fixture password' not in encrypted
-    sig=signing.sign(signed_message('SYNTHETIC-UNO','UNO R4 WiFi','3.0.5',status['digest']))
+    sig=signing.sign(signed_message('SYNTHETIC-UNO','UNO R4 WiFi','4.0.0',status['digest']))
     other_image='sha256:'+('0'*64 if os.environ['ASTRA_WORKER_IMAGE']!='sha256:'+'0'*64 else '1'*64)
     with patch.dict(os.environ,{'ASTRA_APPROVED_WORKER_IMAGE':other_image}):
         try:manager.stage(fleet,job,sig.hex())
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
         assert manager.status(job)['status']=='staged'
     else:
         staged=manager.stage(fleet,job,sig.hex());assert staged['digest']==status['digest']
-    fleet.admin({'action':'update','kind':'OTA','devices':['SYNTHETIC-UNO'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
+    fleet.admin({'action':'update','kind':'OTA','devices':['SYNTHETIC-UNO'],'target':'4.0.0','digest':status['digest'],'confirm':'INSTALL'})
     offer=fleet.heartbeat(token,beat);image=fleet.download(offer['ticket'])
     assert hashlib.sha256(image).hexdigest()==status['digest']
 print('Synthetic durable queue, '+('native fleet' if native else 'fleet image')+', real isolated UNO compile, encrypted storage, signature, OTA offer and download passed.')

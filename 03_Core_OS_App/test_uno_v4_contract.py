@@ -1,0 +1,29 @@
+"""V4 source and the Admin worker must ship the same Wi-Fi support code."""
+import hashlib
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+V3 = ROOT / 'astra_node_uno_r4_ble_PRODUCTION'
+V4 = ROOT / 'astra_node_uno_r4_v4'
+
+class V4ContractTests(unittest.TestCase):
+    def test_support_headers_match_admin_worker(self):
+        for name in ('wifi_ble.h', 'wifi_store.h'):
+            self.assertEqual((V4/name).read_bytes(), (V3/name).read_bytes(), name)
+    def test_firmware_declares_v4_and_required_admin_features(self):
+        source=(V4/'astra_node_uno_r4_v4.ino').read_text()
+        self.assertIn('#define ASTRA_FIRMWARE_VERSION "4.0.0"',source)
+        for name in ('ASTRA_ENABLE_OTA','ASTRA_ENABLE_CREDENTIAL_SYNC','ASTRA_ENABLE_WIFI_PROVISIONING'):
+            self.assertIn('#define '+name+' 1',source)
+        for endpoint in ('/api/fleet/credentials','/api/fleet/check-in','/api/fleet/ota'):
+            self.assertIn(endpoint,source)
+        self.assertIn('ASTRA_DEVICE_TOKEN',source)
+        self.assertIn('ASTRA_ROOT_CA',source)
+    def test_v4_is_a_distinct_uploaded_sketch(self):
+        sketch='astra_node_uno_r4_v4.ino'
+        self.assertNotEqual(hashlib.sha256((V4/sketch).read_bytes()).digest(),
+                            hashlib.sha256((V3/'astra_node_uno_r4_ble_PRODUCTION.ino').read_bytes()).digest())
+
+if __name__ == '__main__':
+    unittest.main()

@@ -199,6 +199,16 @@ jobs:
           #define ASTRA_ENABLE_OTA 1
           HEADER
           done
+          # V4 is also an ordinary Arduino IDE sketch with its own matching
+          # support headers. Test its defaults, not just generated build flags.
+          cat > astra_node_uno_r4_v4/arduino_secrets.h <<'HEADER'
+          #define ASTRA_DEVICE_TOKEN "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          #define ASTRA_DEVICE_ID "CI-V4-01"
+          #define SECRET_SSID "build-test-only"
+          #define SECRET_PASS "build-test-only"
+          #define ASTRA_ROOT_CA "build-test-only"
+          HEADER
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_v4
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
           build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 astra_node_uno_r4_ble_PRODUCTION
           build --fqbn arduino:renesas_uno:unor4wifi --build-property 'compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 -DASTRA_ENABLE_WIFI_PROVISIONING=1' astra_node_uno_r4_ble_PRODUCTION
