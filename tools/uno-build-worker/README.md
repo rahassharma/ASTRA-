@@ -181,3 +181,10 @@ bound to an older image/source profile must be inspected and rebuilt. A real
 board must already have a compatible initial firmware and authenticated token
 before it can sync credentials or receive a managed build. Compiler/host tests
 do not prove BLE, RNG or flash persistence on physical hardware.
+
+For the configured on-demand Codespace, `tools/uno-build-worker/start_codespace.sh`
+checks required secrets, installs the pinned Crypto library, builds the worker
+image and starts the worker. Copy its displayed image ID to Render's
+`ASTRA_APPROVED_WORKER_IMAGE` and deploy the same repository revision. It
+does not configure Render or restore missing device credentials. Keep the
+Codespace running while work is queued; it stops building when the host sleeps.
