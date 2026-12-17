@@ -51,6 +51,25 @@ class ManagedBuildTests(unittest.TestCase):
         return self.fx.key.sign(signed_message(device,'UNO R4 WiFi','3.0.5',digest)).hex()
     def update_wifi(self):
         self.fx.fleet.sync_wifi_credentials(self.token,{'device':'node','revision':2,'ssid':'new ssid','password':'new pass'})
+    def test_authenticated_checkin_captures_missing_token_without_exposure(self):
+        with self.fx.fleet.connect() as db:
+            db.execute("DELETE FROM device_token_vault WHERE device='node'")
+        beat={'device':'node','firmware':'3.0.4','mode':'Auto','ota':True,'relay':False,'ble_connected':False}
+        with self.assertRaises(PermissionError):self.fx.fleet.heartbeat('x'*43,beat)
+        with self.fx.fleet.connect(False) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM device_token_vault WHERE device='node'").fetchone())
+        with patch.dict(os.environ,{'ASTRA_CREDENTIAL_VAULT_KEY':'invalid'}):
+            self.fx.fleet.heartbeat(self.token,beat)
+        with self.fx.fleet.connect(False) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM device_token_vault WHERE device='node'").fetchone())
+        self.fx.fleet.heartbeat(self.token,beat)
+        with self.fx.fleet.connect(False) as db:
+            row=db.execute("SELECT ciphertext FROM device_token_vault WHERE device='node'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertNotIn(self.token.encode(),bytes(row[0]))
+            self.assertEqual(credential_vault.token_for_worker(db,self.key,'node'),self.token)
+        self.assertNotIn(self.token,json.dumps(self.fx.fleet.snapshot()))
+
     def test_build_sign_stage_queue_and_offer(self):
         job=self.start();status=self.status(job)
         self.assertEqual(status['status'],'ready');self.assertNotIn('image',status)

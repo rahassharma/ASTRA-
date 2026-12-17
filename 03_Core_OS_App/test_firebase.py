@@ -197,6 +197,20 @@ class FirebaseTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             fresh.heartbeat(self.token, self.payload)
 
+    def test_cloud_poll_captures_only_authenticated_token_for_builds(self):
+        import base64, os, credential_vault
+        key=os.urandom(32)
+        env={'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(key).decode()}
+        report=dict(self.payload,firmware='2.0.0',relay=False,ble_connected=False)
+        with patch.dict(os.environ,env):
+            with self.assertRaises(PermissionError):self.fleet.poll_ota('x'*43,report)
+            with self.fleet.connect(False) as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM device_token_vault WHERE device='uno'").fetchone())
+            self.assertEqual(self.fleet.poll_ota(self.token,report),{})
+            with self.fleet.connect(False) as db:
+                self.assertEqual(credential_vault.token_for_worker(db,key,'uno'),self.token)
+            self.assertNotIn(self.token,json.dumps(self.fleet.snapshot()))
+
     def test_cloud_ota_poll_is_not_telemetry(self):
         report = dict(self.payload, firmware="2.0.0", relay=False, ble_connected=False)
         accept(self.root, self.token, report)

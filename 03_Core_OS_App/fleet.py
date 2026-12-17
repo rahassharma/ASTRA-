@@ -1117,6 +1117,20 @@ class Fleet:
             audit(db, "Device Wi-Fi credentials synced", device, f"revision {revision}")
             return {"revision": revision}
 
+    def _capture_authenticated_token(self, db, node, token):
+        """Store a verified UNO credential once; never affect check-ins if vault is unset."""
+        value = os.getenv("ASTRA_CREDENTIAL_VAULT_KEY")
+        if (not value or node["model"] != "UNO R4 WiFi" or
+            not re.fullmatch(r"[A-Za-z0-9_-]{43}", token)):
+            return
+        if db.execute("SELECT 1 FROM device_token_vault WHERE device=?", (node["id"],)).fetchone():
+            return
+        try:
+            key = credential_vault.decode_key(value)
+        except ValueError:
+            return
+        credential_vault.put_token(db, key, node["id"], token)
+
     def poll_ota(self, token, p):
         """Firebase boards poll for releases separately. This never records a heartbeat."""
         if not self.cloud or not token:
@@ -1137,6 +1151,7 @@ class Fleet:
             ).fetchone()
             if not node or remote["farm"]["id"] != node["farm"] or remote["model"] != node["model"]:
                 raise PermissionError("Device enrollment invalid.")
+            self._capture_authenticated_token(db, node, token)
             if p.get("ota_verified") is True:
                 return verified_receipt(db, device, p)
             expire_unconfirmed_offers(db, int(time.time()))
@@ -1414,7 +1429,7 @@ class Fleet:
         # Firebase recovery above may contact another service and is not replayed.
         for attempt in range(40):
             try:
-                return self._heartbeat_transaction(device, digest, p)
+                return self._heartbeat_transaction(device, digest, p, token)
             except sqlite3.OperationalError as error:
                 if os.getenv("ASTRA_EXPERIMENTAL_NATIVE_FLEET") != "1":
                     raise
@@ -1426,7 +1441,7 @@ class Fleet:
                 delay=min(.25, .008 * (2 ** min(attempt, 5)))
                 time.sleep(delay * (.5 + secrets.randbelow(1000) / 1000))
 
-    def _heartbeat_transaction(self, device, digest, p):
+    def _heartbeat_transaction(self, device, digest, p, token):
         now = int(time.time())
         with self.connect() as db:
             node = db.execute(
@@ -1436,6 +1451,7 @@ class Fleet:
             if not node:
                 raise PermissionError("Device enrollment invalid.")
             firmware, mode, vitals = measurement(p)
+            self._capture_authenticated_token(db, node, token)
             if p.get("ota_verified") is True:
                 return verified_receipt(db, device, p)
             level = vitals["diagnostics"]

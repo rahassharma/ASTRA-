@@ -377,5 +377,6 @@ configures a hosted worker automatically.
 
 With `ASTRA_CREDENTIAL_VAULT_KEY` configured at enrollment, new UNO device
 tokens are encrypted into the vault immediately, before Wi-Fi sync. Existing
-boards must authenticate and sync their original token; a one-way enrollment hash
-cannot be reversed. Missing keys or missing board sync appear as per-row errors.
+boards can supply their original token on an authenticated Core check-in or
+Firebase OTA poll; the server encrypts it into the vault when absent. The one-way
+enrollment hash cannot be reversed, and this does not recover Wi-Fi credentials. Missing keys or missing board sync appear as per-row errors.
