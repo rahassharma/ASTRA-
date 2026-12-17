@@ -363,19 +363,37 @@ def auto_stage_one(queue,fleet,key,source,ca):
     return True
 
 
-def serve(queue, fleet, builder, source, ca_fingerprint, ca_pem, stop, poll_seconds=2, auto_signer=None):
+def serve(queue, fleet, builder, source, ca_fingerprint, ca_pem, stop, poll_seconds=2, auto_signer=None, concurrency=1):
+    """Run independent leased build slots and a separate staging loop.
+
+    Every slot claims its own fenced job. The heartbeat and staging continue
+    during long builds, including when only one build slot is configured.
+    Threads finish any in-flight build before this function returns on shutdown.
+    """
+    if type(concurrency) is not int or not 1 <= concurrency <= 8:
+        raise ValueError('Worker concurrency must be between 1 and 8.')
     worker=secrets.token_hex(16)
     def pulse():
         while not stop.is_set():
             try:queue.heartbeat(worker,source,ca_fingerprint)
             except Exception:pass
             stop.wait(20)
-    threading.Thread(target=pulse,daemon=True,name='astra-build-heartbeat').start()
-    while not stop.is_set():
-        try:
-            if auto_signer is not None:
-                auto_stage_one(queue,fleet,auto_signer,source,ca_fingerprint)
-            if not run_one(queue,fleet,builder,source,ca_fingerprint,ca_pem):stop.wait(poll_seconds)
-        except Exception:
-            # No sensitive output; retry transient database/storage failures.
-            stop.wait(poll_seconds)
+    def build_loop():
+        while not stop.is_set():
+            try:
+                if not run_one(queue,fleet,builder,source,ca_fingerprint,ca_pem):stop.wait(poll_seconds)
+            except Exception:
+                # No sensitive output; retry transient database/storage failures.
+                stop.wait(poll_seconds)
+    def stage_loop():
+        while not stop.is_set():
+            try:
+                if not auto_stage_one(queue,fleet,auto_signer,source,ca_fingerprint):stop.wait(poll_seconds)
+            except Exception:
+                stop.wait(poll_seconds)
+    threads=[threading.Thread(target=pulse,daemon=True,name='astra-build-heartbeat')]
+    threads.extend(threading.Thread(target=build_loop,name=f'astra-build-{i+1}') for i in range(concurrency))
+    if auto_signer is not None:
+        threads.append(threading.Thread(target=stage_loop,name='astra-build-staging'))
+    for thread in threads:thread.start()
+    for thread in threads:thread.join()

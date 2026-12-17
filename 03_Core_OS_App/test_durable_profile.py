@@ -104,4 +104,35 @@ class DurableProfileTests(unittest.TestCase):
             self.assertEqual(queue.finished,[(None,'build_failed')])
             self.assertNotIn('secret',repr(queue.finished))
 
+class ConcurrentWorkerTests(unittest.TestCase):
+    def test_builds_run_concurrently_and_staging_is_not_blocked(self):
+        import threading
+        stop=threading.Event(); started=threading.Barrier(3); release=threading.Event(); staged=threading.Event()
+        calls=[]; lock=threading.Lock()
+        def fake_build(*args):
+            with lock: calls.append(1)
+            started.wait(timeout=5)
+            release.wait(5)
+            return True
+        def fake_stage(*args):
+            staged.set(); stop.wait(.01); return False
+        class Heartbeat:
+            def heartbeat(self,*args): pass
+        with patch('durable_build.run_one',side_effect=fake_build), patch('durable_build.auto_stage_one',side_effect=fake_stage):
+            thread=threading.Thread(target=durable_build.serve,args=(Heartbeat(),None,None,'source','ca','pem',stop),
+                                    kwargs={'concurrency':2,'poll_seconds':.01,'auto_signer':object()})
+            thread.start()
+            try:
+                started.wait(timeout=5)
+                self.assertTrue(staged.wait(2), 'staging must run while builds are blocked')
+                self.assertEqual(len(calls),2)
+            finally:
+                stop.set();release.set();thread.join(5)
+            self.assertFalse(thread.is_alive())
+    def test_concurrency_must_be_bounded(self):
+        import threading
+        for value in (0,9,True,'2'):
+            with self.assertRaises(ValueError):
+                durable_build.serve(None,None,None,'','','',threading.Event(),concurrency=value)
+
 if __name__=='__main__':unittest.main()

@@ -70,6 +70,10 @@ def main():
         raise SystemExit('ASTRA_WORKER_IMAGE must be a reviewed immutable local Docker image ID.')
     if os.environ['ASTRA_WORKER_IMAGE'] != os.environ['ASTRA_APPROVED_WORKER_IMAGE']:
         raise SystemExit('The local worker image does not match the approved worker image.')
+    slots=os.getenv('ASTRA_WORKER_CONCURRENCY','1')
+    if not re.fullmatch(r'[1-8]',slots):
+        raise SystemExit('ASTRA_WORKER_CONCURRENCY must be a number from 1 to 8.')
+    concurrency=int(slots)
     _key()
     try:
         auto_signer=load_auto_signer()
@@ -88,8 +92,8 @@ def main():
     check_databases(queue,os.environ['ASTRA_FLEET_POSTGRES_URL'])
     stop=threading.Event()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stop.set())
-    print('UNO build worker starting; no credentials or firmware are logged.',flush=True)
-    serve(queue,fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop,auto_signer=auto_signer)
+    print(f'UNO build worker starting with {concurrency} build slot(s); no credentials or firmware are logged.',flush=True)
+    serve(queue,fleet,build_one,source,ca,os.environ['ASTRA_OTA_CA_PEM'],stop,auto_signer=auto_signer,concurrency=concurrency)
     print('UNO build worker stopped.',flush=True)
 
 if __name__=='__main__':main()

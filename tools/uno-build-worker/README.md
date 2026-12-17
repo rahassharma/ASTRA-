@@ -188,3 +188,16 @@ image and starts the worker. Copy its displayed image ID to Render's
 `ASTRA_APPROVED_WORKER_IMAGE` and deploy the same repository revision. It
 does not configure Render or restore missing device credentials. Keep the
 Codespace running while work is queued; it stops building when the host sleeps.
+
+### Parallel build slots
+
+The durable worker uses one build slot by default. On a host with sufficient
+CPU and memory, set `ASTRA_WORKER_CONCURRENCY` to an integer from 1 to 8 before
+starting the worker. Each slot claims a different fenced queue job and launches
+an isolated compiler container (up to 1 GiB each); do not set a slot count
+higher than the host can sustain. Additional worker hosts may also claim from
+the same queue. The signing/staging loop and liveness heartbeat run separately
+from the build slots, so a long compilation does not delay staging completed
+jobs. Stopping a worker waits for its active builds to finish; abrupt shutdown
+is handled by the existing lease expiration and retry. This improves throughput
+but does not guarantee a completion time for 1,000 builds.
