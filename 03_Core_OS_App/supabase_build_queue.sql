@@ -21,3 +21,13 @@ ALTER TABLE astra_private.uno_build_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE astra_private.uno_build_workers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON astra_private.uno_build_jobs FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON astra_private.uno_build_workers FROM PUBLIC, anon, authenticated, service_role;
+
+-- Uploaded sketches are encrypted with the shared credential-vault key.
+-- Existing jobs have a NULL source_ref and retain the checked-in source.
+CREATE TABLE IF NOT EXISTS astra_private.uno_build_sources (
+  digest text PRIMARY KEY CHECK (digest ~ '^[a-f0-9]{64}$'),
+  nonce bytea NOT NULL, source bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE astra_private.uno_build_sources ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON astra_private.uno_build_sources FROM PUBLIC, anon, authenticated, service_role;
+ALTER TABLE astra_private.uno_build_jobs ADD COLUMN IF NOT EXISTS source_ref text REFERENCES astra_private.uno_build_sources(digest);

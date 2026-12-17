@@ -78,7 +78,10 @@ with tempfile.TemporaryDirectory(prefix='astra-ci-synthetic-') as tmp, patch.dic
     manager=durable_build.DurableBuilds(managed_build.ManagedBuilds(),queue)
     source,ca=manager._pins();queue.heartbeat('synthetic-worker',source,ca)
     assert manager.configured()
-    sketch=manager.source_digest()
+    # Exercise an uploaded compatible sketch, not just the built-in digest.
+    sketch_bytes=(managed_build._worker.SKETCH.read_bytes()+b"\n// uploaded synthetic CI sketch\n")
+    sketch=manager.upload_source(base64.b64encode(sketch_bytes).decode())['source_digest']
+    assert sketch==hashlib.sha256(sketch_bytes).hexdigest()
     review=manager.preview(fleet,['SYNTHETIC-UNO'],'3.0.5',sketch)['devices'][0]
     job=manager.start(fleet,'SYNTHETIC-UNO','3.0.5',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
     assert manager.status(job)['status']=='building'

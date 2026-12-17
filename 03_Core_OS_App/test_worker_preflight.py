@@ -32,7 +32,7 @@ class WorkerPreflightTests(unittest.TestCase):
     def test_checks_both_databases_without_writes(self):
         queue=Connection();fleet=Connection()
         worker.check_databases(Queue(queue),'private-url',lambda _:fleet)
-        self.assertEqual(len(queue.queries),3)
+        self.assertEqual(len(queue.queries),5)
         self.assertEqual(len(fleet.queries),1)
         self.assertTrue(all(q.split()[0]=='SELECT' for q in queue.queries+fleet.queries))
 

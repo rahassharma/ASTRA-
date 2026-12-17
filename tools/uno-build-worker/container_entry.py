@@ -4,7 +4,7 @@ import sys
 
 from worker import build_one
 
-MAX_REQUEST = 16384
+MAX_REQUEST = 720000
 FIELDS = {'device','token','ssid','password','version','ca_pem','source_sha256','bundle_sha256','ping_host','timeout'}
 
 
@@ -14,7 +14,7 @@ def main():
         if len(payload) > MAX_REQUEST:
             raise ValueError('request too large')
         args = json.loads(payload)
-        if not isinstance(args, dict) or set(args) != FIELDS:
+        if not isinstance(args, dict) or set(args) not in (FIELDS, FIELDS | {'source_b64'}):
             raise ValueError('invalid request')
         image = build_one(**args)
         sys.stdout.buffer.write(image)

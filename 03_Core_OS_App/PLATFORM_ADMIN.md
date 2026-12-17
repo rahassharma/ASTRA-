@@ -402,3 +402,19 @@ read access using `ASTRA_FIREBASE_ARCHIVE_CREDENTIALS` when the archive is in
 another project. This is a read-only view of the existing Firebase data, not an
 import into the native fleet, and it does not recreate missing historical crop
 advisories or responses. All archive endpoints require an Admin session.
+
+### Compatible sketch upload (durable builder)
+
+The durable build flow accepts a single UTF-8 `.ino` up to 512 KiB. The
+administrator-selected bytes are encrypted in the private build database and
+bound to each job by SHA-256. The worker uses the image's fixed support headers
+and installed libraries; it does not accept additional source files or install
+libraries. The sketch must implement the ASTRA firmware interfaces and can read
+the generated private header. A successful compile or automatic signature does
+not prove that OTA, BLE, credential synchronization or hardware behavior works.
+
+Deploy the additive `uno_build_sources`/`source_ref` migration in
+`supabase_build_queue.sql`, rebuild and restart the worker image from the deployed
+commit, and set its new immutable ID as `ASTRA_APPROVED_WORKER_IMAGE` on Render.
+The worker and web process must share the credential vault key. Each build still
+requires per-device header review and a separate typed INSTALL to queue an OTA.

@@ -115,10 +115,14 @@ class NativeHTTPTests(unittest.TestCase):
             queue=durable_build.Queue(connect);worker.check_databases(queue,URL,connect_fleet=connect)
             manager=durable_build.DurableBuilds(managed_build.ManagedBuilds(),queue)
             source,ca=manager._pins();queue.heartbeat('synthetic',source,ca)
-            sketch=manager.source_digest();review=manager.preview(fleet,['synthetic'],'3.0.5',sketch)['devices'][0]
+            sketch_bytes=b'// synthetic uploaded source\nvoid setup(){}\nvoid loop(){}\n'
+            sketch=manager.upload_source(base64.b64encode(sketch_bytes).decode())['source_digest']
+            review=manager.preview(fleet,['synthetic'],'3.0.5',sketch)['devices'][0]
             job=manager.start(fleet,'synthetic','3.0.5',sketch,review['revision'],review['ping_host'],review['ca_fingerprint'])['job']
             def build(**kwargs):
                 self.assertEqual((kwargs['token'],kwargs['ssid']),(token,'fixture'))
+                self.assertEqual(base64.b64decode(kwargs['source_b64']),sketch_bytes)
+                self.assertEqual(kwargs['source_sha256'],sketch)
                 raw=bytearray(256);raw[:4]=(0x20007000).to_bytes(4,'little');raw[4:8]=(0x4009).to_bytes(4,'little')
                 return bytes(raw)
             self.assertTrue(durable_build.run_one(queue,fleet,build,source,ca,cert))

@@ -560,15 +560,15 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     return `<tr><td data-label="Select"><input type="checkbox" class="managed-select" value="${esc(d.id)}" aria-label="Select ${esc(d.id)}" ${selectAll && !blocked ? "checked" : ""} ${blocked ? "disabled" : ""}></td><td data-label="Device">${esc(d.id)}</td><td data-label="Farm / location">${esc(f.name || d.farm || "—")}<br><small>${esc(f.district || "Location not set")}</small></td><td data-label="Account">${esc(account)}</td><td data-label="Header status"><span class="managed-row-label">${blocked ? "Unavailable or update pending" : "Not checked"}</span><div class="managed-row-status" role="status"></div></td><td data-label="Device actions"><button type="button" class="button button--secondary managed-check" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>View .h / errors</button><button type="button" class="button button--secondary managed-single" data-device="${esc(d.id)}" ${blocked ? "disabled" : ""}>Build this device</button></td></tr>`;
   }).join("");
   fleetForm("Bulk firmware update", `
-    <p>Select the approved UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
+    <p>Upload a compatible UNO sketch once, choose a version, then select the devices below. ASTRA uses each device’s stored ID, token and latest synced Wi-Fi to generate a private header and build a separate image.</p>
     <p><strong>Not installed yet.</strong> Builds are signed and staged first; installation requires a separate typed INSTALL confirmation. ${fleet.managed_builder_mode === 'durable' ? (fleet.managed_auto_stage ? 'Workers continue building, signing and staging while this window is closed. INSTALL remains separate.' : 'Workers can continue queued builds if this window closes. Return to Updates → Recover builds to sign and stage completed jobs.') : 'The current local builder requires this window to remain open.'}</p>
     ${!available ? '<p class="notice notice--warning">Builder unavailable: configure the worker, encrypted credential vault and signed OTA storage. This window is for review only until configured.</p>' : ''}
-    ${inputField("sketch","Select approved UNO sketch (.ino)",'type="file" accept=".ino"')}
+    ${inputField("sketch","Select compatible UNO sketch (.ino)",'type="file" accept=".ino"')}
     <button type="button" id="managed-prelim" class="button button--secondary">Create Prelim Header</button>
     <p>Creates masked previews using the latest fleet information. Select devices below first, or leave none selected to preview all eligible devices. This does not build or validate the sketch.</p>
     ${inputField("target","Firmware version",'maxlength="17" placeholder="3.0.5"')}
     ${fleet.managed_auto_stage ? '<p>The configured worker signs and stages completed builds automatically; its persistent signing key stays on the worker.</p>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
-    <p>The current builder accepts only the exact server-approved sketch. A standard compiled BIN cannot be safely given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
+    <p>Uploaded sketches must be compatible with the ASTRA UNO firmware, its generated header and installed libraries; compilation alone cannot prove OTA or device compatibility. The sketch can access device credentials. A standard compiled BIN cannot be given new per-device headers. The configured certificate is shared; its fingerprint is checked for every board.</p>
     <button type="button" id="managed-use-bins" class="button button--secondary">Use already-built device-specific BINs instead</button>
     <div class="line"><button type="button" id="managed-select-all" class="button button--secondary">Select all eligible</button><button type="button" id="managed-select-none" class="button button--secondary">Clear selection</button></div>
     <div class="data-table-wrap"><table class="data-table managed-device-table"><thead><tr><th>Select</th><th>Device</th><th>Farm / location</th><th>Account</th><th>Header status</th><th>Device actions</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -609,9 +609,16 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   };
   async function getManagedReview(params, ids) {
     if(!available) throw Error("Configure the build worker, encrypted vault and signed OTA storage first.");
-    if(!params.sketch || !params.sketch.size || params.sketch.size>1000000 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
-    const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",await params.sketch.arrayBuffer())));
-    if(hash!==fleet.managed_source_digest) throw Error("Selected sketch does not match the server-approved source.");
+    if(!params.sketch || !params.sketch.size || params.sketch.size>512*1024 || !/\.ino$/i.test(params.sketch.name)) throw Error("Select the approved sketch.");
+    const sourceBytes=new Uint8Array(await params.sketch.arrayBuffer());
+    const hash=AstraOta.hex(new Uint8Array(await crypto.subtle.digest("SHA-256",sourceBytes)));
+    if(hash!==fleet.managed_source_digest) {
+      if(fleet.managed_builder_mode!=='durable') throw Error("Custom sketches require the durable worker.");
+      let binary='';
+      for(let i=0;i<sourceBytes.length;i+=8192) binary+=String.fromCharCode(...sourceBytes.subarray(i,i+8192));
+      const uploaded=await fleetCall("build_upload_source",{source_b64:btoa(binary)});
+      if(uploaded.source_digest!==hash) throw Error("Uploaded sketch digest did not match. Try again.");
+    }
     if (!form.isConnected || form.elements.target.value!==params.target || form.elements.sketch.files[0]!==params.sketch)
       throw Error("Sketch or version changed. Review again.");
     form.querySelector("#managed-state").textContent="Checking private device settings…";

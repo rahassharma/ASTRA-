@@ -1,3 +1,4 @@
+import base64
 import datetime
 import hashlib
 import importlib.util
@@ -83,6 +84,26 @@ image[32:64]=hashlib.sha256(header).digest()
             for path in log.read_text().splitlines(): self.assertFalse(Path(path).exists())
             with self.assertRaisesRegex(ValueError,'digest'):
                 worker.build_one(**args,source_sha256='0'*64,bundle_sha256=self.bundle,arduino_cli=str(cli))
+
+    def test_uploaded_sketch_is_hash_checked_and_sent_to_compiler(self):
+        source=b'// synthetic uploaded sketch\nvoid setup(){}\nvoid loop(){}\n'
+        digest=hashlib.sha256(source).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            cli=Path(tmp)/'fake-cli'
+            cli.write_text("""#!/usr/bin/env python3
+import pathlib,sys,hashlib
+args=sys.argv;sketch=pathlib.Path(args[-1]);out=pathlib.Path(args[args.index('--output-dir')+1])
+source=(sketch/(sketch.name+'.ino')).read_bytes()
+assert hashlib.sha256(source).hexdigest()=="""+repr(digest)+"""
+image=bytearray(256);image[:4]=(0x20007000).to_bytes(4,'little');image[4:8]=(0x4009).to_bytes(4,'little')
+(out/(sketch.name+'.ino.bin')).write_bytes(image)
+""")
+            cli.chmod(0o700)
+            encoded=base64.b64encode(source).decode()
+            image=worker.build_one(**self.values(),source_sha256=digest,bundle_sha256=self.bundle,source_b64=encoded,arduino_cli=str(cli))
+            self.assertEqual(len(image),256)
+            with self.assertRaisesRegex(ValueError,'digest'):
+                worker.build_one(**self.values(),source_sha256='0'*64,bundle_sha256=self.bundle,source_b64=encoded,arduino_cli=str(cli))
 
     def test_bundle_digest_includes_all_fixed_headers_and_rejects_tampering(self):
         original=worker.read_bundle()

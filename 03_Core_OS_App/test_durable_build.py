@@ -111,6 +111,23 @@ class DurableQueueTests(unittest.TestCase):
         self.assertFalse(errors);self.assertTrue(all(not t.is_alive() for t in threads))
         self.assertEqual(staged,['node']);self.assertEqual(self.q.status(job)['status'],'staged')
 
+    def test_uploaded_source_is_encrypted_and_jobs_bind_its_digest(self):
+        import hashlib
+        raw=b'// private sketch fixture\nvoid setup(){}\nvoid loop(){}\n'
+        digest=hashlib.sha256(raw).hexdigest()
+        self.assertEqual(self.q.put_source(base64.b64encode(raw).decode())['source_digest'],digest)
+        self.assertEqual(self.q.get_source(digest),raw)
+        with self.connect(URL) as db:
+            nonce,cipher=db.execute('SELECT nonce,source FROM astra_private.uno_build_sources WHERE digest=%s',(digest,)).fetchone()
+            self.assertNotIn(raw,bytes(cipher))
+        job=self.q.enqueue('board','3.0.5',self.source,1,None,self.ca,digest)
+        claim=self.q.claim(self.source,self.ca)
+        self.assertEqual((claim['id'],claim['source_ref']),(job,digest))
+        with patch.dict(os.environ,{'ASTRA_CREDENTIAL_VAULT_KEY':base64.urlsafe_b64encode(os.urandom(32)).decode()}):
+            with self.assertRaisesRegex(ValueError,'decrypt'): self.q.get_source(digest)
+        for bad in ('invalid!',base64.b64encode(b'\0').decode(),base64.b64encode(b'\xff').decode()):
+            with self.assertRaises(ValueError):self.q.put_source(bad)
+
     def test_concurrent_claims_are_unique_and_leases_are_fenced(self):
         jobs={self.enqueue(f'node{i}') for i in range(30)};claimed=[];errors=[];lock=threading.Lock()
         def worker():
@@ -146,6 +163,7 @@ class DurableQueueTests(unittest.TestCase):
         fleet=Fleet()
         class Base:
             def bundle_digest(self):return 'a'*64
+            def source_digest(self):return 'a'*64
         manager=durable.DurableBuilds(Base(),self.q)
         manager.validate_request=lambda target,source: (None,self.ca)
         manager._pins=lambda: (self.source,self.ca)

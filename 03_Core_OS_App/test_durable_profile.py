@@ -89,6 +89,24 @@ class DurableProfileTests(unittest.TestCase):
             self.assertTrue(durable_build.run_one(queue,Fleet(),builder,source,'c'*64,'test-ca'))
             self.assertEqual(len(calls),1);self.assertEqual(queue.finished,[(None,'profile_changed')])
 
+    def test_worker_passes_uploaded_source_and_digest(self):
+        import base64,hashlib
+        image='sha256:'+'b'*64
+        manager=managed_build.ManagedBuilds();bundle=manager.bundle_digest()
+        profile=durable_build.source_profile_pin(bundle,image)
+        sketch=b'void setup() {}\nvoid loop() {}\n';digest=hashlib.sha256(sketch).hexdigest()
+        job={'id':'1'*32,'device':'node','target':'3.0.5','revision':1,'ping_host':None,
+             'source_digest':profile,'source_ref':digest}
+        q=Queue(job);q.get_source=lambda ref: sketch if ref==digest else None
+        def builder(**kwargs):
+            self.assertEqual(kwargs['source_sha256'],digest)
+            self.assertEqual(base64.b64decode(kwargs['source_b64']),sketch)
+            raw=bytearray(256);raw[:4]=(0x20007000).to_bytes(4,'little');raw[4:8]=(0x4009).to_bytes(4,'little')
+            return bytes(raw)
+        with patch.dict(os.environ,{'ASTRA_WORKER_IMAGE':image,'ASTRA_APPROVED_WORKER_IMAGE':image}):
+            durable_build.run_one(q,Fleet(),builder,profile,'c'*64,'test-ca')
+        self.assertIsNotNone(q.finished[0][0])
+
     def test_worker_records_only_safe_error_codes(self):
         image='sha256:'+'b'*64
         manager=managed_build.ManagedBuilds()
@@ -103,6 +121,21 @@ class DurableProfileTests(unittest.TestCase):
             queue=Queue(job);durable_build.run_one(queue,Fleet(),fail,source,'c'*64,'test-ca')
             self.assertEqual(queue.finished,[(None,'build_failed')])
             self.assertNotIn('secret',repr(queue.finished))
+
+class SourceUploadHttpTests(unittest.TestCase):
+    def test_upload_requires_admin_session(self):
+        import test_live
+        fixture=test_live.LiveTests(methodName='runTest');fixture.setUp();self.addCleanup(fixture.doCleanups)
+        class Manager:
+            def __init__(self): self.calls=[]
+            def upload_source(self,encoded):self.calls.append(encoded);return {'source_digest':'a'*64}
+        manager=Manager()
+        with patch('managed_build.MANAGED_BUILDS',manager):
+            fixture.post('admin/fleet',{'action':'build_upload_source','source_b64':'YWJj'},expected=401)
+            self.assertEqual(manager.calls,[])
+            result=fixture.post('admin/fleet',{'action':'build_upload_source','source_b64':'YWJj'},fixture.admin)
+            self.assertEqual(result['source_digest'],'a'*64)
+            self.assertEqual(manager.calls,['YWJj'])
 
 class ConcurrentWorkerTests(unittest.TestCase):
     def test_builds_run_concurrently_and_staging_is_not_blocked(self):

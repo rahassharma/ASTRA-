@@ -1,8 +1,8 @@
 # UNO per-device build primitive (experimental)
 
 This is a starting point for the proposed Admin workflow, **not a production
-service and not firmware to install**. `build_one` takes one approved digest of
-the checked-in UNO sketch, device ID, original enrollment token, Wi-Fi details,
+service and not firmware to install**. `build_one` takes a digest of the
+checked-in UNO sketch or an administrator-uploaded compatible sketch, device ID, original enrollment token, Wi-Fi details,
 release version and OTA CA certificate. It creates an isolated temporary sketch,
 generates its header and invokes the locally installed Arduino CLI for UNO R4
 WiFi. It returns a raw application BIN. Input is escaped as C bytes rather than
@@ -16,8 +16,12 @@ trusted and isolated; use encrypted ephemeral storage and restrict access. A
 successful compiler result does not make an OTA safe. Only synthetic credentials
 are used in tests.
 
-Only the fixed checked-in sketch is accepted, not an uploaded `.ino`, include
-files or arbitrary compilation flags. User code and Arduino library build hooks
+Durable mode accepts one UTF-8 `.ino` up to 512 KiB, not additional include
+files or arbitrary compilation flags. The uploaded sketch must use the existing
+ASTRA header interface and installed libraries, and can access device credentials.
+Compiling a sketch cannot prove OTA or device compatibility. Uploaded source is
+encrypted in the private PostgreSQL queue and authenticated by its SHA-256 digest.
+User code and Arduino library build hooks
 can execute code at build time; an internet-facing build service needs a separate
 sandbox, limited resources, pinned toolchain/libraries, no ambient cloud keys or
 network access, authenticated jobs and secure artifact transfer. The primitive alone provides none of those controls; the optional container
@@ -69,9 +73,9 @@ queue mode below is separate and must be configured explicitly. Render
 Free generally cannot be assumed to provide Docker. Browser signing and separate
 `INSTALL` remain required. The image must be built again after an approved sketch or support-header
 change. The uploaded `.ino` digest is checked separately, and the durable worker
-pins a bundle hash over the fixed `.ino`, `wifi_ble.h`, `wifi_store.h`, worker
-implementation and container entrypoint; the actual container verifies both
-before compiling using the same source bytes it validated. The worker image and compiler
+pins a bundle hash over the built-in `.ino`, `wifi_ble.h`, `wifi_store.h`, worker
+implementation and container entrypoint; the actual container checks the selected
+sketch digest and fixed bundle before compiling the validated source bytes. The worker image and compiler
 libraries are still separately trusted and must be reviewed/pinned. This bundle
 protocol is incompatible with earlier worker images and queues using the old
 single-file pin: rebuild and restart all workers together. Jobs queued or ready under the old single-file pin cannot be
@@ -201,3 +205,14 @@ from the build slots, so a long compilation does not delay staging completed
 jobs. Stopping a worker waits for its active builds to finish; abrupt shutdown
 is handled by the existing lease expiration and retry. This improves throughput
 but does not guarantee a completion time for 1,000 builds.
+
+### Uploaded sketch activation
+
+Apply the additive `uno_build_sources` and `source_ref` statements from
+`supabase_build_queue.sql` before using this version. Build and start the new
+worker image from the same repository revision as the backend; configure its
+new immutable image ID in Render's `ASTRA_APPROVED_WORKER_IMAGE` and redeploy.
+Old-image workers cannot claim jobs under the new bundle pin. This feature does
+not validate firmware behavior, prove BLE/OTA compatibility or provide new
+Arduino libraries. Use the separate INSTALL review and test on a compatible
+board before wider rollout.

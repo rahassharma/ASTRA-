@@ -5,6 +5,7 @@ identity are read from the fleet vault by the worker immediately before build.
 A signer still has to approve a digest from the authenticated Admin browser;
 this module does not grant installation or hold an OTA signing private key.
 """
+import base64
 import datetime
 import hashlib
 import hmac
@@ -86,22 +87,48 @@ class Queue:
             return bool(db.execute('''SELECT 1 FROM astra_private.uno_build_workers
                 WHERE source_digest=%s AND ca_fingerprint=%s AND last_seen > now()-interval '75 seconds' LIMIT 1''',
                 (source,ca)).fetchone())
-    def enqueue(self, device, target, source, revision, host, ca):
+    def put_source(self, encoded):
+        if not isinstance(encoded,str) or len(encoded)>700000:
+            raise ValueError('Sketch must be a single UTF-8 .ino file up to 512 KiB.')
+        try:
+            raw=base64.b64decode(encoded,validate=True)
+            if not 0<len(raw)<=512*1024 or b'\0' in raw:raise ValueError()
+            raw.decode('utf-8')
+        except (ValueError,UnicodeDecodeError):
+            raise ValueError('Sketch must be a single UTF-8 .ino file up to 512 KiB.') from None
+        digest=hashlib.sha256(raw).hexdigest();nonce=os.urandom(12)
+        encrypted=AESGCM(_key()).encrypt(nonce,raw,('ASTRA-SKETCH/1\n'+digest).encode('ascii'))
+        with self.transaction() as db:
+            db.execute("""INSERT INTO astra_private.uno_build_sources(digest,nonce,source)
+                VALUES(%s,%s,%s) ON CONFLICT(digest) DO UPDATE SET nonce=excluded.nonce,source=excluded.source""",(digest,nonce,encrypted))
+        return {'source_digest':digest}
+    def get_source(self, digest):
+        if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
+            raise ValueError('Invalid sketch digest.')
+        with self.transaction() as db:
+            row=db.execute('SELECT nonce,source FROM astra_private.uno_build_sources WHERE digest=%s',(digest,)).fetchone()
+        if not row:raise ValueError('Sketch unavailable. Upload it again.')
+        try: raw=AESGCM(_key()).decrypt(bytes(row[0]),bytes(row[1]),('ASTRA-SKETCH/1\n'+digest).encode('ascii'))
+        except Exception:raise ValueError('Sketch cannot be decrypted.') from None
+        if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),digest):
+            raise ValueError('Sketch integrity check failed.')
+        return raw
+    def enqueue(self, device, target, source, revision, host, ca, source_ref=None):
         job=secrets.token_hex(16)
         with self.transaction() as db:
             db.execute('''INSERT INTO astra_private.uno_build_jobs
-                (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,'queued')''',
-                (job,device,target,source,revision,host,ca))
+                (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s)''',
+                (job,device,target,source,revision,host,ca,source_ref))
         return job
-    def enqueue_batch(self, target, source, entries):
+    def enqueue_batch(self, target, source, entries, source_ref=None):
         jobs=[dict(job=secrets.token_hex(16), device=item['device']) for item in entries]
         with self.transaction() as db:
             with db.cursor() as cur:
                 cur.executemany("""INSERT INTO astra_private.uno_build_jobs
-                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued')""",
-                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'])
+                    (id,device,target,source_digest,revision,ping_host,ca_fingerprint,state,source_ref)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,'queued',%s)""",
+                    [(job['job'],entry['device'],target,source,entry['revision'],entry['ping_host'],entry['ca_fingerprint'],source_ref)
                      for job,entry in zip(jobs,entries)])
         return jobs
     def status(self,job):
@@ -163,10 +190,10 @@ class Queue:
                 UPDATE astra_private.uno_build_jobs j SET state='building',lease_id=%s,
                   lease_until=now()+(%s * interval '1 second'),attempts=j.attempts+1,updated_at=now()
                 FROM picked WHERE j.id=picked.id RETURNING j.id,j.device,j.target,j.source_digest,
-                  j.revision,j.ping_host,j.ca_fingerprint''',
+                  j.revision,j.ping_host,j.ca_fingerprint,j.source_ref''',
                 (source,ca,MAX_ATTEMPTS,lease,LEASE_SECONDS)).fetchone()
         if not row:return None
-        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint'),row),lease=lease)
+        return dict(zip(('id','device','target','source_digest','revision','ping_host','ca_fingerprint','source_ref'),row),lease=lease)
     def finish(self, job, image=None, error_code='build_failed'):
         if error_code not in BUILD_ERRORS:
             raise ValueError('Invalid build error code.')
@@ -246,8 +273,10 @@ class DurableBuilds:
         version(target)
         if not re.fullmatch(r'(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})',target):
             raise ValueError('Managed builds require a numeric major.minor.patch version.')
-        if not isinstance(source_digest,str) or not hmac.compare_digest(source_digest,self.source_digest()):
-            raise ValueError('Selected sketch does not match the server-approved UNO source.')
+        if not isinstance(source_digest,str) or not re.fullmatch(r'[a-f0-9]{64}',source_digest):
+            raise ValueError('Invalid sketch digest.')
+        if not hmac.compare_digest(source_digest,self.source_digest()):
+            self.queue.get_source(source_digest)  # Verify availability, decryption and digest.
         pem=os.environ['ASTRA_OTA_CA_PEM'];cert=x509.load_pem_x509_certificate(pem.encode('ascii'))
         return pem,cert.fingerprint(hashes.SHA256()).hex()
     def preview(self,fleet,devices,target,source):
@@ -255,6 +284,7 @@ class DurableBuilds:
         import managed_build
         base=managed_build.ManagedBuilds(build=lambda **kwargs: None)
         base.configured=lambda: self.configured()
+        base.validate_request=self.validate_request
         return base.preview(fleet,devices,target,source)
     def start(self,fleet,device,target,source,approved_revision,approved_host,approved_ca):
         _,ca=self.validate_request(target,source)
@@ -266,7 +296,8 @@ class DurableBuilds:
             profile,current_ca=self._pins()
             if not hmac.compare_digest(ca,current_ca):
                 raise ValueError('The reviewed settings changed. Review the header again.')
-            return {'job':self.queue.enqueue(device,target,profile,approved_revision,approved_host,ca)}
+            return {'job':self.queue.enqueue(device,target,profile,approved_revision,approved_host,ca,
+                None if hmac.compare_digest(source,self.source_digest()) else source)}
         finally:config.clear()
     def start_batch(self,fleet,target,source,entries):
         _,ca=self.validate_request(target,source)
@@ -294,7 +325,9 @@ class DurableBuilds:
         profile,current_ca=self._pins()
         if not hmac.compare_digest(ca,current_ca):
             raise ValueError('The reviewed settings changed. Review the header again.')
-        return {'jobs':self.queue.enqueue_batch(target,profile,clean)}
+        source_ref=None if hmac.compare_digest(source,self.source_digest()) else source
+        return {'jobs':self.queue.enqueue_batch(target,profile,clean,source_ref)}
+    def upload_source(self, encoded):return self.queue.put_source(encoded)
     def status(self,job):return self.queue.status(job)
     def list(self,cursor=None):return self.queue.recent(cursor)
     def discard(self,job):return self.queue.discard(job)
@@ -321,9 +354,15 @@ def run_one(queue, fleet, builder, source, ca_fingerprint, ca_pem):
         if (image!=approved or not hmac.compare_digest(source_profile_pin(bundle,image,os.getenv('ASTRA_MANAGED_AUTO_STAGE')=='1'),job['source_digest'])):
             raise ValueError('Approved worker profile changed.')
         error_code='build_failed'
+        source_ref=job.get('source_ref')
+        extra={}
+        if source_ref:
+            sketch=queue.get_source(source_ref)
+            sketch_digest=source_ref
+            extra['source_b64']=base64.b64encode(sketch).decode('ascii')
         raw=builder(device=job['device'],token=config['token'],ssid=config['ssid'],password=config['password'],
                     version=job['target'],ca_pem=ca_pem,source_sha256=sketch_digest,bundle_sha256=bundle,
-                    ping_host=config['ping_host'],timeout=900)
+                    ping_host=config['ping_host'],timeout=900,**extra)
         queue.finish(job,package(raw))
     except Exception:
         # Exceptions can contain credentials. Persist only a generic error.

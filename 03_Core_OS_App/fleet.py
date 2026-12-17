@@ -789,8 +789,12 @@ class Fleet:
 
     def admin(self, p):
         action = p.get("action", "snapshot")
-        if action in ("build_preview", "build_start", "build_status", "build_discard", "build_stage", "build_list", "build_start_batch"):
+        if action in ("build_preview", "build_start", "build_status", "build_discard", "build_stage", "build_list", "build_start_batch", "build_upload_source"):
             from managed_build import MANAGED_BUILDS
+            if action == "build_upload_source":
+                if not hasattr(MANAGED_BUILDS, 'upload_source'):
+                    raise ValueError("Sketch upload requires durable worker mode.")
+                return MANAGED_BUILDS.upload_source(p.get("source_b64"))
             if action == "build_start_batch":
                 if not hasattr(MANAGED_BUILDS, 'start_batch'):
                     raise ValueError("Batch builds require the durable worker mode.")

@@ -6,6 +6,7 @@ in a privileged service. A successful compile is not permission to install.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
@@ -94,8 +95,8 @@ def make_header(device, token, ssid, password, version, ca_pem, ping_host=None):
 
 
 def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, bundle_sha256,
-              arduino_cli='arduino-cli', timeout=300, ping_host=None):
-    """Build fixed trusted checked-in sketch in a private temporary directory.
+              arduino_cli='arduino-cli', timeout=300, ping_host=None, source_b64=None):
+    """Build a digest-checked sketch with fixed headers in a private temporary directory.
 
     Result is raw application BIN containing secrets. Caller must isolate this
     process and handle output as secret. The compiler and its libraries are
@@ -104,8 +105,16 @@ def build_one(*, device, token, ssid, password, version, ca_pem, source_sha256, 
     header = make_header(device, token, ssid, password, version, ca_pem, ping_host)
     bundle = read_bundle()
     source = bundle[SKETCH.name]
+    if source_b64 is not None:
+        if not isinstance(source_b64,str) or len(source_b64)>700000:
+            raise ValueError('Invalid uploaded sketch.')
+        try:
+            source=base64.b64decode(source_b64,validate=True)
+            if not 0<len(source)<=512*1024 or b'\0' in source:raise ValueError()
+            source.decode('utf-8')
+        except (ValueError,UnicodeDecodeError):raise ValueError('Invalid uploaded sketch.') from None
     if not isinstance(source_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', source_sha256) or not hmac.compare_digest(hashlib.sha256(source).hexdigest(), source_sha256):
-        raise ValueError('Approved sketch digest does not match the worker source.')
+        raise ValueError('Selected sketch digest does not match its source.')
     if not isinstance(bundle_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', bundle_sha256) or not hmac.compare_digest(bundle_digest(bundle), bundle_sha256):
         raise ValueError('Approved source bundle does not match the worker source.')
     if not 1 <= timeout <= 1800:

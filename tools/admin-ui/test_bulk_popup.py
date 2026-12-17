@@ -74,6 +74,28 @@ class BulkPopupBrowserTest(unittest.TestCase):
             page.locator('.approve-header').wait_for()
             self.assertEqual(page.locator('.approve-header').count(),1)
             self.assertTrue(page.evaluate("calls.every(c=>c.action==='build_preview')"))
+            # A different compatible sketch is uploaded once, hash checked and
+            # sent to server review without exposing device credentials.
+            page.evaluate("""() => {
+              fixture.managed_builder_mode='durable';window.calls=[];
+              window.api=async(url,data)=>{calls.push(data);
+                if(data.action==='build_upload_source')return {source_digest:window.customDigest};
+                if(data.action==='build_preview')return {target:data.target,source_digest:data.source_digest,
+                  devices:data.devices.map(device=>({device,ready:true,revision:2,ping_host:null,ca_fingerprint:'a'.repeat(64)}))};
+                throw Error('Unexpected action '+data.action);
+              };
+              prepareManagedOTA(fixture,fixture.devices,{selectAll:false});
+            }""")
+            custom=b'// uploaded sketch\nvoid setup(){}\nvoid loop(){}\n'
+            page.evaluate('hash=>window.customDigest=hash',hashlib.sha256(custom).hexdigest())
+            page.locator('input[name=target]').fill('3.0.5')
+            page.locator('input[name=sketch]').set_input_files({'name':'custom.ino','mimeType':'text/plain','buffer':custom})
+            page.locator('.managed-select').first.check()
+            page.locator('#fleet-form [type=submit]').click()
+            page.locator('.approve-header').wait_for()
+            self.assertEqual(page.evaluate('calls.map(c=>c.action)'),['build_upload_source','build_preview'])
+            self.assertEqual(page.evaluate('atob(calls[0].source_b64)'),custom.decode())
+            self.assertEqual(page.evaluate('calls[1].source_digest'),hashlib.sha256(custom).hexdigest())
             # Durable mode starts several devices before waiting for builds, and
             # can recover a completed job after the original tab disappeared.
             page.evaluate("""() => {
