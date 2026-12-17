@@ -545,7 +545,7 @@ function reviewBulkOTA({devices, target}) {
 // Test-only managed builds: secret-bearing BINs stay on the worker; the browser
 // signs a digest and still requires the separate INSTALL confirmation.
 function managedHeaderSummary(device, target, r) {
-  return `#define SECRET_SSID [hidden]\n#define SECRET_PASS [hidden]\n#define ASTRA_DEVICE_ID "${device}"\n#define ASTRA_DEVICE_TOKEN [hidden]\n#define ASTRA_FIRMWARE_VERSION "${target}"\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n${r.ping_host ? `#define ASTRA_FIREBASE_PING_HOST "${r.ping_host}"\n` : "// Core check-in\n"}// Wi-Fi settings revision: ${r.revision}\n// OTA certificate SHA-256: ${r.ca_fingerprint}`;
+  return `#define SECRET_SSID [hidden]\n#define SECRET_PASS [hidden]\n#define ASTRA_DEVICE_ID "${device}"\n#define ASTRA_DEVICE_TOKEN [hidden]\n#define ASTRA_FIRMWARE_VERSION "${target}"\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n#define ASTRA_ENABLE_WIFI_PROVISIONING 1\n${r.ping_host ? `#define ASTRA_FIREBASE_PING_HOST "${r.ping_host}"\n` : "// Core check-in\n"}// Wi-Fi settings revision: ${r.revision}\n// OTA certificate SHA-256: ${r.ca_fingerprint}`;
 }
 function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
   if (!devices.length) return openPanel("Bulk update", "<p>No eligible UNO R4 WiFi devices. Enroll a device first.</p>");
@@ -593,7 +593,7 @@ function prepareManagedOTA(fleet, devices, {selectAll = true} = {}) {
     if (!fleet.ota_ready) issues.push('Signed OTA storage is not configured.');
     const network=d.wifi_sync_revision ? '[stored, hidden, not verified]' : '[not synced]';
     const token=d.wifi_sync_key_present ? '[stored, hidden, not verified]' : '[not stored]';
-    const header=`// PRELIMINARY SUMMARY ONLY — not a compilable header\n#define SECRET_SSID ${network}\n#define SECRET_PASS ${network}\n#define ASTRA_DEVICE_ID ${JSON.stringify(d.id)}\n#define ASTRA_DEVICE_TOKEN ${token}\n#define ASTRA_FIRMWARE_VERSION ${target ? JSON.stringify(target) : '[version not selected]'}\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n// Wi-Fi revision: ${d.wifi_sync_revision || 'not synced'}\n// Check-in: ${d.firebase ? 'Firebase host resolved by server' : 'Core'}\n// OTA certificate: server must validate before build`;
+    const header=`// PRELIMINARY SUMMARY ONLY — not a compilable header\n#define SECRET_SSID ${network}\n#define SECRET_PASS ${network}\n#define ASTRA_DEVICE_ID ${JSON.stringify(d.id)}\n#define ASTRA_DEVICE_TOKEN ${token}\n#define ASTRA_FIRMWARE_VERSION ${target ? JSON.stringify(target) : '[version not selected]'}\n#define ASTRA_ENABLE_OTA 1\n#define ASTRA_ENABLE_CREDENTIAL_SYNC 1\n#define ASTRA_ENABLE_WIFI_PROVISIONING 1\n// Wi-Fi revision: ${d.wifi_sync_revision || 'not synced'}\n// Check-in: ${d.firebase ? 'Firebase host resolved by server' : 'Core'}\n// OTA certificate: server must validate before build`;
     status.replaceChildren();
     const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
     summary.textContent='Preliminary .h summary (private fields hidden)';pre.textContent=header;details.append(summary,pre);details.open=true;status.append(details);
@@ -945,7 +945,7 @@ async function showOtaReport(batch) {
     const online=stage=>r.devices.filter(d=>d[stage].presence==="Online").length;
     openPanel("OTA batch report", `<p>Batch ${esc(r.batch)} · ${esc(r.target)} · snapshot ${esc(when(r.finished))} (${esc(r.reason)})</p>
       <p>Verified online: ${online("before")} before → ${online("after")} after, out of ${r.devices.length}. ${esc(Object.entries(counts).map(([s,n])=>`${s}: ${n}`).join(" · "))}</p>
-      <p>Report history currently uses the server fleet database; on Render Free it can be lost on restart. Separate queue chunks produce separate reports.</p>
+      <p>Report history uses the configured fleet database. Separate queue chunks produce separate reports.</p>
       <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
       <button id="notify-ota-report" type="button" class="button button--secondary">Notify affected accounts</button><p id="report-error" role="alert"></p>`);
     $("#notify-ota-report").onclick=()=>fleetForm("Notify affected accounts?", `<p>Send a priority in-app support message to accounts whose devices were marked Failed in this report. Retired or reassigned devices are excluded. Repeating this action will not send duplicates.</p><p>Push alerts are queued for accounts that enabled them on a device; queued does not mean delivered. Push requires server configuration.</p>${inputField("confirm","Type SEND to confirm",'pattern="SEND"')}`, "Send notices", async ({confirm})=>{

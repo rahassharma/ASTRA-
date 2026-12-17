@@ -348,7 +348,7 @@ power-loss recovery or data-flash survival across the installed OTA bootloader.
 The server latches a conservative compatibility requirement when it issues a
 Wi-Fi packet and rejects images without the Wi-Fi-store format marker; it also
 refuses to issue a packet while an OTA is pending. The marker is not a code
-attestation and does not prove that OTA preserves flash. The managed builder does not enable the flag by default.
+attestation and does not prove that OTA preserves flash. Managed builds now enable the flag and require the Arduino Crypto 0.4.0 library in the worker image.
 A successful synthetic compile or simulated torn write is not hardware proof.
 Core reports a missing provisioning characteristic on older firmware. Use only
 synthetic credentials and do not full-flash or deploy based on this candidate.
@@ -371,7 +371,7 @@ prebuilt BIN for each board can use the separate BIN action. Approving headers
 stages signed images; the separate `INSTALL` confirmation authorizes the queue.
 Currently the sketch must exactly match the server-approved source. The optional
 durable queue can submit all approved devices atomically to separately hosted
-workers; the browser signs finished images and can recover pending builds later.
+workers; an optional configured worker signs and stages them, or the browser can sign in manual mode. Pending and staged builds can be recovered later.
 The local runner remains sequential and process-local. Neither mode deploys or
 configures a hosted worker automatically.
 
