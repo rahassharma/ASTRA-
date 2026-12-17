@@ -201,8 +201,9 @@ for due reports roughly every five seconds while the server is running; writes
 also finalize reports. It cannot run when Render sleeps or loses the database,
 and is not a durable scheduler. Old batches are not retroactively tracked. Separate 500-device transactions have separate reports.
 
-After completion Admin can type **SEND** to create one priority in-app support
-message per affected account for devices marked Failed. This is idempotent per
+At report completion the server automatically creates one priority in-app support
+message per affected account for devices marked Failed. Admin can also type
+**SEND** to retry missing notices. This is idempotent per
 batch/account and skips retired or reassigned devices. These messages describe
 the frozen report; a later device state can differ. Opted-in browser subscriptions
 also receive a queued generic Web Push alert when configured. Queueing is not

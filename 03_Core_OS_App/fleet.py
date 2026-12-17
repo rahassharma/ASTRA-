@@ -122,6 +122,43 @@ def reported_ota_version(device, value):
     return version(value)
 
 
+def notify_ota_report(db, batch, report, now):
+    """Create idempotent priority notices for still-assigned failed devices."""
+    grouped = {}
+    for item in report["devices"]:
+        if item["status"] != "Failed" or not item["owner"]:
+            continue
+        # Never notify a different owner if a board was reassigned or retired.
+        node = db.execute("""SELECT f.owner FROM devices d JOIN active_farms f ON f.id=d.farm
+                             WHERE d.id=? AND d.revoked IS NULL""", (item["device"],)).fetchone()
+        if node and node["owner"] == item["owner"]:
+            grouped.setdefault(item["owner"], []).append(item["device"])
+    from push_notifications import enqueue
+    sent = already = push_queued = 0
+    for owner, devices in grouped.items():
+        notice = db.execute("SELECT ticket FROM ota_report_notices WHERE batch=? AND owner=?", (batch, owner)).fetchone()
+        if notice:
+            already += 1
+            push_queued += enqueue(db, owner, notice['ticket'], now)
+            continue
+        ticket = uid()
+        names = ", ".join(devices[:8])
+        if len(devices) > 8:
+            names += f" and {len(devices)-8} more"
+        message = (f"An ASTRA firmware update reported a problem for {names}. "
+                   "Please check the device in Core or contact ASTRA support. "
+                   "This describes a completed update report; the current device state may have changed.")
+        db.execute("INSERT INTO support VALUES(?,?,?, ?,?,'Sent',?)",
+                   (ticket, owner, "Priority: device update issue", message, now, now))
+        db.execute("INSERT INTO ticket_meta VALUES(?,?,?,?,0)", (ticket, "Update issue", "", ""))
+        ticket_event(db, ticket, "Admin", message, "Sent", now)
+        db.execute("INSERT INTO ota_report_notices VALUES(?,?,?)", (batch, owner, ticket))
+        sent += 1
+        push_queued += enqueue(db, owner, ticket, now)
+    audit(db, "OTA in-app notices", batch, f"{sent} new · {already} already sent")
+    return dict(sent=sent, already_sent=already, channel="in-app", push_sent=False, push_queued=push_queued)
+
+
 def uid():
     return secrets.token_hex(10)
 
@@ -790,40 +827,7 @@ class Fleet:
                 row = db.execute("SELECT report FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
                 if not row or row["report"] is None:
                     raise ValueError("Notifications require a completed rollout report.")
-                report = json.loads(row["report"])
-                grouped = {}
-                for item in report["devices"]:
-                    if item["status"] != "Failed" or not item["owner"]:
-                        continue
-                    # Never notify a different owner if a board was reassigned or retired.
-                    node = db.execute("""SELECT f.owner FROM devices d JOIN active_farms f ON f.id=d.farm
-                                         WHERE d.id=? AND d.revoked IS NULL""", (item["device"],)).fetchone()
-                    if node and node["owner"] == item["owner"]:
-                        grouped.setdefault(item["owner"], []).append(item["device"])
-                from push_notifications import enqueue
-                sent = already = push_queued = 0
-                for owner, devices in grouped.items():
-                    notice = db.execute("SELECT ticket FROM ota_report_notices WHERE batch=? AND owner=?", (batch, owner)).fetchone()
-                    if notice:
-                        already += 1
-                        push_queued += enqueue(db, owner, notice['ticket'], now)
-                        continue
-                    ticket = uid()
-                    names = ", ".join(devices[:8])
-                    if len(devices) > 8:
-                        names += f" and {len(devices)-8} more"
-                    message = (f"An ASTRA firmware update reported a problem for {names}. "
-                               "Please check the device in Core or contact ASTRA support. "
-                               "This describes a completed update report; the current device state may have changed.")
-                    db.execute("INSERT INTO support VALUES(?,?,?, ?,?,'Sent',?)",
-                               (ticket, owner, "Priority: device update issue", message, now, now))
-                    db.execute("INSERT INTO ticket_meta VALUES(?,?,?,?,0)", (ticket, "Update issue", "", ""))
-                    ticket_event(db, ticket, "Admin", message, "Sent", now)
-                    db.execute("INSERT INTO ota_report_notices VALUES(?,?,?)", (batch, owner, ticket))
-                    sent += 1
-                    push_queued += enqueue(db, owner, ticket, now)
-                audit(db, "OTA in-app notices", batch, f"{sent} new · {already} already sent")
-                return dict(sent=sent, already_sent=already, channel="in-app", push_sent=False, push_queued=push_queued)
+                return notify_ota_report(db, batch, json.loads(row["report"]), now)
             if action == "ota_report":
                 batch = identifier(p, "batch")
                 row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()

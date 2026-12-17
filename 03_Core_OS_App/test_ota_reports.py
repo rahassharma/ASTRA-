@@ -98,7 +98,7 @@ class ReportTests(unittest.TestCase):
         report=self.report(batch)['report']
         self.assertEqual((report['reason'],report['finished']),('deadline-delayed',103610))
         self.assertEqual(report['devices'][0]['after']['presence'],'Online')
-    def test_in_app_notice_only_affected_owner_once_after_confirmation(self):
+    def test_in_app_notice_automatically_sent_once_to_affected_owner(self):
         batch=self.queue()
         with self.assertRaisesRegex(ValueError,'SEND'):
             self.fx.fleet.admin(dict(action='ota_report_notify',batch=batch))
@@ -109,8 +109,10 @@ class ReportTests(unittest.TestCase):
             db.execute("UPDATE jobs SET status='Failed',updated=? WHERE id=?",(100005,job['id']))
             ota_diagnostic(db,job,'OTA_DOWNLOAD_FAILED','Device',-1)
             db.execute("UPDATE jobs SET status='Cancelled',updated=? WHERE device='two' AND batch=?",(100005,batch))
+        inbox=self.fx.fleet.member('alice',{'action':'inbox'})['support']
+        self.assertEqual(len(inbox),1)  # Created on freeze, before an admin request.
         result=self.fx.fleet.admin(dict(action='ota_report_notify',batch=batch,confirm='SEND'))
-        self.assertEqual((result['sent'],result['push_sent']),(1,False))
+        self.assertEqual((result['sent'],result['already_sent'],result['push_sent']),(0,1,False))
         self.assertEqual(self.fx.fleet.admin(dict(action='ota_report_notify',batch=batch,confirm='SEND'))['already_sent'],1)
         inbox=self.fx.fleet.member('alice',{'action':'inbox'})['support']
         self.assertEqual(len(inbox),1);self.assertIn('Priority',inbox[0]['topic'])
@@ -119,6 +121,21 @@ class ReportTests(unittest.TestCase):
         report=self.report(batch)['report']
         self.assertEqual(report['devices'][0]['error']['code'],'OTA_DOWNLOAD_FAILED')
         self.assertEqual(report['devices'][0]['errors'][0]['code'],'OTA_DOWNLOAD_FAILED')
+    def test_notification_failure_rolls_back_snapshot_and_retries(self):
+        batch=self.queue()
+        with self.fx.fleet.connect() as db:
+            db.execute("UPDATE jobs SET status='Failed' WHERE batch=? AND device='one'",(batch,))
+        self.clock.return_value=103600
+        with patch('push_notifications.enqueue',side_effect=RuntimeError('outbox unavailable')):
+            with self.assertRaises(RuntimeError):
+                with self.fx.fleet.connect(): pass
+        # Inspect without triggering a new write transaction and freeze.
+        with self.fx.fleet.connect(False) as db:
+            self.assertIsNone(db.execute('SELECT report FROM ota_report_batches WHERE batch=?',(batch,)).fetchone()[0])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM ota_report_notices WHERE batch=?',(batch,)).fetchone()[0],0)
+        self.assertTrue(self.report(batch)['ready'])
+        self.assertEqual(len(self.fx.fleet.member('alice',{'action':'inbox'})['support']),1)
+
     def test_notice_skips_reassigned_device(self):
         batch=self.queue()
         self.fx.fleet.member('bob',dict(action='sync',name='East'))
@@ -127,7 +144,7 @@ class ReportTests(unittest.TestCase):
             db.execute("UPDATE jobs SET status='Failed',updated=? WHERE batch=?",(100005,batch))
         # Both report entries belonged to Alice; only the still-assigned board is mentioned.
         result=self.fx.fleet.admin(dict(action='ota_report_notify',batch=batch,confirm='SEND'))
-        self.assertEqual(result['sent'],1)
+        self.assertEqual((result['sent'],result['already_sent']),(0,1))
         inbox=self.fx.fleet.member('alice',{'action':'inbox'})['support']
         self.assertIn('two',inbox[0]['message']);self.assertNotIn('one',inbox[0]['message'])
         self.assertEqual(self.fx.fleet.member('bob',{'action':'inbox'})['support'],[])

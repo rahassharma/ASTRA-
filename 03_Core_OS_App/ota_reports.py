@@ -62,6 +62,9 @@ def freeze_due(db, now, started_at=None):
                      presence_definition='Authenticated check-in within 12 minutes; sensor-only activity excluded.')
         db.execute('UPDATE ota_report_batches SET report=? WHERE batch=? AND report IS NULL',
                    (json.dumps(payload,separators=(',', ':')),batch['batch']))
+        # Freeze and notification outbox commit together; retries are idempotent.
+        from fleet import notify_ota_report
+        notify_ota_report(db, batch['batch'], payload, now)
 
 
 def scheduler(fleet, stop, interval=5, on_error=None):

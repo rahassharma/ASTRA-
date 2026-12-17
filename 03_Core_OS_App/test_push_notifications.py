@@ -35,7 +35,9 @@ class PushTests(unittest.TestCase):
         return batch,result
     def test_opt_in_enqueue_retry_and_idempotence(self):
         self.assertTrue(self.subscribe()['enabled'])
-        batch,result=self.queue_failed(); self.assertEqual((result['sent'],result['push_queued']),(1,1))
+        batch,result=self.queue_failed(); self.assertEqual((result['already_sent'],result['push_queued']),(1,0))
+        with self.fx.fx.fleet.connect(False) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM push_deliveries').fetchone()[0],1)
         again=self.fx.fx.fleet.admin({'action':'ota_report_notify','batch':batch,'confirm':'SEND'})
         self.assertEqual((again['already_sent'],again['push_queued']),(1,0))
         fleet=self.fx.fx.fleet
