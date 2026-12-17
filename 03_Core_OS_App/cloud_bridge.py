@@ -58,7 +58,7 @@ def firebase_headers(*, archive=False):
 
 def research_page(base, stream="readings", before="", size=100, *, timeout=8):
     if (
-        stream not in ("readings", "decisions")
+        stream not in ("readings", "decisions", "serial_log")
         or not isinstance(before, str)
         or not re.fullmatch(r"[A-Za-z0-9_-]{0,128}", before)
     ):
@@ -98,9 +98,19 @@ def research_page(base, stream="readings", before="", size=100, *, timeout=8):
         if not isinstance(src, dict):
             continue
         row = {"key": key}
-        for field in ("node_id", "source", "action", "reason", "crop_name"):
+        for field in ("node_id", "source", "action", "reason", "crop_name", "engine_state", "override_mode", "tag"):
             if isinstance(src.get(field), str):
                 row[field] = src[field][:320]
+        if stream == "serial_log" and isinstance(src.get("line"), str):
+            # Only the sketch's known profile/autonomy messages are surfaced.
+            # Do not inadvertently expose unrelated serial output or credentials.
+            line = src["line"]
+            patterns = (
+                r"\[PROFILE\] Crop profile unchanged -- skipping flash write",
+                r"\[PROFILE\] Crop profile saved -- cropId=\d+ moisture\[-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?\]",
+                r"\[AUTO\] Soil at -?\d+(?:\.\d+)?% (?:<=|>=) threshold -?\d+(?:\.\d+)?% -- pump (?:ON|OFF) \(offline autonomy\)",
+            )
+            row["line"] = line if any(re.fullmatch(pattern, line) for pattern in patterns) else "[Unrecognized serial message hidden]"
         for field in (
             "timestamp",
             "moisture_pct",
@@ -109,6 +119,9 @@ def research_page(base, stream="readings", before="", size=100, *, timeout=8):
             "humidity_pct",
             "ec_uscm",
             "light_lux",
+            "crop_id",
+            "moisture_threshold_low",
+            "moisture_threshold_high",
         ):
             val = src.get(field)
             if type(val) in (int, float) and -1e14 < val < 1e14 and math.isfinite(val):

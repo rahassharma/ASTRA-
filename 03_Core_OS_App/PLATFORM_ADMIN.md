@@ -380,3 +380,24 @@ tokens are encrypted into the vault immediately, before Wi-Fi sync. Existing
 boards can supply their original token on an authenticated Core check-in or
 Firebase OTA poll; the server encrypts it into the vault when absent. The one-way
 enrollment hash cannot be reversed, and this does not recover Wi-Fi credentials. Missing keys or missing board sync appear as per-row errors.
+
+### Firebase research streams in Admin
+
+The production UNO sketch sends sensor samples to `/readings`, autonomy and
+backend/Wi-Fi decisions to `/decisions`, and profile/autonomy messages to
+`/serial_log` in the configured research RTDB. Core UI also writes watering
+engine, override and farmer-prompt events to `/decisions`. The separate private
+`/fleet_v1` registry is synchronized by the Firebase fleet bridge; it is not
+exposed as raw database records in Admin.
+
+Admin → Advisories shows the authenticated crop-advisory records and, separately,
+a paged Firebase decision history. Decisions can be unattributed, contain a
+hard-coded legacy node ID, or come from unauthenticated archives; do not treat
+them as proof of a device identity, farm, user response, or successful action.
+Admin → Core connections → Research archive also provides readings, decisions
+and profile/autonomy log streams. Serial messages are limited to known safe
+firmware formats; other text is hidden. The Firebase archive reader requires
+read access using `ASTRA_FIREBASE_ARCHIVE_CREDENTIALS` when the archive is in
+another project. This is a read-only view of the existing Firebase data, not an
+import into the native fleet, and it does not recreate missing historical crop
+advisories or responses. All archive endpoints require an Admin session.

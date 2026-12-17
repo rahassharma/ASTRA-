@@ -142,7 +142,9 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install 'playwright>=1.49,<2'
       - run: python -m playwright install --with-deps chromium
-      - run: python tools/admin-ui/test_bulk_popup.py -v
+      - run: |
+          python tools/admin-ui/test_bulk_popup.py -v
+          python tools/admin-ui/test_rtdb_archive.py -v
         env:
           ASTRA_TEST_CHROMIUM: auto
   android:

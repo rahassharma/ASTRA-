@@ -1727,7 +1727,7 @@ async function loadPlatform() {
         );
       },
     });
-  if (name === "advisories")
+  if (name === "advisories") {
     table({
       title: "Crop advisories",
       description:
@@ -1754,6 +1754,12 @@ async function loadPlatform() {
         when(r.responded),
       ],
     });
+    panel.insertAdjacentHTML("beforeend", `<section class="card" id="firebase-decisions-card">
+      <div class="line"><h2>Firebase decision history</h2><div class="cluster"><button type="button" class="smallbtn" data-archive-newest>Newest</button><button type="button" class="smallbtn" data-archive-older>Older</button></div></div>
+      <p>Read directly from the UNO and Core decision log. Reported device IDs and actions are unverified; these records are not authenticated crop-advisory responses and are not assigned to a farm or account.</p>
+      <div class="data-table-wrap" data-archive-rows aria-live="polite">Checking Firebase decisions…</div></section>`);
+    void mountFirebaseDecisions(panel.querySelector('#firebase-decisions-card'), signal);
+  }
   if (name === "support")
     table({
       title: "Help & support",
@@ -2047,6 +2053,34 @@ function telemetry(panel, f, farmFor, owner) {
   filter(Number(previousGroup || 0));
 }
 
+// The RTDB decision stream is separate from the authenticated advice table.
+// Never promote an unverified Firebase node ID or a log action into a farm,
+// user identity, delivery confirmation or a farmer's recorded response.
+async function mountFirebaseDecisions(card, signal) {
+  const view=card.querySelector('[data-archive-rows]');
+  const newest=card.querySelector('[data-archive-newest]');
+  const older=card.querySelector('[data-archive-older]');
+  let cursor=null;
+  async function load(before='') {
+    newest.disabled=older.disabled=true;
+    view.textContent='Checking Firebase decisions…';
+    try {
+      const page=await fleetCall('research',{stream:'decisions',before});
+      if(signal.aborted || !card.isConnected) return;
+      cursor=page.before;
+      view.innerHTML=`<table class="data-table" aria-label="Firebase decision history"><thead><tr><th>Reported node</th><th>Time</th><th>Source</th><th>Crop</th><th>Action</th><th>Reason</th></tr></thead><tbody>${page.rows.map(r=>`<tr><td>${esc(r.node_id||'Unassigned')}</td><td>${fmtDate(r.timestamp)}</td><td>${esc(r.source||'Not reported')}</td><td>${esc(r.crop_name || (r.crop_id != null ? `Crop ID ${r.crop_id}` : 'Not reported'))}</td><td>${esc(r.action||'Not reported')}</td><td>${esc(r.reason||'Not reported')}</td></tr>`).join('') || '<tr><td colspan="6">No Firebase decision records.</td></tr>'}</tbody></table>`;
+    } catch(error) {
+      if (!signal.aborted && card.isConnected) view.textContent=error.message || 'Firebase decisions unavailable.';
+      cursor=null;
+    } finally {
+      if(card.isConnected) { newest.disabled=false;older.disabled=!cursor; }
+    }
+  }
+  newest.onclick=()=>load();
+  older.onclick=()=>{if(cursor)load(cursor)};
+  await load();
+}
+
 async function loadConnections() {
   const signal = request.signal,
     panel = $("#tab-connections");
@@ -2056,7 +2090,7 @@ async function loadConnections() {
     `<div class="line board-row"><span>${title}</span>${pill(ok ? "success" : "warning", preview ? "Simulated" : ok ? "Reachable" : "Check configuration")}</div>`;
   panel.innerHTML = `<div class="grid-2"><article class="tile"><div class="label">01 / ${preview ? "Simulation only" : "Server checks"}</div><h2>Integration status</h2><p>Read checks only. Write access has not been tested.</p>${check("Supabase · accounts", c.directory)}${check("Supabase · workflows", c.workflow_access)}${check("Firebase · readings", c.readings)}${check("Firebase · decisions", c.decisions)}<p>${c.nodes} authenticated check-ins within 12 minutes (distinct active nodes).</p></article>
  <article class="tile"><div class="label">02 / Core OS &amp; Android</div><h2>Account synchronization</h2><p>${preview ? "Demo data. No connection to production." : c.persistent_path ? "Fleet database path configured. Verify a persistent volume is mounted." : "Local fleet database. Configure a persistent volume before deployment."}</p><p>Last import: ${when(c.workflows.last_success)}. New workflows import every 15 minutes when enabled. Signed-in clients sync directly.</p><p class="error">${esc(c.workflows.error || "")}</p><button class="button button--secondary" id="sync-now">Import missing farms</button></article></div>
- <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Recent matching uploads count toward online presence only, never control access.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
+ <div class="card"><div class="line"><h2>Research archive</h2><div class="cluster"><select aria-label="Firebase stream" id="stream"><option value="readings">Firebase readings</option><option value="decisions">Firebase decisions</option><option value="serial_log">Firebase profile / autonomy logs</option></select><button class="smallbtn" id="newest">Newest</button><button class="smallbtn" id="older">Older</button></div></div><p>Reported IDs are not authenticated device identities. Recent matching uploads count toward online presence only, never control access.</p><div id="archive" class="data-table-wrap" aria-live="polite"></div></div>
  <div class="card"><h2>Account analysis sessions</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Owner ID</th><th>Session</th><th>Started</th><th>Samples</th></tr></thead><tbody>${c.sessions.map((r) => `<tr><td>${esc(r.owner)}</td><td>${esc(r.id)}</td><td>${when(r.started)}</td><td>${r.collected} / ${25 * r.days}</td></tr>`).join("") || '<tr><td colspan="4">No signed-in analyses recorded yet.</td></tr>'}</tbody></table></div></div>`;
   $("#sync-now").onclick = () =>
     fleetForm(
@@ -2080,10 +2114,9 @@ async function loadConnections() {
       });
       if (signal.aborted) return;
       cursor = page.before;
-      const decisions = stream.value === "decisions";
-      const fields = decisions
-        ? ["source", "action", "reason"]
-        : [
+      const fields = stream.value === "decisions"
+        ? ["source", "action", "reason", "crop_name", "crop_id", "moisture_pct", "moisture_threshold_low", "moisture_threshold_high"]
+        : stream.value === "serial_log" ? ["tag", "line"] : [
             "moisture_pct",
             "soil_temp_c",
             "air_temp_c",
