@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 V3 = ROOT / 'astra_node_uno_r4_ble_PRODUCTION'
@@ -20,6 +21,13 @@ class V4ContractTests(unittest.TestCase):
             self.assertIn(endpoint,source)
         self.assertIn('ASTRA_DEVICE_TOKEN',source)
         self.assertIn('ASTRA_ROOT_CA',source)
+    def test_arduino_zip_has_the_exact_source_and_no_private_header(self):
+        with zipfile.ZipFile(ROOT.parent/'ASTRA-UNO-R4-V4-source.zip') as archive:
+            expected={'README.md','arduino_secrets.h.example','astra_node_uno_r4_v4.ino','wifi_ble.h','wifi_store.h'}
+            self.assertEqual(set(archive.namelist()),{'astra_node_uno_r4_v4/'+name for name in expected})
+            for name in expected:
+                self.assertEqual(archive.read('astra_node_uno_r4_v4/'+name),(V4/name).read_bytes())
+
     def test_v4_is_a_distinct_uploaded_sketch(self):
         sketch='astra_node_uno_r4_v4.ino'
         self.assertNotEqual(hashlib.sha256((V4/sketch).read_bytes()).digest(),
