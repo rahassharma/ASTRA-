@@ -187,11 +187,17 @@ before it can sync credentials or receive a managed build. Compiler/host tests
 do not prove BLE, RNG or flash persistence on physical hardware.
 
 For the configured on-demand Codespace, `tools/uno-build-worker/start_codespace.sh`
-checks required secrets, installs the pinned Crypto library, builds the worker
-image and starts the worker. Copy its displayed image ID to Render's
-`ASTRA_APPROVED_WORKER_IMAGE` and deploy the same repository revision. It
-does not configure Render or restore missing device credentials. Keep the
-Codespace running while work is queued; it stops building when the host sleeps.
+checks required secrets and reuses the existing `astra-uno-worker` image by its
+exact ID, after checking the bundled source matches the checkout. It remembers
+that ID in `~/.astra-worker-image-id` for later restarts. The first run without
+an image builds one. If the saved image disappears or its source differs, the
+script stops rather than silently changing the ID. To deliberately build a new
+image, run `ASTRA_REBUILD_WORKER=1 tools/uno-build-worker/start_codespace.sh`;
+then update Render's `ASTRA_APPROVED_WORKER_IMAGE` and redeploy if the ID changed.
+A deleted Codespace may lose both its Docker image and the saved ID; this local
+reuse does not provide a persistent image registry. The script does not configure
+Render or restore device credentials. Keep the Codespace running while work is
+queued; it stops building when the host sleeps.
 
 ### Parallel build slots
 
