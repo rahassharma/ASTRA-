@@ -4,10 +4,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-SKETCH = next(ROOT.glob("astra_node_uno*/*.ino"))
+SKETCH = ROOT / "astra_node_uno_r4_ble_PRODUCTION/astra_node_uno_r4_ble_PRODUCTION.ino"
 
 
 class UnoRecoveryTests(unittest.TestCase):
@@ -173,6 +174,15 @@ int main(){
                 input=RADIO + timeout + "\n" + scheduler + TEST,
             )
             subprocess.run([executable], check=True, timeout=3)
+
+
+class UnoV4RecoveryTests(UnoRecoveryTests):
+    def setUp(self):
+        self.enterContext(patch(__name__ + '.SKETCH', ROOT / 'astra_node_uno_r4_v4/astra_node_uno_r4_v4.ino'))
+
+    @unittest.skip('Legacy setup ZIP intentionally tracks the existing firmware, not V4.')
+    def test_kit_matches_source(self):
+        pass
 
 
 RADIO = r"""
