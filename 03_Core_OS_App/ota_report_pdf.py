@@ -99,7 +99,7 @@ class Cover(Flowable):
 
 PANEL = colors.HexColor('#102C43')
 PANEL_BORDER = colors.HexColor('#43667B')
-STATUS_COLORS = (GREEN, RED, MUTED, AMBER, BLUE, colors.HexColor('#C0B7EF'), colors.HexColor('#91A7B6'))
+STATUS_COLORS = (GREEN, RED, MUTED, AMBER, colors.HexColor('#78D3BF'), BLUE, colors.HexColor('#C0B7EF'), colors.HexColor('#91A7B6'))
 
 
 class Metrics(Flowable):
@@ -195,7 +195,7 @@ def render(report):
     def p(value, style):
         return Paragraph(escape(str(value if value is not None else '')).replace('\n', '<br/>'), styles[style])
     devices = report['devices']; total = len(devices)
-    counts = {state: sum(d['status'] == state for d in devices) for state in ('Applied', 'Failed', 'Cancelled', 'Queued', 'Offered', 'Received')}
+    counts = {state: sum(d['status'] == state for d in devices) for state in ('Applied', 'Failed', 'Cancelled', 'Queued', 'Paused', 'Offered', 'Received')}
     counts['Other'] = total - sum(counts.values())
     before = sum(d['before']['presence'] == 'Online' for d in devices)
     after = sum(d['after']['presence'] == 'Online' for d in devices)
@@ -212,7 +212,7 @@ def render(report):
              p('01  /  Rollout status', 'heading'),
              p('Distribution of device states at the report snapshot.', 'muted'),
              StatusChart(counts, total, doc.width),
-             p('Queued, Offered and Received are pending; they are not classified as failures.', 'muted'),
+             p('Queued, Paused, Offered and Received are pending; they are not classified as failures.', 'muted'),
              Spacer(1, 3*mm), p('02  /  Verified connectivity', 'heading'),
              p('Two snapshots, before rollout and at report time.', 'muted'),
              ConnectivityChart(before, after, total, doc.width),

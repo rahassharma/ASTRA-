@@ -546,7 +546,7 @@ def archive_farm(db, farm, now):
     db.execute(
         """UPDATE jobs SET status='Cancelled',updated=?
                   WHERE device IN (SELECT id FROM devices WHERE farm=?)
-                    AND status IN ('Queued','Offered','Received')""",
+                    AND status IN ('Queued','Paused','Offered','Received')""",
         (now, farm),
     )
     db.execute(
@@ -1047,7 +1047,7 @@ class Fleet:
                 ).rowcount:
                     raise ValueError("Not an enrolled device.")
                 db.execute(
-                    "UPDATE jobs SET status='Cancelled',updated=? WHERE device=? AND status IN ('Queued','Offered','Received')",
+                    "UPDATE jobs SET status='Cancelled',updated=? WHERE device=? AND status IN ('Queued','Paused','Offered','Received')",
                     (now, device),
                 )
                 audit(db, "Device de-enrolled", device, text(p, "reason", 240))
@@ -1085,10 +1085,19 @@ class Fleet:
                     job_id + " → " + result["batch"],
                 )
                 return result
+            elif action in ("pause_ota", "resume_ota"):
+                job = identifier(p, "job")
+                before, after = ("Queued", "Paused") if action == "pause_ota" else ("Paused", "Queued")
+                changed = db.execute("""UPDATE jobs SET status=?,updated=?
+                    WHERE id=? AND kind='OTA' AND status=?""", (after, now, job, before)).rowcount
+                if not changed:
+                    raise ValueError("Only a queued OTA can be paused, and only a paused OTA can be resumed. Refresh and review the delivery.")
+                audit(db, "OTA paused" if action == "pause_ota" else "OTA resumed", job)
+                return {"status": after}
             elif action == "cancel":
                 job = identifier(p, "job")
                 if not db.execute(
-                    "UPDATE jobs SET status='Cancelled',updated=? WHERE id=? AND (status='Queued' OR (kind='OTA' AND status='Offered') OR (kind='Firmware' AND status IN ('Received','Offered')))",
+                    "UPDATE jobs SET status='Cancelled',updated=? WHERE id=? AND (status='Queued' OR (kind='OTA' AND status IN ('Paused','Offered')) OR (kind='Firmware' AND status IN ('Received','Offered')))",
                     (now, job),
                 ).rowcount:
                     raise ValueError("This update cannot be cancelled at its current delivery stage.")
@@ -1281,7 +1290,7 @@ class Fleet:
             expire_unconfirmed_offers(db, int(time.time()))
             accept_late_ota_failure(db, device, p)
             job = db.execute(
-                "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",
+                "SELECT * FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Paused','Offered','Received')",
                 (device,),
             ).fetchone()
             if not job:
@@ -1337,7 +1346,7 @@ class Fleet:
             if not node:
                 raise ValueError("A device is missing or de-enrolled. Refresh and retry.")
             if db.execute(
-                "SELECT 1 FROM jobs WHERE device=? AND status IN ('Queued','Offered','Received')",
+                "SELECT 1 FROM jobs WHERE device=? AND status IN ('Queued','Paused','Offered','Received')",
                 (device,),
             ).fetchone():
                 raise ValueError(f"{device} already has a pending update.")
@@ -1396,6 +1405,10 @@ class Fleet:
         # Download authorization expires quickly, is single use, and is never
         # included in the admin snapshot, job URL, firmware history or audit.
         status = job["status"]
+        # A pause is allowed only before any offer, and never implies that an
+        # already downloaded image can be recalled or a flash interrupted.
+        if status == "Paused":
+            return {}
         if firmware == job["target"]:
             status = "Applied"
             db.execute("DELETE FROM ota_diagnostics WHERE job=?", (job["id"],))
@@ -1585,7 +1598,7 @@ class Fleet:
             expire_unconfirmed_offers(db, now)
             accept_late_ota_failure(db, device, p)
             job = db.execute(
-                "SELECT * FROM jobs WHERE device=? AND status IN ('Queued','Offered','Received')",
+                "SELECT * FROM jobs WHERE device=? AND status IN ('Queued','Paused','Offered','Received')",
                 (device,),
             ).fetchone()
             if job and job["kind"] == "OTA":
@@ -1695,7 +1708,7 @@ class Fleet:
             if not linked and (not current['credential'] or not secrets.compare_digest(current['credential'],digest)):
                 raise ValueError('Device credential is unavailable.')
             result=wifi_provisioning.packet(device,token,p['revision'],p['challenge'],p['ssid'],p['password'])
-            if db.execute("SELECT 1 FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Offered','Received')",(device,)).fetchone():
+            if db.execute("SELECT 1 FROM jobs WHERE device=? AND kind='OTA' AND status IN ('Queued','Paused','Offered','Received')",(device,)).fetchone():
                 raise ValueError('Wait for the pending firmware update to finish or be safely resolved before changing Wi-Fi.')
             db.execute("INSERT INTO wifi_store_required(device) VALUES(?) ON CONFLICT DO NOTHING",(device,))
             return result

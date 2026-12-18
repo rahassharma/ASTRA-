@@ -1,6 +1,6 @@
 "use strict";
 // The fleet and its account directory are independent of ACTIVE_SESSION.
-const pendingStates = ["Queued", "Offered", "Received"];
+const pendingStates = ["Queued", "Paused", "Offered", "Received"];
 const fleetCall = (action, params = {}) =>
   api("/api/admin/fleet", { action, ...params });
 const when = (t) => (t ? fmtDate(iso(t)) : "—");
@@ -1818,7 +1818,7 @@ async function loadPlatform() {
     table({
       title: "Update history",
       description:
-        "OTA: Queued waits for a Wi-Fi poll. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
+        "OTA: Queued waits for a Wi-Fi poll. Paused prevents new offers until resumed. Offered means a download ticket was issued. Received means the download was requested. Applied requires the board to report the target version.",
       tools:
         actionButton("upload-ota", "Prepare OTA", "primary") +
         actionButton("bulk-build", "Bulk firmware update", "primary") +
@@ -1847,12 +1847,14 @@ async function loadPlatform() {
           (j.ota_error ? `<br><small>${esc(j.ota_error)}</small>` : ""),
         when(j.updated),
         actionButton("detail", "Details") +
+          (j.kind === "OTA" && j.status === "Queued" ? actionButton("pause-ota", "Pause") : "") +
+          (j.kind === "OTA" && j.status === "Paused" ? actionButton("resume-ota", "Resume") : "") +
           (j.kind === "OTA" ? actionButton("ota-report", "Report") : "") +
           (j.kind === "OTA" && j.status === "Failed"
             ? actionButton("retry-ota", "Reattempt")
             : "") +
           (j.status === "Queued" ||
-          (j.kind === "OTA" && j.status === "Offered") ||
+          (j.kind === "OTA" && ["Paused", "Offered"].includes(j.status)) ||
           (j.kind === "Firmware" && pendingStates.includes(j.status))
             ? actionButton("cancel", "Cancel", "danger")
             : ""),
@@ -1863,6 +1865,13 @@ async function loadPlatform() {
         if (op === "bulk-build") return prepareManagedOTA(f, f.devices.filter(d=>!d.revoked && d.model==="UNO R4 WiFi"), {selectAll:false});
         if (op === "recover-builds") return recoverDurableBuilds(f);
         if (op === "devices") return go("devices");
+        if (op === "pause-ota" || op === "resume-ota") {
+          const pausing = op === "pause-ota";
+          return fleetForm(pausing ? "Pause OTA delivery?" : "Resume OTA delivery?",
+            `<p>${pausing ? 'Pausing prevents a queued update from being offered. It cannot stop an update that has already been offered or downloaded.' : 'The update may be offered at the next eligible device check-in.'}</p><p>${esc(j.device)} · ${esc(j.target)}</p>`,
+            pausing ? "Pause delivery" : "Resume delivery",
+            () => fleetCall(pausing ? "pause_ota" : "resume_ota", {job: j.id}));
+        }
         if (op === "ota-report") return showOtaReport(j.batch);
         if (op === "retry-ota")
           return fleetForm(
