@@ -125,6 +125,7 @@ jobs:
           ASTRA_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/astra_test
           ASTRA_TEST_NATIVE_HTTP: '1'
       - run: node --check admin/panel.js && node --check admin/fleet.js && node --check admin/ota.js && node --check astra-push-sw.js
+      - run: node --test admin/test/ota-progress.test.js
       - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-fleet-identity/test_identity.cpp -o /tmp/astra-identity-test && /tmp/astra-identity-test
       - run: python ../tools/uno-fleet-identity/test_shared_rollout.py
       - run: python ../tools/uno-fleet-identity/test_personalize.py

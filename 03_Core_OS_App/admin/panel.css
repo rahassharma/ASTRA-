@@ -1972,3 +1972,9 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Last reported OTA transfer, distinct from installation completion. */
+.ota-transfer { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border, #d5ddd9); border-radius: 12px; }
+.ota-progress, .ota-progress-empty { display: block; width: 100%; height: 12px; border-radius: 99px; overflow: hidden; }
+.ota-progress { accent-color: var(--accent, #177d78); }
+.ota-progress-empty { background: #dce5e1; }

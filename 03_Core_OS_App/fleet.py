@@ -867,6 +867,22 @@ class Fleet:
             return MANAGED_BUILDS.stage(self,job,p.get("signature"))
         if action == "setup_check":
             return self.setup_check(identifier(p, "device"))
+        if action == "ota_delivery_detail":
+            # Read only the selected delivery, not the full fleet or release URL.
+            with self.connect(False) as db:
+                row = db.execute("""SELECT j.id,j.device,j.kind,j.target,j.status,j.created,j.updated,
+                    d.code AS ota_error,d.source AS ota_source,d.native AS ota_native,
+                    t.size AS ota_size,t.modem AS ota_modem,t.bytes AS ota_bytes,
+                    t.elapsed AS ota_ms,t.phase AS ota_phase
+                    FROM jobs j JOIN devices node ON node.id=j.device
+                    LEFT JOIN ota_diagnostics d ON d.job=j.id
+                    LEFT JOIN ota_transfer t ON t.job=j.id
+                    WHERE j.id=? AND j.kind='OTA'
+                    AND node.farm IN (SELECT id FROM active_farms)""",
+                    (identifier(p, "job"),)).fetchone()
+                if not row:
+                    raise ValueError("OTA delivery not found.")
+                return {"delivery": dict(row)}
         if action == "ota_report":
             batch = identifier(p, "batch")
             # Frozen snapshots are immutable. Read them without acquiring the

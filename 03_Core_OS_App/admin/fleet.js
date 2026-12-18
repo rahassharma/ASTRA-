@@ -263,36 +263,45 @@ function fleetForm(title, fields, submit, run, danger = false) {
 }
 function otaTransfer(j) {
   if (j.kind !== "OTA") return "";
-  const lines = [];
-  if (j.ota_modem) lines.push(`Connectivity firmware: ${esc(j.ota_modem)}`);
-  if (Number.isInteger(j.ota_bytes) && j.ota_size > 0) {
-    const percent = Math.floor((100 * j.ota_bytes) / j.ota_size);
-    lines.push(
-      `Last device report: ${esc(j.ota_phase)} · ${(j.ota_ms / 1000).toFixed(2)} s`,
-    );
-    lines.push(
-      `<progress aria-label="Last reported download" max="100" value="${percent}"></progress> ${percent}% · ${j.ota_bytes.toLocaleString()} / ${Number(j.ota_size).toLocaleString()} bytes`,
-    );
-    if (j.ota_phase === "install" && j.status === "Received")
-      lines.push(
-        "Package verified by device. Waiting for firmware version confirmation.",
-      );
-    if (
-      j.ota_phase !== "preflight" &&
-      j.status === "Failed" &&
-      j.ota_source === "Device"
-    )
-      lines.push(
-        "Before another attempt, confirm installation is inactive and restart the board under supervision.",
-      );
-  } else if (j.ota_size) {
-    lines.push(`Signed package: ${Number(j.ota_size).toLocaleString()} bytes`);
-    if (j.status === "Received")
-      lines.push(
-        "Download authorized. Waiting for a device report; this is not a live byte counter.",
-      );
+  const size = j.ota_size, bytes = j.ota_bytes;
+  const valid = Number.isSafeInteger(size) && size > 0 && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= size;
+  const elapsed = Number.isFinite(j.ota_ms) && j.ota_ms >= 0 ? ` · ${(j.ota_ms / 1000).toFixed(2)} s` : "";
+  const status = valid
+    ? `<p><strong>Last reported package download · ${Math.floor(100 * bytes / size)}%</strong></p>
+       <progress class="ota-progress" aria-label="Last reported package download" max="${size}" value="${bytes}"></progress>
+       <p class="meta">${bytes.toLocaleString()} / ${size.toLocaleString()} bytes · ${esc(j.ota_phase || "unknown phase")}${elapsed}</p>`
+    : `<p><strong>Download progress unavailable</strong></p><div class="ota-progress-empty" aria-hidden="true"></div><p class="meta">${Number.isSafeInteger(size) && size > 0 ? `Package size: ${size.toLocaleString()} bytes. ` : ""}No byte progress has been reported by this device yet.</p>`;
+  return `<section class="ota-transfer" aria-label="OTA download progress">${status}
+    <p class="meta">This is the last device report, not a live counter. Some firmware reports only after verification or failure. Download percentage does not measure installation or reboot; 100% does not confirm an update.</p>
+    ${j.ota_modem ? `<p class="meta">Connectivity firmware: ${esc(j.ota_modem)}</p>` : ""}
+    ${j.ota_phase === "install" && j.status === "Received" ? "<p>Device reported package verification; waiting for target-version check-in.</p>" : ""}
+    ${j.ota_phase && j.ota_phase !== "preflight" && j.status === "Failed" && j.ota_source === "Device" ? "<p>Before another attempt, confirm installation is inactive and restart the board under supervision.</p>" : ""}</section>`;
+}
+
+function showDeliveryDetails(initial) {
+  openPanel("Delivery details", `<div id="delivery-detail-content"></div><p id="delivery-refresh-status" class="meta" role="status" aria-live="polite"></p>`);
+  const content = popup.querySelector("#delivery-detail-content"), refreshStatus = popup.querySelector("#delivery-refresh-status");
+  const draw = j => { content.innerHTML = `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)} · status updated ${when(j.updated)}</p>${otaDiagnostic(j)}${otaTransfer(j)}${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`; };
+  draw(initial);
+  if (initial.kind !== "OTA" || preview) return;
+  let timer, controller, stopped = false;
+  const cleanup = () => { stopped = true; clearTimeout(timer); controller?.abort(); };
+  popup.addEventListener("close", cleanup, { once: true });
+  async function update() {
+    if (stopped || !popup.open || !content.isConnected) { cleanup(); return; }
+    controller = new AbortController();
+    try {
+      const result = await api("/api/admin/fleet", {action: "ota_delivery_detail", job: initial.id}, controller.signal);
+      if (stopped || !popup.open || !content.isConnected) return;
+      draw({...initial, ...result.delivery});
+      refreshStatus.textContent = `Checked ${new Date().toLocaleTimeString()} · refreshes every 10 seconds while open.`;
+    } catch (error) {
+      if (stopped || !content.isConnected) return;
+      refreshStatus.textContent = `Could not refresh; showing last available data. ${error.message}`;
+    }
+    if (!stopped && popup.open && content.isConnected) timer = setTimeout(update, 10000);
   }
-  return lines.map((line) => `<p>${line}</p>`).join("");
+  update();
 }
 
 function otaDiagnostic(j) {
@@ -1838,11 +1847,7 @@ async function loadPlatform() {
             ({ confirm }) => fleetCall("retry_ota", { job: j.id, confirm }),
             true,
           );
-        if (op === "detail")
-          return openPanel(
-            "Delivery details",
-            `<p>${esc(j.device)} · ${esc(j.kind)} → ${esc(j.target)}</p><p>Queued ${when(j.created)} · ${esc(j.status)}</p>${otaDiagnostic(j)}${otaTransfer(j)}${j.url ? `<pre>${esc(j.url)}\nSHA-256: ${esc(j.digest)}</pre>` : j.digest ? `<pre>SHA-256\n${esc(j.digest)}</pre>` : ""}`,
-          );
+        if (op === "detail") return showDeliveryDetails(j);
         fleetForm(
           "Cancel update",
           `<p>Cancel ${esc(j.target)} for ${esc(j.device)} only? This stops further offers; it cannot recall a manifest already delivered or undo an installation.</p>`,
