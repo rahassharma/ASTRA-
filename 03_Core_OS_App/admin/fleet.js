@@ -868,12 +868,12 @@ async function recoverDurableBuilds(fleet,cursor=null) {
     if(!loading.isConnected || !popup.open)return;
     if(!Array.isArray(result.jobs))throw Error('Invalid build list.');
     const byId=new Map(fleet.devices.filter(d=>!d.revoked && d.model==='UNO R4 WiFi').map(d=>[d.id,d]));
-    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ready ${esc(j.device)}">` : j.status==='staged' && byId.has(j.device) ? `<input type="checkbox" class="recover-staged-select" value="${esc(j.job)}" aria-label="Select staged ${esc(j.device)}">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}${j.digest ? `<br><small>SHA-256 ${esc(j.digest)}</small>` : ''}</td><td>${esc(j.status)}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td>${j.status==='staged' ? 'Staged' : `<button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Discard</button>`}</td></tr>`).join('');
+    const rows=result.jobs.map(j=>`<tr><td>${j.status==='ready' && byId.has(j.device) ? `<input type="checkbox" class="recover-select" value="${esc(j.job)}" aria-label="Select ready ${esc(j.device)}">` : j.status==='staged' && byId.has(j.device) ? `<input type="checkbox" class="recover-staged-select" value="${esc(j.job)}" aria-label="Select staged ${esc(j.device)}">` : '—'}</td><td>${['ready','failed'].includes(j.status) ? `<input type="checkbox" class="recover-delete-select" value="${esc(j.job)}" aria-label="Select ${esc(j.device)} ${esc(j.target)} for deletion">` : '—'}</td><td>${esc(j.device)}</td><td>${esc(j.target)}${j.digest ? `<br><small>SHA-256 ${esc(j.digest)}</small>` : ''}</td><td>${esc(j.status)}${j.status==='ready' && Number.isSafeInteger(j.size) && j.size>0 ? `<br><small>Image: ${j.size.toLocaleString()} bytes</small>` : ''}${j.error ? `<br><small>${esc(j.error)}</small>` : ''}</td><td><small>${esc(j.job)}</small></td><td>${j.status==='staged' ? 'Protected release' : `<button type="button" class="button button--secondary recover-discard" data-job="${esc(j.job)}">Delete</button>`}</td></tr>`).join('');
     popup.close();
     fleetForm('Recover builds',`<p>Ready builds require your explicit authorization before the worker digitally signs and stages them. Review the device, version and SHA-256, then type SIGN. Select staged builds to review the separate INSTALL step.</p>
-      <p>Showing up to 200 jobs, newest first. Refresh to see newly queued builds.</p>
-      <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear selection</button><button type="button" id="recover-select-staged" class="button button--secondary">Select staged on this page</button><button type="button" id="recover-review-staged" class="button button--secondary">Review staged for INSTALL</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
-      <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Select</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No pending builds.</td></tr>'}</tbody></table></div>
+      <p>Showing up to 200 jobs, newest first. To clean up, use the separate Delete column for ready or failed builds. Deleting a ready build removes its encrypted queue image; staged releases, database backups and uploaded sketches are not deleted. Actual storage reclamation may be delayed.</p>
+      <div class="line"><button type="button" id="recover-select-all" class="button button--secondary">Select ready on this page</button><button type="button" id="recover-clear" class="button button--secondary">Clear sign/install selection</button><button type="button" id="recover-select-staged" class="button button--secondary">Select staged on this page</button><button type="button" id="recover-review-staged" class="button button--secondary">Review staged for INSTALL</button><button type="button" id="recover-delete-selected" class="button button--danger">Delete selected builds</button><button type="button" id="recover-refresh" class="button button--secondary">Refresh newest</button>${result.next_cursor ? '<button type="button" id="recover-next" class="button button--secondary">Older builds</button>' : ''}</div>
+      <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Sign / install</th><th>Delete</th><th>Device</th><th>Version</th><th>Status</th><th>Job</th><th>Action</th></tr></thead><tbody>${rows || '<tr><td colspan="7">No pending builds.</td></tr>'}</tbody></table></div>
       ${fleet.managed_auto_stage ? '<label>Type SIGN to authorize worker digital signatures<input name="confirm" autocomplete="off"></label>' : '<label>Signing PEM (only if not already saved)<input name="pem" type="file" accept=".pem"></label>'}
       <p id="recover-state" role="status"></p>`, fleet.managed_auto_stage ? 'Authorize digital signatures' : 'Sign and stage selected',async params=>{
         const form=$('#fleet-form'),ids=[...form.querySelectorAll('.recover-select:checked')].map(box=>box.value);
@@ -919,15 +919,40 @@ async function recoverDurableBuilds(fleet,cursor=null) {
       }
       popup.close();reviewBulkOTA({devices:selected.map(j=>byId.get(j.device)),target:selected[0].target});
     };
+    form.querySelector('#recover-delete-selected').onclick=()=>{
+      const ids=[...form.querySelectorAll('.recover-delete-select:checked')].map(box=>box.value);
+      const selected=ids.map(id=>result.jobs.find(j=>j.job===id)).filter(j=>j && ['ready','failed'].includes(j.status));
+      if(!selected.length){form.querySelector('.error').textContent='Select ready or failed builds in the Delete column first.';return;}
+      openPanel('Delete selected builds', `<p>Delete ${selected.length} selected build(s)? This removes ready images from the build queue. It cannot be undone.</p>
+        <ul>${selected.map(j=>`<li>${esc(j.device)} · ${esc(j.target)} · ${esc(j.status)} · <small>${esc(j.job)}</small></li>`).join('')}</ul>
+        <p>Staged releases, installed firmware, uploaded sketches and backups are not deleted. Space may not be returned immediately.</p>
+        <label>Type DELETE to confirm<input id="delete-build-confirm" autocomplete="off"></label>
+        <p id="delete-build-status" role="status" aria-live="polite"></p>
+        <button type="button" class="button button--danger" id="delete-build-run">Delete selected builds</button>
+        <button type="button" class="button button--secondary" id="delete-build-return">Return to Recover builds</button>`);
+      const confirm=popup.querySelector('#delete-build-confirm'), status=popup.querySelector('#delete-build-status'), run=popup.querySelector('#delete-build-run');
+      popup.querySelector('#delete-build-return').onclick=()=>{popup.close();recoverDurableBuilds(fleet,cursor);};
+      run.onclick=async()=>{
+        if(confirm.value!=='DELETE'){status.textContent='Type DELETE to confirm.';return;}
+        run.disabled=true;let done=0, skipped=0;
+        for(const job of selected){
+          if(!status.isConnected || !popup.open)return;
+          status.textContent=`Deleting ${done+skipped+1} of ${selected.length}…`;
+          try { const outcome=await fleetCall('build_discard',{job:job.job}); if(outcome.discarded)done++;else skipped++; }
+          catch(error){if(status.isConnected)status.textContent=`${done} deleted; ${skipped} changed or unavailable. The last result is unknown: ${error.message}. Refresh before retrying.`;return;}
+        }
+        if(status.isConnected)status.textContent=`${done} deleted; ${skipped} already staged or unavailable. Refresh Recover builds to see current status.`;
+      };
+    };
     form.querySelector('#recover-refresh').onclick=()=>recoverDurableBuilds(fleet);
     const next=form.querySelector('#recover-next');
     if(next)next.onclick=()=>recoverDurableBuilds(fleet,result.next_cursor);
     form.querySelectorAll('.recover-discard').forEach(button=>button.addEventListener('click',()=>{
       const job=result.jobs.find(j=>j.job===button.dataset.job);
       if(!job)return;
-      fleetForm('Discard build',`<p>Discard build for <strong>${esc(job.device)}</strong>, version ${esc(job.target)}?</p>
+      fleetForm('Delete build',`<p>Delete build for <strong>${esc(job.device)}</strong>, version ${esc(job.target)}?</p>
         <p>A queued job will not start; an active job’s result will be rejected. A ready encrypted image will be removed. This does not cancel an OTA already staged or installed.</p>
-        <label>Type DISCARD to confirm<input name="confirm" autocomplete="off"></label>`, 'Discard build',async params=>{
+        <label>Type DISCARD to confirm<input name="confirm" autocomplete="off"></label>`, 'Delete build',async params=>{
         if(params.confirm!=='DISCARD')throw Error('Type DISCARD to confirm.');
         const outcome=await fleetCall('build_discard',{job:job.job});
         if(outcome.discarded!==true)throw Error('The build was already staged or discarded. Refresh recovery before retrying.');

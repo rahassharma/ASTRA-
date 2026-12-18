@@ -146,6 +146,7 @@ jobs:
       - run: |
           python tools/admin-ui/test_bulk_popup.py -v
           python tools/admin-ui/test_rtdb_archive.py -v
+          python tools/admin-ui/test_recover_cleanup.py -v
         env:
           ASTRA_TEST_CHROMIUM: auto
   android:

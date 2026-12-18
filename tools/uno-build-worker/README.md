@@ -167,6 +167,14 @@ OTA/flash retention; do not use an unverified build on a field device.
    stale jobs fail closed. Older staged images lack those new runtime pins and
    require separate operator review. Admin may
    explicitly discard queued, running, ready or failed builds in Recover builds.
+   In Recover builds, use the separate **Delete** checkboxes and **Delete selected
+   builds** to remove multiple ready or failed jobs after typing DELETE. Individual
+   Delete also supports queued and building jobs; cancelling a running build fences
+   its result but does not immediately terminate the compiler. Staged release
+   objects are protected and are not removed by this queue cleanup. Ready image
+   byte counts are not a measurement of database usage or plan quota. Discarded
+   rows and uploaded sources remain; PostgreSQL space reclamation and backups may
+   retain data, so quota reduction is not guaranteed to be immediate.
    Discard fences a running worker's result and removes any encrypted ready image;
    it does not terminate an already running compiler immediately or cancel an OTA
    that was already staged. There is no automatic expiry or secure-erasure
