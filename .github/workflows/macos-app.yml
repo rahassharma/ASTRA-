@@ -1,6 +1,10 @@
 name: Build ASTRA macOS app
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - macos-app/**
+      - .github/workflows/macos-app.yml
 permissions:
   contents: read
 jobs:
