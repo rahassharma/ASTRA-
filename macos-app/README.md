@@ -23,7 +23,7 @@ npm run dist:mac:arm64  # Apple silicon (M-series)
 
 The unsigned `.dmg` and `.zip` are created in `macos-app/dist/`. The build downloads Electron and related build tools; it needs internet access. Open the DMG and drag ASTRA to Applications. These builds are not notarized. For production release, configure a Developer ID Application certificate and Apple notarization separately; do not put signing keys or credentials in this repository.
 
-Alternatively, run the **Build ASTRA macOS app** GitHub Actions workflow on this branch and download the matching artifact, if the repository's Actions billing and macOS runners are available.
+Alternatively, once this workflow exists on the repository’s default branch, run **Build ASTRA macOS app** with this branch selected and download the matching artifact, if Actions billing and macOS runners are available. GitHub does not register a new manually dispatched workflow until it exists on the default branch.
 
 ## Development
 
