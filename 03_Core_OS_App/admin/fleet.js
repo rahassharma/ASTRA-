@@ -1198,6 +1198,7 @@ function fleetTable(
     search,
     operate,
     bulk = false,
+    rowFilter = () => true,
   },
 ) {
   const selected = new Set();
@@ -1221,6 +1222,7 @@ function fleetTable(
     const q = query.value.trim().toLowerCase();
     visible = rows.filter(
       (r) =>
+        rowFilter(r) &&
         (!filter?.value || status(r) === filter.value) &&
         search(r).toLowerCase().includes(q),
     );
@@ -1258,6 +1260,7 @@ function fleetTable(
     paint();
   };
   if (filter) filter.onchange = query.oninput;
+  panel.addEventListener("advisory-filter-change", query.oninput, { signal: request.signal });
   if (bulk) {
     all.onchange = () => {
       for (const r of visible)
@@ -1461,21 +1464,10 @@ async function loadPlatform() {
     notifications(overview, f);
     const online = f.devices.filter((d) => status(d) === "Online").length,
       enrolled = f.devices.filter((d) => !d.revoked).length;
-    const responded = f.advice.filter((a) => a.response).length;
-    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Online devices", `${online} / ${enrolled}`)}${metric("Advisory responses", `${responded} / ${f.advice.length}`)}</div>
+    panel.innerHTML = `<div class="stats">${metric("Accounts", users.error ? "—" : f.users.length)}${metric("Farms", f.farms.length)}${metric("Online devices", `${online} / ${enrolled}`)}${metric("Crop advisories", f.advice.length)}</div>
  <div class="grid-2"><article class="tile"><div class="label">01 / Connectivity</div><div class="line"><h2>Device fleet</h2><button class="link" data-tab="devices">Manage devices ↗</button></div>
  <div class="donut-layout"><div class="donut-wrap"><div class="donut" style="--pct:${enrolled ? (online / enrolled) * 100 : 0}%"></div><div class="donut-center"><strong>${online}</strong><small>ONLINE</small></div></div><div class="key">${["Online", "Offline", "Awaiting check-in"].map((s) => `<div class="key-row"><i></i>${s}<b>${f.devices.filter((d) => status(d) === s).length}</b></div>`).join("")}</div></div></article>
- <article class="tile"><div class="label">02 / User actions</div><div class="line"><h2>Crop advisories</h2><button class="link" data-tab="advisories">Review responses ↗</button></div><div class="horizontal">${[
-   "Followed",
-   "Deferred",
-   "Declined",
-   "Pending",
- ]
-   .map((s) => {
-     const n = f.advice.filter((a) => (a.response || "Pending") === s).length;
-     return `<div class="h-row">${s}<div class="track"><div class="fill" style="width:${(100 * n) / (f.advice.length || 1)}%"></div></div><span class="h-val">${n}</span></div>`;
-   })
-   .join("")}</div></article></div>
+ <article class="tile"><div class="label">02 / Crop insights</div><div class="line"><h2>Crop advisories</h2><button class="link" data-tab="advisories">Review advisories ↗</button></div><p>${f.advice.length} advisories recorded by Core.</p></article></div>
  <div class="card"><h2>Fleet audit log</h2><p>Latest 500 events · enrollment, updates and assistance</p><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Event</th><th>Subject</th><th>Details</th><th>Time</th></tr></thead><tbody>${f.audit.map((r) => `<tr><td>${esc(r.event)}</td><td>${esc(r.subject)}</td><td>${esc(r.detail)}</td><td>${when(r.ts)}</td></tr>`).join("") || '<tr><td colspan="4">No fleet events recorded.</td></tr>'}</tbody></table></div></div>`;
   }
   if (name === "users")
@@ -1811,21 +1803,19 @@ async function loadPlatform() {
       },
     });
   if (name === "advisories") {
+    let selectedFarm = "", selectedDevice = "";
     table({
       title: "Crop advisories",
       description:
-        "Advice recorded by the signed-in Core app and the user’s explicit response. Acknowledgements are self-reported, not sensor proof.",
+        "Advice recorded by the signed-in Core app is farm-level; individual devices are not recorded with these advisories.",
       columns: [
         "Farm / owner",
         "Crop",
         "Advice given",
         "Issued",
-        "User action",
-        "Response time",
       ],
       rows: f.advice,
-      filters: ["Pending", "Followed", "Deferred", "Declined"],
-      status: (r) => r.response || "Pending",
+      rowFilter: (r) => !selectedFarm || r.farm === selectedFarm,
       search: (r) =>
         `${r.message} ${r.crop} ${farmFor(r).name} ${owner(farmFor(r).owner)}`,
       render: (r) => [
@@ -1833,15 +1823,54 @@ async function loadPlatform() {
         esc(r.crop),
         `<div class="message">${esc(r.message)}</div>`,
         when(r.issued),
-        badge(r.response || "Pending"),
-        when(r.responded),
       ],
     });
+    panel.insertAdjacentHTML("afterbegin", `<section class="card" id="advisory-selection">
+      <h2>Choose farm and device</h2>
+      <div class="cluster filters"><label>Farm <select data-advice-farm><option value="">All farms</option>${f.farms.map(r => `<option value="${esc(r.id)}">${esc(r.name)} · ${esc(owner(r.owner))}</option>`).join("")}</select></label>
+      <label>Device <select data-advice-device><option value="">All devices</option></select></label>
+      <button type="button" class="smallbtn" data-advice-download>Download advisories PDF</button></div>
+      <p data-advice-error role="alert" class="error"></p>
+      <p>Device selection filters the currently loaded Firebase history page by reported node ID. Core advisories are recorded per farm, not per device; selecting a device does not filter or attribute those advisories. Older entries without a node ID remain unassigned.</p>
+    </section>`);
+    const farmSelect = panel.querySelector('[data-advice-farm]');
+    const deviceSelect = panel.querySelector('[data-advice-device]');
+    function updateDevices() {
+      const devices = f.devices.filter(d => !d.revoked && (!selectedFarm || d.farm === selectedFarm));
+      deviceSelect.innerHTML = '<option value="">All devices</option>' + devices.map(d => `<option value="${esc(d.id)}">${esc(d.id)}</option>`).join('');
+      selectedDevice = '';
+    }
+    farmSelect.onchange = () => {
+      selectedFarm = farmSelect.value;
+      updateDevices();
+      panel.dispatchEvent(new Event('advisory-filter-change'));
+    };
+    deviceSelect.onchange = () => {
+      selectedDevice = deviceSelect.value;
+      panel.dispatchEvent(new Event('advisory-filter-change'));
+    };
+    updateDevices();
+    panel.querySelector('[data-advice-download]').onclick = async (event) => {
+      const button = event.currentTarget, error = panel.querySelector('[data-advice-error]');
+      button.disabled = true; error.textContent = '';
+      try {
+        const response = await fetch('/api/admin/advisory-report-pdf', {
+          method: 'POST', redirect: 'error',
+          headers: {'Content-Type': 'application/json', 'X-Admin-Token': session.getItem(TOKEN_KEY)},
+          body: JSON.stringify({farm: selectedFarm, device: selectedDevice})
+        });
+        if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || 'Report download failed.');
+        const url = URL.createObjectURL(await response.blob()), a = document.createElement('a');
+        a.href = url; a.download = 'astra-crop-advisories.pdf'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } catch (e) { error.textContent = e.message; }
+      finally { button.disabled = false; }
+    };
     panel.insertAdjacentHTML("beforeend", `<section class="card" id="firebase-decisions-card">
       <div class="line"><h2>Firebase decision history</h2><div class="cluster"><button type="button" class="smallbtn" data-archive-newest>Newest</button><button type="button" class="smallbtn" data-archive-older>Older</button></div></div>
-      <p>Read directly from the UNO and Core decision log. Reported device IDs and actions are unverified; these records are not authenticated crop-advisory responses and are not assigned to a farm or account.</p>
+      <p>Read directly from the UNO and Core decision log. Reported device IDs and actions are unverified. Farm filtering uses current device assignments, not historical proof; these records are not authenticated crop-advisory responses. Filters apply to the loaded page only.</p>
       <div class="data-table-wrap" data-archive-rows aria-live="polite">Checking Firebase decisions…</div></section>`);
-    void mountFirebaseDecisions(panel.querySelector('#firebase-decisions-card'), signal);
+    void mountFirebaseDecisions(panel.querySelector('#firebase-decisions-card'), signal, { panel, devices: f.devices, selection: () => ({ farm: selectedFarm, device: selectedDevice }) });
   }
   if (name === "support")
     table({
@@ -2139,11 +2168,18 @@ function telemetry(panel, f, farmFor, owner) {
 // The RTDB decision stream is separate from the authenticated advice table.
 // Never promote an unverified Firebase node ID or a log action into a farm,
 // user identity, delivery confirmation or a farmer's recorded response.
-async function mountFirebaseDecisions(card, signal) {
+async function mountFirebaseDecisions(card, signal, { panel, devices, selection }) {
   const view=card.querySelector('[data-archive-rows]');
   const newest=card.querySelector('[data-archive-newest]');
   const older=card.querySelector('[data-archive-older]');
-  let cursor=null;
+  let cursor=null, rows=[];
+  function draw() {
+    const { farm, device } = selection();
+    const allowed = new Set(devices.filter(d => !farm || d.farm === farm).map(d => d.id));
+    const filtered = rows.filter(r => (!device || r.node_id === device) && (!farm || (r.node_id && allowed.has(r.node_id))));
+    view.innerHTML=`<table class="data-table" aria-label="Firebase decision history"><thead><tr><th>Reported node</th><th>Time</th><th>Source</th><th>Crop</th><th>Action</th><th>Reason</th></tr></thead><tbody>${filtered.map(r=>`<tr><td>${esc(r.node_id||'Unassigned')}</td><td>${fmtDate(r.timestamp)}</td><td>${esc(r.source||'Not reported')}</td><td>${esc(r.crop_name || (r.crop_id != null ? `Crop ID ${r.crop_id}` : 'Not reported'))}</td><td>${esc(r.action||'Not reported')}</td><td>${esc(r.reason||'Not reported')}</td></tr>`).join('') || '<tr><td colspan="6">No matching records on this page.</td></tr>'}</tbody></table>`;
+  }
+  panel.addEventListener("advisory-filter-change", draw, { signal });
   async function load(before='') {
     newest.disabled=older.disabled=true;
     view.textContent='Checking Firebase decisions…';
@@ -2151,7 +2187,8 @@ async function mountFirebaseDecisions(card, signal) {
       const page=await fleetCall('research',{stream:'decisions',before});
       if(signal.aborted || !card.isConnected) return;
       cursor=page.before;
-      view.innerHTML=`<table class="data-table" aria-label="Firebase decision history"><thead><tr><th>Reported node</th><th>Time</th><th>Source</th><th>Crop</th><th>Action</th><th>Reason</th></tr></thead><tbody>${page.rows.map(r=>`<tr><td>${esc(r.node_id||'Unassigned')}</td><td>${fmtDate(r.timestamp)}</td><td>${esc(r.source||'Not reported')}</td><td>${esc(r.crop_name || (r.crop_id != null ? `Crop ID ${r.crop_id}` : 'Not reported'))}</td><td>${esc(r.action||'Not reported')}</td><td>${esc(r.reason||'Not reported')}</td></tr>`).join('') || '<tr><td colspan="6">No Firebase decision records.</td></tr>'}</tbody></table>`;
+      rows=page.rows;
+      draw();
     } catch(error) {
       if (!signal.aborted && card.isConnected) view.textContent=error.message || 'Firebase decisions unavailable.';
       cursor=null;

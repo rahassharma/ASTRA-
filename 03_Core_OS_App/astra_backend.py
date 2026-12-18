@@ -3385,6 +3385,37 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"ok": False, "error": "admin session invalid or expired"}).encode('utf-8'))
                 return
 
+            if parsed_path == '/api/admin/advisory-report-pdf':
+                try:
+                    farm_id, device_id = payload.get('farm', ''), payload.get('device', '')
+                    if not isinstance(farm_id, str) or not isinstance(device_id, str):
+                        raise ValueError('Invalid farm or device selection.')
+                    if FLEET.cloud:
+                        FLEET.cloud.refresh(FLEET)
+                    snapshot = FLEET.snapshot()
+                    farms = [f for f in snapshot['farms'] if not farm_id or f['id'] == farm_id]
+                    if farm_id and not farms:
+                        raise ValueError('Unknown farm.')
+                    if device_id and not any(d['id'] == device_id and not d.get('revoked') and
+                                             (not farm_id or d.get('farm') == farm_id)
+                                             for d in snapshot['devices']):
+                        raise ValueError('Unknown device for this farm.')
+                    advice = [a for a in snapshot['advice'] if not farm_id or a['farm'] == farm_id]
+                    from advisory_report_pdf import render
+                    data = render(farms, advice, device_id or None)
+                except (ValueError, TypeError, OverflowError) as error:
+                    return self._send_json_error(400, str(error))
+                except sqlite3.Error:
+                    return self._send_json_error(503, 'Advisory storage unavailable.')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Disposition', 'attachment; filename="astra-crop-advisories.pdf"')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             if parsed_path == '/api/admin/ota-report-pdf':
                 try:
                     result = FLEET.admin({'action': 'ota_report', 'batch': payload.get('batch')})

@@ -5211,27 +5211,9 @@ const crops = {
           state.page === 'dashboard' &&
           farm.crop === state.selectedCrop
         ) {
-          const box = el('adviceResponse');
-          box.replaceChildren();
-          const { advisory } = await memberCall('advice', { crop: farm.crop, message: decisions });
+          await memberCall('advice', { crop: farm.crop, message: decisions });
           if (state.selectedCrop !== farm.crop || key !== memberKey) return;
           lastAdvice = adviceKey;
-          if (advisory.response) box.textContent = 'Your action: ' + advisory.response;
-          else {
-            box.textContent = 'Your action on these field decisions: ';
-            for (const response of ['Followed', 'Deferred', 'Declined'])
-              memberButton(box, response, async () => {
-                try {
-                  await memberCall('respond', { id: advisory.id, response });
-                  if (lastAdvice === adviceKey) box.textContent = 'Your action: ' + response;
-                } catch (e) {
-                  if (lastAdvice === adviceKey) {
-                    lastAdvice = '';
-                    box.textContent = e.message;
-                  }
-                }
-              });
-          }
         }
       } catch (e) {
         el('memberNotice').textContent = e.message;
