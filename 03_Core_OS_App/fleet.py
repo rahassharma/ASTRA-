@@ -17,6 +17,7 @@ from releases import (
 )
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS crop_planning_controls(
+ crop TEXT PRIMARY KEY, revision INTEGER NOT NULL, config TEXT NOT NULL, updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS wifi_credential_vault(
  device TEXT PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision > 0),nonce BLOB NOT NULL,ciphertext BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS wifi_store_required(device TEXT PRIMARY KEY REFERENCES devices(id));
@@ -408,6 +411,47 @@ def research(db, p, now):
         for i, (total, count) in enumerate(bins)
     ]
     return dict(now=now, farms=farms, nodes=nodes, series=series, step=step)
+
+
+def research_workbench(db, p, now):
+    """Bounded, raw authenticated samples; never infer historic assignments or missing data."""
+    farm = text(p, 'farm', 100, True)
+    device = text(p, 'device', 100, True)
+    days = p.get('days', 7)
+    if type(days) is not int or days not in (1, 7, 30):
+        raise ValueError('Invalid research time window.')
+    farms = many(db, 'SELECT id,name,district,crop FROM active_farms ORDER BY name,id')
+    if farm and not any(r['id'] == farm for r in farms):
+        raise ValueError('Unknown farm.')
+    devices = many(db, "SELECT id,farm FROM devices WHERE revoked IS NULL AND farm IN (SELECT id FROM active_farms) AND (?='' OR farm=?) ORDER BY id", (farm, farm))
+    if device and not any(d['id'] == device for d in devices):
+        raise ValueError('Unknown device for this farm.')
+    # Current registry assignment, not a historical ownership assertion.
+    limit = 5000
+    if p.get('list_only') is True:
+        return dict(farms=farms, devices=devices)
+    rows = many(db, """SELECT s.device,d.farm,s.seen,s.mode,s.firmware,s.vitals
+        FROM samples s JOIN devices d ON d.id=s.device
+        WHERE d.revoked IS NULL AND d.farm IN (SELECT id FROM active_farms)
+        AND (?='' OR d.farm=?) AND (?='' OR s.device=?) AND s.seen>=? AND s.seen<=?
+        ORDER BY s.seen DESC,s.device LIMIT ?""", (farm, farm, device, device, now-days*86400, now, limit+1))
+    truncated = len(rows) > limit
+    result = []
+    for row in rows[:limit]:
+        try:
+            v = json.loads(row.pop('vitals') or '{}')
+        except (TypeError, ValueError):
+            v = {}
+        if not isinstance(v, dict):
+            v = {}
+        for key in SENSORS:
+            value = reading(v, key)
+            row[key] = value if type(value) in (int, float) and math.isfinite(value) else None
+        # Reported relay status is not proof of actual water delivered.
+        row['relay'] = v.get('relay') if type(v.get('relay')) is bool else None
+        result.append(row)
+    return dict(farms=farms, devices=devices, rows=result, truncated=truncated,
+                start=now-days*86400, end=now, limit=limit, retained_per_device=288)
 
 
 def tickets(db, owner=None):
@@ -823,6 +867,9 @@ class Fleet:
             return MANAGED_BUILDS.stage(self,job,p.get("signature"))
         if action == "setup_check":
             return self.setup_check(identifier(p, "device"))
+        if action == "research_workbench":
+            with self.connect(False) as db:
+                return research_workbench(db, p, int(time.time()))
         if action == "analytics":
             with self.connect(False) as db:
                 return dict(

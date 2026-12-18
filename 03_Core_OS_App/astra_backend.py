@@ -1538,7 +1538,15 @@ class CropPlanningSimplexSolver:
         # low-fertility soils). See project research note on EC thresholds.
         EC_MIN_USCM_FALLBACK = 200.0
 
-        for key, info in CROP_AGMARKNET_DATABASE.items():
+        # Each planning run reads one coherent configuration snapshot; no executable model files are loaded.
+        import model_controls
+        planning_controls = {}
+        if model_controls.native_enabled():
+            with FLEET.connect(False) as control_db:
+                planning_controls = model_controls.read_all(control_db)
+        for key, default_info in CROP_AGMARKNET_DATABASE.items():
+            control = planning_controls.get(key, {})
+            info = dict(default_info, **control.get('baseline', {}))
             # ==========================================
             # STEP 1: Hard Filter (Agronomic Feasibility)
             # ==========================================
@@ -1677,12 +1685,15 @@ class CropPlanningSimplexSolver:
             # STEP 2: Yield Prediction Scoring
             # ==========================================
             # Predict yield using True ML Random Forest
-            try:
-                yield_predictor = ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
-                predicted_yield = yield_predictor.predict_yield(key, soil_npk, imd_forecast)
-            except Exception as e:
-                print(f"[Solver] ML Predictor failed: {e}. Falling back to baseline.")
-                predicted_yield = info["yield"]
+            if control.get('yield_model'):
+                predicted_yield = model_controls.predict_yield(control['yield_model'], info, soil_npk, imd_forecast)
+            else:
+                try:
+                    yield_predictor = ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
+                    predicted_yield = yield_predictor.predict_yield(key, soil_npk, imd_forecast)
+                except Exception as e:
+                    print(f"[Solver] ML Predictor failed: {e}. Falling back to baseline.")
+                    predicted_yield = info["yield"]
             
             opt_n, opt_p, opt_k = info.get("npk_opt", [100, 50, 50])
             cur_n, cur_p, cur_k = soil_npk
@@ -1700,12 +1711,15 @@ class CropPlanningSimplexSolver:
             # STEP 3: Market Demand & Price Forecasting
             # ==========================================
             # True ARIMA Time Series forecasting
-            try:
-                price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
-                future_price = price_forecaster.predict_price(key)
-            except Exception as e:
-                print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
-                future_price = info['mandi_price']
+            if control.get('price_model'):
+                future_price = control['price_model']['value']
+            else:
+                try:
+                    price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
+                    future_price = price_forecaster.predict_price(key)
+                except Exception as e:
+                    print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
+                    future_price = info['mandi_price']
                 
             price_info = None
             for alias in [key, info['name'].split('(')[0].strip(), key.title()]:
@@ -1719,6 +1733,9 @@ class CropPlanningSimplexSolver:
             else:
                 market_name = 'MSP Baseline'
                 price_source = 'MSP + ARIMA'
+            if control.get('price_model'):
+                market_name = 'Admin-defined model'
+                price_source = 'ADMIN MODEL'
                 
             # Local Proximity Weighting (Transport penalty: assume ₹50 per quintal flat cost)
             transport_cost_per_qtl = 50.0 
@@ -1744,6 +1761,7 @@ class CropPlanningSimplexSolver:
             results.append({
                 "crop_key": key,
                 "crop_name": info["name"],
+                "planning_model_source": control.get("source") if control else "Default synthetic models",
                 "mandi_price_rs_qtl": round(projected_price, 0),
                 "price_source": price_source,
                 "market_name": market_name,
@@ -3220,6 +3238,34 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 result = _connections()
             elif p.get('action') == 'research':
                 result = _research_page(p)
+            elif p.get('action') in ('planning_control_get', 'planning_control_save'):
+                import model_controls
+                crop = p.get('crop')
+                if not isinstance(crop, str) or crop not in CROP_AGMARKNET_DATABASE:
+                    raise ValueError('Unknown crop.')
+                write = p.get('action') == 'planning_control_save'
+                if not model_controls.native_enabled():
+                    raise ValueError('Install the planning-controls native migration and set ASTRA_ENABLE_PLANNING_CONTROLS=1.')
+                if write:
+                    model_controls.ensure_writable_storage()
+                with FLEET.connect(write) as db:
+                    if write:
+                        if p.get('confirm') != 'APPLY':
+                            raise ValueError('Type APPLY to change crop-planning behavior.')
+                        clean = model_controls.validate(p.get('config'))
+                        effective = dict(CROP_AGMARKNET_DATABASE[crop], **clean['baseline'])
+                        if effective['ec_min'] > effective['ec_limit']:
+                            raise ValueError('EC minimum exceeds maximum.')
+                        result = model_controls.save(db, crop, clean, p.get('revision'))
+                        from fleet import audit
+                        audit(db, 'Crop planning control applied', crop, 'Revision ' + str(result['revision']))
+                    else:
+                        result = model_controls.get(db, crop)
+                    result['defaults'] = CROP_AGMARKNET_DATABASE[crop]
+                    result['storage'] = FLEET.enrollment_storage()
+            elif p.get('action') == 'synthetic_research':
+                from model_research import summarize
+                result = summarize(ml_engine.DATA_DIR, CROP_AGMARKNET_DATABASE, p.get('crop'), p.get('kind'))
             else:
                 if FLEET.cloud and p.get('action', 'snapshot') in ('snapshot', 'analytics', 'history'):
                     FLEET.cloud.refresh(FLEET)

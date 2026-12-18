@@ -100,5 +100,7 @@ END $$;
 DROP TRIGGER IF EXISTS purge_revoked_device_credentials ON devices;
 CREATE TRIGGER purge_revoked_device_credentials AFTER UPDATE OF revoked ON devices
  FOR EACH ROW EXECUTE FUNCTION purge_revoked_device_credentials();
+CREATE TABLE IF NOT EXISTS crop_planning_controls(
+ crop TEXT PRIMARY KEY, revision BIGINT NOT NULL, config TEXT NOT NULL, updated BIGINT NOT NULL);
 REVOKE ALL ON ALL TABLES IN SCHEMA astra_fleet_v1 FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA astra_fleet_v1 FROM PUBLIC;

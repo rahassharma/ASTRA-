@@ -1028,6 +1028,7 @@ function renderFromOverview(which, data) {
       `<div class="card"><h2>${label} (${items.length})</h2><div class="cluster">${items.map((item) => pill("success", item)).join("") || "<p>None available.</p>"}</div></div>`;
     $("#tab-models").innerHTML =
       `<div class="notice">${esc(ml.note || ml.error || "Model inventory")}</div>${list("Crops in database", ml.crops_in_database)}${list("Cached model files", ml.cached_model_files)}`;
+    if ((ml.crops_in_database || []).length) mountPlanningControls($("#tab-models"), ml.crops_in_database, request.signal);
   }
 }
 if (preview) {
@@ -1041,7 +1042,8 @@ if (!preview)
       document.hidden ||
       $("#app").hidden ||
       $("#refresh").disabled ||
-      $("dialog[open]")
+      $("dialog[open]") ||
+      (active === "research" && $("#tab-research").dataset.researchWorking === "1")
     )
       return;
     if (
@@ -1051,3 +1053,46 @@ if (!preview)
       return;
     refresh();
   }, 60000);
+
+// Crop planning controls are deliberately declarative; arbitrary pickle uploads are never loaded.
+function mountPlanningControls(panel, crops, signal) {
+  panel.insertAdjacentHTML('beforeend', `<section class="card" id="planning-controls"><div class="label">MODEL CONTROL / CROP PLANNING</div><h2>Crop settings &amp; model replacement</h2>
+  <p>Changes affect Core crop-planning recommendations after Apply. They do not update device firmware, watering thresholds, or other crop databases. Existing synthetic models remain in use unless a replacement is specified; editing a baseline does not retrain them. Validate agronomic inputs and models before relying on results.</p>
+  <div class="notice notice--warning">Use a persistent fleet database in production. Firebase device backups do not back up these settings. Existing native PostgreSQL deployments require the crop-planning schema migration before use.</div>
+  <label>Crop <select data-pc-crop>${crops.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label><div data-pc-body>Loading settings…</div></section>`);
+  const card=panel.querySelector('#planning-controls'), crop=card.querySelector('[data-pc-crop]'), body=card.querySelector('[data-pc-body]');
+  let loadId=0;
+  async function load() {
+    const id=++loadId, key=crop.value;body.textContent='Loading settings…';
+    try {
+      const data=await fleetCall('planning_control_get',{crop:key});
+      if(signal.aborted || !card.isConnected || id!==loadId) return;
+      const config=data.config || {baseline:{},source:'',yield_model:null,price_model:null};
+      const keys=['yield','mandi_price','seeds','fertilizer','elec','labor','kc','ec_min','ec_limit','ph_range','moisture_opt','temp_opt','npk_opt'];
+      const fields=keys.map(k=>{const value=(config.baseline || {})[k] ?? data.defaults[k];return `<label>${esc(k)} <input data-pc-field="${esc(k)}" value="${esc(Array.isArray(value)?JSON.stringify(value):String(value))}" required></label>`;}).join('');
+      const exampleYield=JSON.stringify({type:'linear_v1',intercept:0,coefficients:{n_gap:0,p_gap:0,k_gap:0,max_temp:0,rain_vol:0}},null,2);
+      body.innerHTML=`<p>Revision ${data.revision} · storage: ${esc(data.storage || 'local fleet database; persistence not verified')}</p><form data-pc-form><div class="grid-2">${fields}</div>
+        <p>Ranges use JSON arrays, for example <code>[20, 50]</code>. Values are validated on the server. Predictions may be unsafe without domain review.</p>
+        <label>Yield replacement JSON (optional; blank uses current RandomForest)<textarea data-pc-yield rows="7" placeholder="${esc(exampleYield)}">${esc(config.yield_model?JSON.stringify(config.yield_model,null,2):'')}</textarea></label>
+        <label>Price replacement JSON (optional; blank uses current ARIMA)<textarea data-pc-price rows="4" placeholder='{"type":"constant_v1","value":2500}'>${esc(config.price_model?JSON.stringify(config.price_model,null,2):'')}</textarea></label>
+        <label>Load a declarative JSON configuration <input type="file" accept=".json,application/json" data-pc-file></label>
+        <p>Only <code>linear_v1</code> yield coefficients (n_gap, p_gap, k_gap, max_temp, rain_vol) and <code>constant_v1</code> price are accepted. JSON is data, not executable code; pickle uploads are not supported. Set both model boxes blank to restore default models. Blank baseline fields are not allowed.</p>
+        <label>Source / validation provenance <input data-pc-source maxlength="500" required value="${esc(config.source || '')}" placeholder="Training data, method and validation"></label>
+        <label>Type APPLY to confirm <input data-pc-confirm required autocomplete="off"></label>
+        <div class="cluster"><button class="button button--primary" type="submit">Apply crop planning settings</button><button type="button" class="smallbtn" data-pc-download>Download current configuration</button><button type="button" class="smallbtn" data-pc-defaults>Load default baselines</button></div><p class="error" role="alert" data-pc-error></p></form>`;
+      const form=body.querySelector('[data-pc-form]'), error=body.querySelector('[data-pc-error]');
+      const fieldMap=()=>Object.fromEntries([...form.querySelectorAll('[data-pc-field]')].map(input=>{
+        const raw=input.value.trim(); if(!raw) throw Error('All baseline fields are required.');
+        const array=['ph_range','moisture_opt','temp_opt','npk_opt'].includes(input.dataset.pcField);
+        const value=array?JSON.parse(raw):Number(raw); if(!array && !Number.isFinite(value)) throw Error('Enter valid numbers.');
+        return [input.dataset.pcField,value];
+      }));
+      const readConfig=()=>({baseline:fieldMap(),source:form.querySelector('[data-pc-source]').value.trim(),yield_model:form.querySelector('[data-pc-yield]').value.trim()?JSON.parse(form.querySelector('[data-pc-yield]').value):null,price_model:form.querySelector('[data-pc-price]').value.trim()?JSON.parse(form.querySelector('[data-pc-price]').value):null});
+      form.querySelector('[data-pc-defaults]').onclick=()=>{for(const input of form.querySelectorAll('[data-pc-field]')) {const v=data.defaults[input.dataset.pcField];input.value=Array.isArray(v)?JSON.stringify(v):v;}form.querySelector('[data-pc-yield]').value='';form.querySelector('[data-pc-price]').value='';};
+      form.querySelector('[data-pc-file]').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>100000)throw Error('Configuration is too large.');const c=JSON.parse(await f.text());if(!c || typeof c!=='object' || Array.isArray(c))throw Error('Invalid configuration.');for(const input of form.querySelectorAll('[data-pc-field]')) {const v=c.baseline?.[input.dataset.pcField] ?? data.defaults[input.dataset.pcField];input.value=Array.isArray(v)?JSON.stringify(v):String(v);}form.querySelector('[data-pc-source]').value=c.source || '';form.querySelector('[data-pc-yield]').value=c.yield_model?JSON.stringify(c.yield_model,null,2):'';form.querySelector('[data-pc-price]').value=c.price_model?JSON.stringify(c.price_model,null,2):'';error.textContent='Loaded for review; not applied.';}catch(e){error.textContent=e.message;}};
+      form.querySelector('[data-pc-download]').onclick=()=>{try{const url=URL.createObjectURL(new Blob([JSON.stringify(readConfig(),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`astra-${key}-planning.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){error.textContent=e.message;}};
+      form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('[type=submit]');try{const config=readConfig();button.disabled=true;error.textContent='';await fleetCall('planning_control_save',{crop:key,revision:data.revision,confirm:form.querySelector('[data-pc-confirm]').value,config});if(!signal.aborted && card.isConnected)await load();}catch(e){error.textContent=e.message;}finally{button.disabled=false;}};
+    } catch(e) {if(!signal.aborted && card.isConnected && id===loadId)body.textContent=e.message || 'Settings unavailable.';}
+  }
+  crop.onchange=load;void load();
+}

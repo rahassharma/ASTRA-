@@ -418,3 +418,11 @@ Deploy the additive `uno_build_sources`/`source_ref` migration in
 commit, and set its new immutable ID as `ASTRA_APPROVED_WORKER_IMAGE` on Render.
 The worker and web process must share the credential vault key. Each build still
 requires per-device header review and a separate typed INSTALL to queue an OTA.
+
+### Research and crop-planning model controls
+
+The existing Research dashboard is unchanged. Its workbench examines authenticated fleet snapshots (at most 288 retained per device and at most 5,000 per query), while the Firebase decision page is unverified and page-limited. The local CSV analyzer runs in the browser, does not upload or retain observations, and does not verify their source. Synthetic model-training datasets are labelled separately; they are not measured yield or market history.
+
+ML models → Crop settings & model replacement edits crop-planning baselines and can replace the planner's yield and/or price predictor with non-executable JSON. Applying requires `APPLY`, provenance and a matching revision. A `linear_v1` yield model has `intercept` and all five coefficients `n_gap`, `p_gap`, `k_gap`, `max_temp`, `rain_vol`; `constant_v1` price has a `value`. These are simple alternatives, not imported RandomForest/ARIMA models, and are not automatically trained or validated. Arbitrary pickle uploads are not supported. Review data, units and model performance before making agricultural decisions. Blank model fields restore the existing predictors; Load default baselines restores baseline values. Changes affect Core crop planning only, not the UNO firmware, watering engine, or other crop databases. Editing baseline parameters does not retrain existing synthetic models.
+
+Settings are stored in the fleet database, not Firebase device backup. On Render a PostgreSQL fleet database or mounted persistent fleet volume is required before saving. For an **existing** experimental native PostgreSQL fleet schema, apply `native_planning_controls_migration.sql` as the schema owner and then set `ASTRA_ENABLE_PLANNING_CONTROLS=1`; without it, existing crop planning stays on defaults and the editor is disabled. Back up the database and verify permissions and persistence before enabling. This migration is not applied automatically to a live database.

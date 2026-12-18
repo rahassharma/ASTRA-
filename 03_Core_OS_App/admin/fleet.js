@@ -2400,6 +2400,45 @@ async function loadResearch() {
         go("telemetry");
       }),
   );
+  panel.insertAdjacentHTML('beforeend', `<section class="card" id="research-workbench">
+    <div class="line"><div><div class="label">RESEARCH / 01</div><h2>Research workbench</h2></div></div>
+    <p>Explore authenticated fleet snapshots separately from the dashboard above. These are observational data, not validated experiments. Select a farm, device and period to inspect the retained records.</p>
+    <div class="cluster filters"><label>Farm<select data-rw-farm><option value="">All farms</option>${farms.map(f => `<option value="${esc(f.id)}">${esc(f.name)} · ${esc(f.id)}</option>`).join('')}</select></label>
+    <label>Device<select data-rw-device><option value="">All devices</option></select></label>
+    <label>Period<select data-rw-days><option value="1">Last 24 hours</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select></label>
+    <button type="button" class="smallbtn" data-rw-run>Run analysis</button><button type="button" class="smallbtn" data-rw-export disabled>Export raw data CSV</button></div>
+    <p class="meta">Snapshots are retained up to 288 per device; older samples may have been deleted. Current farm assignment is used, not historical ownership. Firebase archive, yield, prices and watering decision history are not included here. Unknown or invalid sensor values are missing, not zero.</p>
+    <div data-rw-output aria-live="polite">Select a scope and run analysis.</div>
+  </section>`);
+  mountResearchWorkbench(panel.querySelector('#research-workbench'), farms, nodes, signal);
+  panel.insertAdjacentHTML('beforeend', `<section class="card" id="research-decisions">
+    <div class="label">RESEARCH / 02</div><h2>Watering decision archive</h2>
+    <p>Read-only Firebase decision records. Reported node IDs and actions are unverified; an action or relay status does not prove water was delivered. Filters and counts cover the loaded page only. Older records without node IDs cannot be assigned reliably.</p>
+    <div class="cluster filters"><label>Reported device ID <input data-rd-node placeholder="All reported devices"></label><button class="smallbtn" type="button" data-rd-newest>Newest</button><button class="smallbtn" type="button" data-rd-older disabled>Older</button><button class="smallbtn" type="button" data-rd-export disabled>Export this page</button></div>
+    <div data-rd-output aria-live="polite">Load the newest decision page to begin.</div></section>
+    <section class="card" id="research-model-data"><div class="label">RESEARCH / 03</div><h2>Yield and price training data</h2>
+    <p>These are <strong>synthetic model-training datasets</strong>, not measured yields or market prices. They must not be presented as real observations or independent model validation.</p>
+    <div class="cluster filters"><label>Crop <select data-rm-crop>${['wheat','rice','cotton','tomato','sugarcane','maize','potato','mustard','gram','groundnut','soybean','onion','garlic','chilli','sunflower','bajra','jowar'].map(c=>`<option value="${c}">${c}</option>`).join('')}</select></label><label>Dataset <select data-rm-kind><option value="yield">Yield</option><option value="price">Price</option></select></label><button type="button" class="smallbtn" data-rm-run>Inspect dataset</button></div>
+    <div data-rm-output aria-live="polite">Choose a crop and dataset.</div></section>`);
+  mountDecisionResearch(panel.querySelector('#research-decisions'), signal);
+  mountModelResearch(panel.querySelector('#research-model-data'), signal);
+  panel.insertAdjacentHTML('beforeend', `<section class="card" id="research-local-data">
+    <div class="label">RESEARCH / 04</div><h2>Analyze your own observations</h2>
+    <p>Analyze a CSV of measured yield, market prices or other observations locally in your browser. Files are not uploaded or retained by ASTRA; source claims and measurements are not independently verified.</p>
+    <div class="cluster filters"><label>Observation CSV <input type="file" accept=".csv,text/csv" data-ro-file></label><label>Numeric column <select data-ro-column disabled><option>Select a file first</option></select></label><label>Source / method <input data-ro-source maxlength="200" placeholder="e.g. mandi survey, field harvest"></label><button type="button" class="smallbtn" data-ro-run disabled>Analyze</button><button type="button" class="smallbtn" data-ro-save disabled>Download analysis JSON</button></div>
+    <p class="meta">Up to 5 MB and 50,000 rows. Analysis excludes blank, non-decimal, non-finite and values beyond ±10¹⁵; no unit conversion or outlier correction is performed.</p>
+    <div data-ro-output aria-live="polite">Choose a CSV to begin.</div></section>`);
+  mountLocalResearch(panel.querySelector('#research-local-data'), signal);
+  panel.dataset.researchWorking = '';
+  const pauseResearchRefresh = e => {
+    if (e.target.closest('#research-workbench, #research-decisions, #research-model-data, #research-local-data')) {
+      panel.dataset.researchWorking = '1';
+      const note = panel.querySelector('.research-note span');
+      if (note) note.textContent = 'Auto-refresh paused while researching · use Refresh to resume';
+    }
+  };
+  panel.addEventListener('click', pauseResearchRefresh, {signal});
+  panel.addEventListener('focusin', pauseResearchRefresh, {signal});
   $("#research-csv").onclick = () =>
     download(
       "research",
@@ -2422,4 +2461,156 @@ async function loadResearch() {
         ...nodeChannels.map((c) => c[0]),
       ],
     );
+}
+
+// Research output uses retained authenticated snapshots, not Firebase-reported IDs.
+function mountResearchWorkbench(card, farms, initialNodes, signal) {
+  const farm = card.querySelector('[data-rw-farm]'), device = card.querySelector('[data-rw-device]');
+  const days = card.querySelector('[data-rw-days]'), run = card.querySelector('[data-rw-run]');
+  const output = card.querySelector('[data-rw-output]'), exportButton = card.querySelector('[data-rw-export]');
+  let records = null, allNodes = initialNodes;
+  function clear() { records = null; exportButton.disabled = true; output.textContent = 'Selection changed. Run analysis to update results.'; }
+  function devices() {
+    device.innerHTML = '<option value="">All devices</option>' + allNodes.filter(d => !farm.value || d.farm === farm.value).map(d => `<option value="${esc(d.id)}">${esc(d.id)}</option>`).join('');
+    clear();
+  }
+  farm.onchange = devices; device.onchange = days.onchange = clear;
+  devices();
+  run.disabled = true;
+  // The dashboard may itself be farm-filtered; fetch the full device list separately.
+  fleetCall('research_workbench', {farm: '', device: '', days: 1, list_only: true}).then(result => {
+    if (signal.aborted || !card.isConnected) return;
+    const previous = device.value; allNodes = result.devices; devices();
+    if ([...device.options].some(option => option.value === previous)) device.value = previous;
+  }).catch(() => { if (!signal.aborted && card.isConnected) output.textContent = 'Full device list unavailable; refresh to retry.'; }).finally(() => { if (card.isConnected) run.disabled = false; });
+  run.onclick = async () => {
+    run.disabled = true; records = null; exportButton.disabled = true; output.textContent = 'Loading retained snapshots…';
+    const scope = {farm: farm.value, device: device.value, days: Number(days.value)};
+    try {
+      const result = await fleetCall('research_workbench', scope);
+      if (signal.aborted || !card.isConnected) return;
+      if (farm.value !== scope.farm || device.value !== scope.device || Number(days.value) !== scope.days) return;
+      records = result.rows; exportButton.disabled = !records.length;
+      const stats = nodeChannels.map(([key, label, unit]) => {
+        const values = records.map(r => r[key]).filter(Number.isFinite).sort((a,b) => a-b);
+        const n = values.length, mid = Math.floor(n/2);
+        const display = v => v == null ? '—' : Number(v.toFixed(2)).toLocaleString();
+        const mean = n ? values.reduce((a,b) => a+b,0)/n : null;
+        const median = n ? (n%2 ? values[mid] : (values[mid-1]+values[mid])/2) : null;
+        return `<tr><td>${esc(label)} (${esc(unit)})</td><td>${n}</td><td>${records.length-n}</td><td>${display(mean)}</td><td>${display(median)}</td><td>${display(n ? values[0] : null)}</td><td>${display(n ? values[n-1] : null)}</td></tr>`;
+      }).join('');
+      output.innerHTML = `<p>${records.length} retained snapshots · ${new Set(records.map(r=>r.device)).size} devices · ${esc(new Date(result.start*1000).toISOString())} to ${esc(new Date(result.end*1000).toISOString())} UTC${result.truncated ? ' · <strong>Truncated to newest 5,000 records</strong>' : ''}</p>
+        <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Measure</th><th>Valid</th><th>Missing</th><th>Mean</th><th>Median</th><th>Min</th><th>Max</th></tr></thead><tbody>${stats}</tbody></table></div>
+        <p class="meta">Sample-weighted summaries; repeated measurements are not independent. A valid number is not necessarily calibrated or physically correct. Relay state is reported state, not measured irrigation.</p>`;
+    } catch (error) { if (!signal.aborted && card.isConnected) output.textContent = error.message || 'Research data unavailable.'; }
+    finally { if (card.isConnected) run.disabled = false; }
+  };
+  exportButton.onclick = () => {
+    if (!records) return;
+    const safe = value => { let s = String(value ?? ''); if (/^[\s\x00-\x1f]*[=+@-]/.test(s)) s = "'" + s; return '"'+s.replaceAll('"','""')+'"'; };
+    const keys = ['farm','device','seen_utc','mode','firmware',...nodeChannels.map(c=>c[0]),'relay'];
+    const lines = [keys, ...records.map(r => keys.map(k => k === 'seen_utc' ? new Date(r.seen*1000).toISOString() : r[k]))];
+    const url = URL.createObjectURL(new Blob(['\ufeff',lines.map(r=>r.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    const a = document.createElement('a'); a.href=url; a.download='astra-research-snapshots.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),10000);
+  };
+}
+
+function mountDecisionResearch(card, signal) {
+  const node = card.querySelector('[data-rd-node]'), output = card.querySelector('[data-rd-output]');
+  const newest = card.querySelector('[data-rd-newest]'), older = card.querySelector('[data-rd-older]'), exportButton = card.querySelector('[data-rd-export]');
+  let rows = [], shown = [], cursor = null;
+  function draw() {
+    const id = node.value.trim(); shown = rows.filter(r => !id || r.node_id === id);
+    const counts = {};
+    for (const row of shown) { const action = row.action || 'Not reported'; counts[action] = (counts[action] || 0) + 1; }
+    exportButton.disabled = !shown.length;
+    output.innerHTML = `<p>${shown.length} records on this page · ${esc(Object.entries(counts).map(([k,v]) => `${k}: ${v}`).join(' · ') || 'No actions')}</p><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Reported node</th><th>Source</th><th>Action</th><th>Reason</th></tr></thead><tbody>${shown.map(r=>`<tr><td>${fmtDate(r.timestamp)}</td><td>${esc(r.node_id || 'Unassigned')}</td><td>${esc(r.source || 'Not reported')}</td><td>${esc(r.action || 'Not reported')}</td><td>${esc(r.reason || 'Not reported')}</td></tr>`).join('') || '<tr><td colspan="5">No matching records on this page.</td></tr>'}</tbody></table></div>`;
+  }
+  async function load(before='') {
+    newest.disabled = older.disabled = true; output.textContent = 'Loading Firebase decision page…';
+    try { const page = await fleetCall('research', {stream:'decisions',before});
+      if (signal.aborted || !card.isConnected) return;
+      rows=page.rows; cursor=page.before; draw();
+    } catch (error) { rows=[]; cursor=null; exportButton.disabled=true; if (!signal.aborted && card.isConnected) output.textContent=error.message || 'Archive unavailable.'; }
+    finally { if (card.isConnected) {newest.disabled=false; older.disabled=!cursor;} }
+  }
+  node.oninput=draw; newest.onclick=()=>load(); older.onclick=()=>{if(cursor)load(cursor);};
+  exportButton.onclick=()=>download('unverified-firebase-decisions-page', shown, ['key','timestamp','node_id','source','action','reason','crop_name','moisture_pct','moisture_threshold_low','moisture_threshold_high']);
+}
+function mountModelResearch(card, signal) {
+  const crop=card.querySelector('[data-rm-crop]'), kind=card.querySelector('[data-rm-kind]');
+  const button=card.querySelector('[data-rm-run]'), output=card.querySelector('[data-rm-output]');
+  crop.onchange=kind.onchange=()=>{output.textContent='Selection changed; inspect the dataset again.';};
+  button.onclick=async()=>{
+    const requestedCrop=crop.value, requestedKind=kind.value; button.disabled=true; output.textContent='Inspecting synthetic dataset…';
+    try {
+      const result=await fleetCall('synthetic_research',{crop:requestedCrop,kind:requestedKind});
+      if(signal.aborted || !card.isConnected || crop.value!==requestedCrop || kind.value!==requestedKind) return;
+      if(!result.available) {output.textContent='Dataset not present on the server.';return;}
+      const num=v=>v == null ? '—' : Number(v.toFixed(2)).toLocaleString();
+      output.innerHTML=`<p><strong>Synthetic ${esc(result.kind)} · ${esc(result.crop)}</strong> · ${result.valid} numeric rows / ${result.rows} total · ${result.missing} missing</p><p>Mean ${num(result.mean)} · median ${num(result.median)} · min ${num(result.min)} · max ${num(result.max)}</p><p class="meta">${result.first_date ? `Generated dates ${esc(result.first_date)} to ${esc(result.last_date)} · ` : ''}SHA-256 ${esc(result.sha256)}</p>`;
+    } catch(error) {if(!signal.aborted && card.isConnected) output.textContent=error.message || 'Dataset unavailable.';}
+    finally {if(card.isConnected)button.disabled=false;}
+  };
+}
+
+// Parse quoted CSV including newlines; reject malformed or unbounded input.
+function parseResearchCsv(text) {
+  const rows = [], row = []; let value = '', quoted = false, afterQuote = false;
+  function endField() { row.push(value); value = ''; afterQuote = false; }
+  function endRow() { endField(); rows.push(row.slice()); row.length = 0; if (rows.length > 50001) throw Error('CSV exceeds 50,000 data rows.'); }
+  for (let i=0; i<text.length; i++) {
+    const c=text[i];
+    if (quoted) {
+      if (c==='"') { if (text[i+1]==='"') {value+='"'; i++;} else {quoted=false; afterQuote=true;} }
+      else value+=c;
+    } else if (c===',' ) endField();
+    else if (c==='\n' || c==='\r') { if(c==='\r' && text[i+1]==='\n') i++; endRow(); }
+    else if (c==='"' && value==='' && !afterQuote) quoted=true;
+    else { if (afterQuote || c==='"') throw Error('Malformed CSV quoting.'); value+=c; }
+  }
+  if (quoted) throw Error('Unclosed CSV quoted field.');
+  if (value!=='' || row.length || afterQuote) endRow();
+  if (rows.length<1 || !rows[0].some(x=>x.trim())) throw Error('CSV needs a header row.');
+  const width=rows[0].length;
+  if (rows.some(r=>r.length!==width)) throw Error('Each CSV row must match the header column count.');
+  return rows;
+}
+function mountLocalResearch(card, signal) {
+  const file=card.querySelector('[data-ro-file]'), column=card.querySelector('[data-ro-column]');
+  const source=card.querySelector('[data-ro-source]'), run=card.querySelector('[data-ro-run]');
+  const save=card.querySelector('[data-ro-save]'), output=card.querySelector('[data-ro-output]');
+  let data=null, result=null, generation=0;
+  function invalidate() {result=null;save.disabled=true;}
+  source.oninput=column.onchange=invalidate;
+  file.onchange=async()=>{
+    const current=++generation, selected=file.files[0]; data=null; invalidate(); column.disabled=run.disabled=true;
+    if(!selected) {output.textContent='Choose a CSV to begin.';return;}
+    if(selected.size>5*1024*1024) {output.textContent='File exceeds the 5 MB limit.';return;}
+    try {
+      const buffer=await selected.arrayBuffer();
+      if(signal.aborted || current!==generation || !card.isConnected) return;
+      const text=new TextDecoder('utf-8', {fatal:true}).decode(buffer).replace(/^\uFEFF/,'');
+      const rows=parseResearchCsv(text); const digest=await crypto.subtle.digest('SHA-256',buffer);
+      if(signal.aborted || current!==generation || !card.isConnected) return;
+      const sha=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+      data={rows, sha, file:selected.name};
+      column.innerHTML=rows[0].map((h,i)=>`<option value="${i}">${esc(h || `Column ${i+1}`)} · column ${i+1}</option>`).join('');
+      column.disabled=run.disabled=false;
+      output.textContent=`Loaded ${rows.length-1} rows locally. Select the numeric column and record its source.`;
+    } catch(error) {if(!signal.aborted && current===generation && card.isConnected) output.textContent=error.message || 'Could not read CSV.';}
+  };
+  run.onclick=()=>{
+    if(!data) return;
+    const index=Number(column.value), rows=data.rows.slice(1), values=[];
+    for(const row of rows) {const raw=row[index].trim(); if(!raw) continue; if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) continue; const value=Number(raw); if(Number.isFinite(value) && Math.abs(value)<=1e15) values.push(value);}
+    values.sort((a,b)=>a-b); const n=values.length;
+    const mean=n ? values.reduce((a,b)=>a+b,0)/n : null;
+    const median=n ? (values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2 : null;
+    result={file:data.file,sha256:data.sha,source:source.value.trim() || 'Not provided',column:data.rows[0][index],column_index:index,rows:rows.length,valid:n,excluded:rows.length-n,mean,median,min:n?values[0]:null,max:n?values[n-1]:null,method:'Descriptive statistics of decimal numeric cells within ±1e15; no calibration, unit conversion, deduplication or outlier correction.', generated_utc:new Date().toISOString()};
+    const fmt=v=>v==null?'—':Number(v.toPrecision(8)).toLocaleString();
+    output.innerHTML=`<p><strong>Locally supplied observations</strong> · ${n} valid / ${rows.length} rows · ${rows.length-n} excluded</p><p>Mean ${fmt(mean)} · median ${fmt(median)} · min ${fmt(result.min)} · max ${fmt(result.max)}</p><p class="meta">Source: ${esc(result.source)} · Column: ${esc(result.column)} · SHA-256 ${esc(result.sha256)}. Source and values are not verified by ASTRA.</p>`;
+    save.disabled=false;
+  };
+  save.onclick=()=>{if(!result)return;const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='astra-observation-analysis.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);};
 }
