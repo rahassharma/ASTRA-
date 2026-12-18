@@ -1026,8 +1026,13 @@ async function showOtaReport(batch) {
     const r=result.report, counts={};
     for(const d of r.devices) counts[d.status]=(counts[d.status]||0)+1;
     const online=stage=>r.devices.filter(d=>d[stage].presence==="Online").length;
+    const completeTransfers = r.devices.map(d=>d.transfer || {}).filter(t=>t.phase==='install' && Number.isInteger(t.size) && t.size>0 && t.bytes===t.size && Number.isInteger(t.elapsed_ms) && t.elapsed_ms>=0 && t.elapsed_ms<=3600000).map(t=>t.elapsed_ms/1000);
+    const acknowledgements = r.devices.filter(d=>d.status==='Applied' && Number.isInteger(r.created) && Number.isInteger(r.finished) && Number.isInteger(d.updated) && d.updated>=r.created && d.updated<=r.finished).map(d=>d.updated-r.created);
+    const average = items => items.length ? `${(items.reduce((a,b)=>a+b,0)/items.length).toFixed(1)} s` : 'Not reported';
     openPanel("OTA batch report", `<p>Batch ${esc(r.batch)} · ${esc(r.target)} · snapshot ${esc(when(r.finished))} (${esc(r.reason)})</p>
       <p>Verified online: ${online("before")} before → ${online("after")} after, out of ${r.devices.length}. ${esc(Object.entries(counts).map(([s,n])=>`${s}: ${n}`).join(" · "))}</p>
+      <p>Average preflight to download: ${esc(average(completeTransfers))} (${completeTransfers.length} complete transfer reports). Average queue to target-version check-in: ${esc(average(acknowledgements))} (${acknowledgements.length} applied records). Per-device timings are in the PDF.</p>
+      <p>Download timing is device-reported and excludes verification, installation and reboot. Queue-to-check-in includes waiting and is not an installation timer.</p>
       <p>Report history uses the configured fleet database. Separate queue chunks produce separate reports.</p>
       <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
       <button id="notify-ota-report" type="button" class="button button--secondary">Retry affected-account notices</button><p id="report-error" role="alert"></p>`);

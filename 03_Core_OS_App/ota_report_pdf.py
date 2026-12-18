@@ -28,6 +28,39 @@ def label(value, limit=90):
     return text if len(text) <= limit else text[:limit-3]+'...'
 
 
+def transfer_timing(device):
+    """Return the reported preflight-to-download duration and whether transfer finished."""
+    transfer = device.get('transfer') or {}
+    elapsed = transfer.get('elapsed_ms')
+    if type(elapsed) is not int or not 0 <= elapsed <= 3600000:
+        return None, False
+    size, count = transfer.get('size'), transfer.get('bytes')
+    complete = (transfer.get('phase') == 'install' and type(size) is int and size > 0
+                and type(count) is int and count == size)
+    return elapsed, complete
+
+
+def acknowledged_timing(device, report):
+    """Queue to target-version check-in, not a device-side installation timer."""
+    created, updated, finished = report.get('created'), device.get('updated'), report.get('finished')
+    if (device.get('status') != 'Applied' or type(created) is not int or type(updated) is not int
+            or type(finished) is not int or not created <= updated <= finished):
+        return None
+    return updated - created
+
+
+def duration(seconds):
+    if seconds is None:
+        return 'Not reported'
+    if seconds < 60:
+        return f'{seconds:.1f} s'
+    minutes, seconds = divmod(round(seconds), 60)
+    if minutes < 60:
+        return f'{minutes} min {seconds:02d} s'
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} h {minutes:02d} min {seconds:02d} s'
+
+
 class Cover(Flowable):
     """A decorative editorial cover; all values are taken from the frozen report."""
     def __init__(self, report, width, height):
@@ -159,6 +192,8 @@ def render(report):
         'body': ParagraphStyle('body', fontName='Helvetica', fontSize=9, leading=14, textColor=INK, spaceAfter=5, wordWrap='CJK'),
         'muted': ParagraphStyle('muted', fontName='Helvetica', fontSize=8, leading=12, textColor=MUTED, spaceAfter=5, wordWrap='CJK'),
         'device': ParagraphStyle('device', fontName='Helvetica-Bold', fontSize=11, leading=15, textColor=INK, spaceBefore=8, spaceAfter=4, wordWrap='CJK'),
+        'cell': ParagraphStyle('cell', fontName='Helvetica', fontSize=8, leading=11, textColor=INK, wordWrap='CJK'),
+        'cellhead': ParagraphStyle('cellhead', fontName='Helvetica-Bold', fontSize=7, leading=10, textColor=GOLD, wordWrap='CJK'),
     }
     def p(value, style):
         return Paragraph(escape(str(value if value is not None else '')).replace('\n', '<br/>'), styles[style])
@@ -167,6 +202,10 @@ def render(report):
     counts['Other'] = total - sum(counts.values())
     before = sum(d['before']['presence'] == 'Online' for d in devices)
     after = sum(d['after']['presence'] == 'Online' for d in devices)
+    transfer_times = [ms/1000 for d in devices for ms, complete in [transfer_timing(d)] if complete]
+    acknowledged_times = [seconds for d in devices for seconds in [acknowledged_timing(d, report)] if seconds is not None]
+    average_transfer = sum(transfer_times)/len(transfer_times) if transfer_times else None
+    average_ack = sum(acknowledged_times)/len(acknowledged_times) if acknowledged_times else None
     story = [Cover(report, doc.width, doc.height-14), PageBreak(),
              p('ASTRA  /  FLEET INTELLIGENCE   /   01', 'eyebrow'), p('Rollout overview', 'title'),
              p(f"Batch {report['batch']}  |  Target {report['target']}", 'body'),
@@ -182,8 +221,32 @@ def render(report):
              ConnectivityChart(before, after, total, doc.width),
              p('Online means an authenticated check-in in the preceding 12 minutes; it is not a connectivity guarantee.', 'muted'),
              PageBreak(), p('ASTRA  /  FLEET INTELLIGENCE   /   02', 'eyebrow'),
-             p('Device details', 'title'),
-             p('Reported status, check-ins, sensor snapshots and recorded errors.', 'muted')]
+             p('Update efficiency', 'title'),
+             p('Two distinct timings. Neither proves when installation finished.', 'muted'),
+             p(f'Average preflight to download: {duration(average_transfer)}  |  {len(transfer_times)} completed reports of {total} devices', 'body'),
+             p(f'Average queue to target-version check-in: {duration(average_ack)}  |  {len(acknowledged_times)} applied records of {total} devices', 'body'),
+             p('The download timer is device-reported: it starts at OTA preflight and stops when all bytes are downloaded, before verification, installation and reboot. The average includes only complete install-phase transfer reports.', 'muted'),
+             p('Queue to check-in uses server timestamps for devices marked Applied; it includes queueing, offline time and reboot/check-in delays. It is not an installation stopwatch and a target-version check-in is not proof of a fresh install.', 'muted'),
+             Spacer(1, 4*mm), p('03  /  Device timings', 'heading')]
+    table_rows = [[p('DEVICE / STATUS', 'cellhead'), p('PREFLIGHT TO DOWNLOAD', 'cellhead'), p('QUEUED TO CHECK-IN', 'cellhead')]]
+    for d in devices:
+        ms, completed = transfer_timing(d)
+        transfer_label = duration(ms / 1000) if ms is not None else 'Not reported'
+        if ms is not None and not completed:
+            transfer_label += ' (partial; ' + str((d.get('transfer') or {}).get('phase') or 'unknown phase') + ')'
+        table_rows.append([p(str(d['device']) + ' / ' + str(d['status']), 'cell'),
+                           p(transfer_label, 'cell'), p(duration(acknowledged_timing(d, report)), 'cell')])
+    if not devices:
+        table_rows.append([p('No devices in batch', 'cell'), p('Not reported', 'cell'), p('Not reported', 'cell')])
+    timing_table = Table(table_rows, colWidths=[doc.width*.34, doc.width*.33, doc.width*.33], repeatRows=1, hAlign='LEFT')
+    timing_table.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), PANEL),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [PANEL, colors.HexColor('#3D2D25')]),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8), ('LEFTPADDING', (0, 0), (-1, -1), 9),
+        ('LINEBELOW', (0, 0), (-1, 0), 0.5, PANEL_BORDER)]))
+    story += [timing_table, Spacer(1, 4*mm), p('Missing or partial timings are excluded from the completed-transfer average. Older frozen reports may not contain transfer data.', 'muted'),
+              PageBreak(), p('ASTRA  /  FLEET INTELLIGENCE   /   03', 'eyebrow'),
+              p('Device details', 'title'), p('Reported status, check-ins, sensor snapshots and recorded errors.', 'muted')]
     for d in devices:
         story.extend([p(str(d['device']), 'device'),
                       p(f"Farm: {d['farm']}  |  Account: {d['owner']}  |  District: {d['district']}", 'muted'),
