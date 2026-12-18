@@ -907,6 +907,35 @@ class Fleet:
                 if not row or row["report"] is None:
                     raise ValueError("Notifications require a completed rollout report.")
                 return notify_ota_report(db, batch, json.loads(row["report"]), now)
+            if action == "reveal_device_token":
+                # Explicit confirmation and an audit record are required even for
+                # an authenticated administrator. Hash-only enrollments cannot be recovered.
+                if p.get("confirm") != "REVEAL":
+                    raise ValueError("Confirm the security disclaimer before revealing a device token.")
+                device = identifier(p, "device")
+                node = db.execute("""SELECT d.credential,d.farm,d.model,
+                    d.id IN (SELECT device FROM firebase_links) AS firebase
+                    FROM devices d JOIN active_farms f ON f.id=d.farm
+                    WHERE d.id=? AND d.revoked IS NULL""", (device,)).fetchone()
+                if not node:
+                    raise ValueError("Choose an active enrollment.")
+                key = credential_vault.decode_key(os.getenv("ASTRA_CREDENTIAL_VAULT_KEY"))
+                token = credential_vault.token_for_worker(db, key, device)
+                digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+                if node["firebase"]:
+                    if not self.cloud:
+                        raise ValueError("Device registry is unavailable.")
+                    remote = self.cloud.request("GET", "nodes/d_" + device)
+                    if (not isinstance(remote, dict) or remote.get("revoked") or
+                        remote.get("channel") == "core" or not isinstance(remote.get("credential"), str) or
+                        not secrets.compare_digest(remote["credential"], digest) or
+                        not isinstance(remote.get("farm"), dict) or remote["farm"].get("id") != node["farm"] or
+                        remote.get("model") != node["model"]):
+                        raise ValueError("Device registry is unavailable or enrollment changed.")
+                elif not node["credential"] or not secrets.compare_digest(node["credential"], digest):
+                    raise ValueError("Stored token does not match the active enrollment.")
+                audit(db, "Device token revealed", device, "Admin confirmed security disclaimer")
+                return {"credential": token}
             if action == "history":
                 rows = many(
                     db,

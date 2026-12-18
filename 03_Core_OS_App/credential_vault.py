@@ -2,7 +2,8 @@
 
 The caller must authenticate the device, own the database transaction, and
 provide a durable encrypted database and securely managed key. No credentials
-or decrypted records should be logged, returned to Admin, or put in telemetry.
+or decrypted records should be logged or put in telemetry. Admin token reveal
+is an explicit, audited operation; Wi-Fi passwords remain worker-only.
 """
 import base64
 import binascii
@@ -122,7 +123,7 @@ TOKEN_SCHEMA = '''CREATE TABLE IF NOT EXISTS device_token_vault(
 
 
 def put_token(db, key, device, token):
-    """Save a token already authenticated by the caller; never return it to Admin."""
+    """Save a token already authenticated by the caller."""
     device = _device(device)
     if not db.in_transaction:
         raise ValueError('Credential update requires a serialized write transaction.')

@@ -221,7 +221,7 @@ history until durable job and report storage is implemented and verified.
 `/api/fleet/credentials` endpoint. Active Core and Firebase-channel UNO enrollments can sync, authenticated
 with their existing device token against the appropriate registry. Revisions reject stale or
 conflicting retries; Wi-Fi credentials and the original token are encrypted in
-the fleet database and are not returned to Admin. Revoking a device removes its
+the fleet database. Wi-Fi credentials are not returned to Admin; an authenticated Admin may explicitly reveal an available device token after accepting a security disclaimer. Successful reveals are audited without recording the token. Revoking a device removes its
 encrypted records. If a key is changed without migration, existing records cannot
 be decrypted. The database is still **ephemeral on Render Free**: neither its
 records nor the revision counter are guaranteed to survive a restart. Never use
@@ -380,7 +380,7 @@ With `ASTRA_CREDENTIAL_VAULT_KEY` configured at enrollment, new UNO device
 tokens are encrypted into the vault immediately, before Wi-Fi sync. Existing
 boards can supply their original token on an authenticated Core check-in or
 Firebase OTA poll; the server encrypts it into the vault when absent. The one-way
-enrollment hash cannot be reversed, and this does not recover Wi-Fi credentials. Missing keys or missing board sync appear as per-row errors.
+enrollment hash cannot be reversed, and this does not recover Wi-Fi credentials. Missing keys or missing board sync appear as per-row errors. In Admin → Devices, **View token** requires disclaimer confirmation, checks the active enrollment, and hides the token after 30 seconds or when the dialog closes. The token is sent to the authenticated browser; use a private screen and trusted device. Hash-only tokens cannot be recovered.
 
 ### Firebase research streams in Admin
 

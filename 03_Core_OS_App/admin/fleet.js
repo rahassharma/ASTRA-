@@ -142,6 +142,30 @@ const inputField = (name, label, attrs = "") =>
 function choices(name, label, items) {
   return `<label>${label}<select name="${name}" required><option value="">Select…</option>${items.map(([id, title]) => `<option value="${esc(id)}">${esc(title)}</option>`).join("")}</select></label>`;
 }
+function revealDeviceToken(d) {
+  openPanel(`Device token · ${esc(d.id)}`, `<p class="notice notice--warning"><strong>Security disclaimer:</strong> This token authenticates the device. Anyone who obtains it may impersonate the device. Reveal it only in a private place; never share it, commit it to source control, or include it in screenshots or support messages.</p>
+    <p>Only tokens stored in the encrypted vault can be displayed. Older hash-only tokens cannot be recovered.</p>
+    <label><input type="checkbox" id="token-confirm"> I understand the risk and want to reveal this token.</label>
+    <p role="alert" class="error"></p><button type="button" class="button button--danger" id="token-reveal">Reveal token</button><div id="token-result" aria-live="polite"></div>`);
+  const panel = popup.querySelector("#token-result"), button = popup.querySelector("#token-reveal");
+  button.onclick = async () => {
+    const error = popup.querySelector(".error");
+    if (!popup.querySelector("#token-confirm").checked) { error.textContent = "Please acknowledge the disclaimer first."; return; }
+    button.disabled = true; error.textContent = "";
+    try {
+      const result = await fleetCall("reveal_device_token", {device: d.id, confirm: "REVEAL"});
+      if (!popup.open || !panel.isConnected) return;
+      panel.replaceChildren();
+      const text = document.createElement("pre");
+      text.textContent = result.credential;
+      const note = document.createElement("p"); note.textContent = "Hidden automatically after 30 seconds or when this dialog closes.";
+      panel.append(text, note);
+      setTimeout(() => { text.textContent = ""; note.textContent = "Token hidden."; if (button.isConnected) button.disabled = false; }, 30000);
+    } catch (err) {
+      if (panel.isConnected) { error.textContent = err.message; button.disabled = false; }
+    }
+  };
+}
 function deviceVitals(d, now) {
   const v = d.vitals || {};
   const measure = (n, u) => (n == null ? "Not reported" : `${esc(n)} ${u}`);
@@ -220,7 +244,7 @@ function fleetForm(title, fields, submit, run, danger = false) {
         if (status) status.value = "";
         openPanel(
           "Device credential",
-          `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. This credential is shown once. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"${result.ping_host ? `\n#define ASTRA_FIREBASE_PING_HOST "${result.ping_host}"` : ""}`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
+          `<p>Copy these definitions into this board’s private <code>arduino_secrets.h</code> before flashing. Save this credential privately. It can only be viewed again if it was stored in the encrypted vault. Do not commit it.</p><pre>${esc(`#define ASTRA_DEVICE_ID "${params.device}"\n#define ASTRA_DEVICE_TOKEN "${result.credential}"${result.ping_host ? `\n#define ASTRA_FIREBASE_PING_HOST "${result.ping_host}"` : ""}`)}</pre>${preview ? "<p>Simulation only. This credential cannot connect to a real device.</p>" : ""}`,
         );
       } else
         toast(
@@ -1669,7 +1693,7 @@ async function loadPlatform() {
         when(lastActivity(d)),
         actionButton("vitals", "Vitals") +
           (!preview && !d.revoked
-            ? actionButton("setup-check", "Check setup")
+            ? actionButton("setup-check", "Check setup") + actionButton("show-token", "View token")
             : "") +
           (!d.revoked
             ? (d.pending
@@ -1695,6 +1719,7 @@ async function loadPlatform() {
                 '<button class="link" data-tab="farms" onclick="this.closest(\'dialog\').close()">Open farm directory ↗</button>',
               );
         if (op === "setup-check") return checkSetup(d);
+        if (op === "show-token") return revealDeviceToken(d);
         if (op === "vitals") {
           openPanel(
             esc(d.id),
