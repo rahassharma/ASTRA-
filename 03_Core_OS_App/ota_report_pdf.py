@@ -7,7 +7,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 INK = colors.HexColor('#F7EBD8')
 MUTED = colors.HexColor('#D9C6B4')
@@ -26,6 +26,45 @@ def timestamp(value):
 def label(value, limit=90):
     text = ' '.join(str(value if value is not None else '—').split())
     return text if len(text) <= limit else text[:limit-3]+'...'
+
+
+class Cover(Flowable):
+    """A decorative editorial cover; all values are taken from the frozen report."""
+    def __init__(self, report, width, height):
+        super().__init__()
+        self.report, self.width, self.height = report, width, height
+
+    def draw(self):
+        c = self.canv
+        w, h = self.width, self.height
+        center_x, center_y = w / 2, h * 0.57
+        c.saveState()
+        # Nested, fine elliptical contours frame a quiet central title.
+        c.setLineWidth(0.35)
+        c.setStrokeColor(colors.HexColor('#947A55'))
+        for i in range(28):
+            rx, ry = 105 + i * 3.4, 125 + i * 3.1
+            c.ellipse(center_x-rx, center_y-ry, center_x+rx, center_y+ry, stroke=1, fill=0)
+        # A dark centre keeps the gold lettering legible over the contours.
+        c.setFillColor(colors.HexColor('#443126'))
+        c.ellipse(center_x-103, center_y-122, center_x+103, center_y+122, stroke=0, fill=1)
+        c.setStrokeColor(colors.HexColor('#B39561')); c.setLineWidth(0.5)
+        c.ellipse(center_x-103, center_y-122, center_x+103, center_y+122, stroke=1, fill=0)
+        c.setFillColor(GOLD); c.setFont('Helvetica-Bold', 8)
+        c.drawCentredString(center_x, h-25, 'A S T R A   /   F L E E T   I N T E L L I G E N C E')
+        c.setFont('Helvetica', 8)
+        c.drawCentredString(center_x, center_y+59, 'T H E   F L E E T   R E P O R T')
+        c.setFont('Times-Roman', 39)
+        c.drawCentredString(center_x, center_y+12, 'OTA')
+        c.setFont('Times-Roman', 25)
+        c.drawCentredString(center_x, center_y-19, 'ROLLOUT')
+        c.setStrokeColor(GOLD); c.line(center_x-32, center_y-39, center_x+32, center_y-39)
+        c.setFillColor(INK); c.setFont('Helvetica', 9)
+        c.drawCentredString(center_x, center_y-62, 'TARGET  ' + label(self.report['target'], 20))
+        c.setFillColor(MUTED); c.setFont('Helvetica', 8)
+        c.drawCentredString(center_x, h*0.17, 'BATCH  ' + label(self.report['batch'], 55))
+        c.drawCentredString(center_x, h*0.17-17, 'SNAPSHOT  ' + timestamp(self.report['finished']))
+        c.restoreState()
 
 
 class Comparison(Flowable):
@@ -67,7 +106,8 @@ def render(report):
     counts = {state: sum(d['status'] == state for d in devices) for state in ('Applied', 'Failed', 'Cancelled', 'Queued', 'Offered', 'Received')}
     before = sum(d['before']['presence'] == 'Online' for d in devices)
     after = sum(d['after']['presence'] == 'Online' for d in devices)
-    story = [p('ASTRA  /  FLEET INTELLIGENCE', 'eyebrow'), p('OTA rollout report', 'title'),
+    story = [Cover(report, doc.width, doc.height-14), PageBreak(),
+             p('ASTRA  /  FLEET INTELLIGENCE   /   01', 'eyebrow'), p('Rollout overview', 'title'),
              p(f"Batch {report['batch']}  |  Target {report['target']}", 'body'),
              p(f"Queued {timestamp(report['created'])}  |  Snapshot {timestamp(report['finished'])} ({report['reason']})", 'muted'),
              p(f"Deadline {timestamp(report['deadline'])}", 'muted'), Spacer(1, 5*mm),
