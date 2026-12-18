@@ -37,7 +37,8 @@ share the populated header or compiled BIN: they contain private credentials.
 ## Wi-Fi sync and OTA readiness
 
 After joining Wi-Fi, the board retries credential synchronization every 30 seconds
-while idle. A successful acknowledgement schedules a fresh fleet check-in, rather
+while idle, with up to 20 seconds to receive each response. A successful
+acknowledgement schedules a fresh fleet check-in, rather
 than waiting for the next five-minute snapshot. The sync status line contains no
 Wi-Fi password or device token. A server-side stored revision can still conflict
 with the board's current revision; check the reported HTTP status and server logs.

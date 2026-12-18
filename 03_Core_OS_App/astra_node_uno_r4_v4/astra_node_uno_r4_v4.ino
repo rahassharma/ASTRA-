@@ -751,7 +751,7 @@ void syncInitialCredentials() {
   String body;
   if (serializeJson(request, body) == 0) return;
   WiFiSSLClient client;
-  client.setTimeout(500);
+  client.setTimeout(1500);
   if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
     body = "";
     Serial.println("[FLEET] Wi-Fi sync connection failed; retrying when idle.");
@@ -764,21 +764,24 @@ void syncInitialCredentials() {
   client.print("Content-Length: "); client.println(body.length());
   client.println("Connection: close"); client.println(); client.print(body);
   body = ""; request.clear();
+  // Render may respond after the former five-second limit. Use one bounded
+  // budget for the status, headers and revision acknowledgement.
+  const unsigned long SYNC_RESPONSE_TIMEOUT_MS = 20000UL;
   const unsigned long start = millis();
-  while (client.connected() && !client.available() && millis()-start < 5000) delay(10);
+  while (client.connected() && !client.available() && uint32_t(millis()-start) < SYNC_RESPONSE_TIMEOUT_MS) delay(10);
   String line = client.available() ? client.readStringUntil('\n') : "";
   const bool ok = line.indexOf(" 200 ") >= 0;
   const String syncStatus = line;
   // HTTP headers and a small bounded JSON acknowledgment; no response bytes are logged.
   bool headersDone = false;
-  while ((client.connected() || client.available()) && millis()-start < 5000) {
+  while ((client.connected() || client.available()) && uint32_t(millis()-start) < SYNC_RESPONSE_TIMEOUT_MS) {
     if (!client.available()) { delay(10); continue; }
     line = client.readStringUntil('\n');
     if (line == "\r" || line.length() == 0) { headersDone = true; break; }
     if (line.length() > 512) break;
   }
   String reply;
-  while (headersDone && millis()-start < 5000 && reply.length() < 128) {
+  while (headersDone && uint32_t(millis()-start) < SYNC_RESPONSE_TIMEOUT_MS && reply.length() < 128) {
     if (client.available()) reply += (char)client.read();
     else if (!client.connected()) break;
     else delay(10);

@@ -32,6 +32,8 @@ class V4ContractTests(unittest.TestCase):
         source = (V4/'astra_node_uno_r4_v4.ino').read_text()
         self.assertIn('uint32_t(millis() - credentialSyncLastAttempt) >= 30000UL', source)
         self.assertIn('credentialSyncAttempted=false;', source)
+        self.assertIn('SYNC_RESPONSE_TIMEOUT_MS = 20000UL', source)
+        self.assertEqual(source.count('uint32_t(millis()-start) < SYNC_RESPONSE_TIMEOUT_MS'), 3)
         self.assertIn('retryFleetAt = millis() - 60000UL;', source)
         self.assertIn('const bool responseReceived = statusLine.indexOf(" 200 ") >= 0;', source)
         self.assertNotIn('if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();', source)
