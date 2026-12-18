@@ -1,9 +1,22 @@
-"""Build a downloadable report from a frozen, sanitized rollout snapshot."""
+"""Build a static, Fieldnote-inspired PDF from a frozen rollout snapshot."""
 from datetime import datetime, timezone
+from html import escape
 from io import BytesIO
-from reportlab.pdfgen import canvas
+
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.colors import HexColor
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+INK = colors.HexColor('#171614')
+MUTED = colors.HexColor('#696762')
+PAPER = colors.HexColor('#F9F8F6')
+TRACK = colors.HexColor('#E9E8E4')
+GREEN = colors.HexColor('#287C67')
+AMBER = colors.HexColor('#B07B32')
+RED = colors.HexColor('#B5524A')
+BLUE = colors.HexColor('#55799F')
 
 
 def timestamp(value):
@@ -15,55 +28,80 @@ def label(value, limit=90):
     return text if len(text) <= limit else text[:limit-3]+'...'
 
 
+class Comparison(Flowable):
+    """Rounded bars compare counts; the counts, not decoration, are the data."""
+    def __init__(self, rows, total, width):
+        super().__init__()
+        self.rows, self.total, self.width = rows, total, width
+        self.height = 26 * len(rows) + 2
+
+    def draw(self):
+        c = self.canv
+        x, bar_width = 82, max(10, self.width - 150)
+        for i, (name, count, color) in enumerate(self.rows):
+            y = self.height - 20 - i * 26
+            c.setFont('Helvetica', 9); c.setFillColor(INK); c.drawString(0, y, name)
+            c.setFillColor(TRACK); c.roundRect(x, y-1, bar_width, 8, 4, stroke=0, fill=1)
+            length = bar_width * count / max(self.total, 1)
+            if length > 0:
+                c.setFillColor(color); c.roundRect(x, y-1, length, 8, min(4, length/2), stroke=0, fill=1)
+            c.setFont('Helvetica-Bold', 9); c.setFillColor(INK)
+            c.drawRightString(self.width, y, f'{count} / {self.total}')
+
+
 def render(report):
-    out=BytesIO()
-    pdf=canvas.Canvas(out,pagesize=A4,pageCompression=1)
-    pdf.setTitle('ASTRA OTA rollout report')
-    width,height=A4
-    y=height-42
-    def line(text,size=9):
-        nonlocal y
-        if y<55:
-            pdf.showPage();y=height-42
-        pdf.setFont('Helvetica',size)
-        pdf.setFillColor(HexColor('#17252a'))
-        pdf.drawString(40,y,label(text,105)); y-=size+5
-    line('ASTRA | OTA rollout report',17)
-    line(f"Batch: {report['batch']}    Target: {report['target']}")
-    line(f"Queued: {timestamp(report['created'])}")
-    line(f"Report snapshot: {timestamp(report['finished'])} ({report['reason']})")
-    line(f"Deadline: {timestamp(report['deadline'])}")
-    line('Presence: authenticated check-in in the preceding 12 minutes; not a connectivity guarantee.',8)
-    devices=report['devices']; total=len(devices)
-    y-=8
-    line('Online devices before and at report time',11)
-    for stage in ('before','after'):
-        count=sum(d[stage]['presence']=='Online' for d in devices)
-        pdf.setFillColor(HexColor('#d8e5e2'));pdf.rect(110,y-2,330,11,fill=1,stroke=0)
-        pdf.setFillColor(HexColor('#2e766a'));pdf.rect(110,y-2,330*count/max(total,1),11,fill=1,stroke=0)
-        pdf.setFillColor(HexColor('#17252a'));pdf.setFont('Helvetica',9)
-        pdf.drawString(40,y,stage.title());pdf.drawString(450,y,f'{count} / {total}')
-        y-=20
-    counts={state:sum(d['status']==state for d in devices) for state in ('Applied','Failed','Cancelled','Queued','Offered','Received')}
-    line('Results: ' + ' | '.join(f'{k}: {v}' for k,v in counts.items()),8)
-    line('Pending states at the deadline are not classified as failures.',8)
-    y-=6
+    out = BytesIO()
+    doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=21*mm, rightMargin=21*mm,
+                            topMargin=19*mm, bottomMargin=20*mm, title='ASTRA OTA rollout report')
+    styles = {
+        'eyebrow': ParagraphStyle('eyebrow', fontName='Helvetica-Bold', fontSize=8, leading=12, textColor=GREEN, spaceAfter=9),
+        'title': ParagraphStyle('title', fontName='Helvetica-Bold', fontSize=27, leading=32, textColor=INK, spaceAfter=10),
+        'heading': ParagraphStyle('heading', fontName='Helvetica-Bold', fontSize=14, leading=19, textColor=INK, spaceBefore=10, spaceAfter=6),
+        'body': ParagraphStyle('body', fontName='Helvetica', fontSize=9, leading=14, textColor=INK, spaceAfter=5, wordWrap='CJK'),
+        'muted': ParagraphStyle('muted', fontName='Helvetica', fontSize=8, leading=12, textColor=MUTED, spaceAfter=5, wordWrap='CJK'),
+        'device': ParagraphStyle('device', fontName='Helvetica-Bold', fontSize=11, leading=15, textColor=INK, spaceBefore=8, spaceAfter=4, wordWrap='CJK'),
+    }
+    def p(value, style):
+        return Paragraph(escape(str(value if value is not None else '')).replace('\n', '<br/>'), styles[style])
+    devices = report['devices']; total = len(devices)
+    counts = {state: sum(d['status'] == state for d in devices) for state in ('Applied', 'Failed', 'Cancelled', 'Queued', 'Offered', 'Received')}
+    before = sum(d['before']['presence'] == 'Online' for d in devices)
+    after = sum(d['after']['presence'] == 'Online' for d in devices)
+    story = [p('ASTRA  /  FLEET INTELLIGENCE', 'eyebrow'), p('OTA rollout report', 'title'),
+             p(f"Batch {report['batch']}  |  Target {report['target']}", 'body'),
+             p(f"Queued {timestamp(report['created'])}  |  Snapshot {timestamp(report['finished'])} ({report['reason']})", 'muted'),
+             p(f"Deadline {timestamp(report['deadline'])}", 'muted'), Spacer(1, 5*mm),
+             p('Rollout at a glance', 'heading'),
+             p(f"{total} devices  /  {counts['Applied']} applied  /  {counts['Failed']} failed", 'body'),
+             Comparison([('Applied', counts['Applied'], GREEN), ('Failed', counts['Failed'], RED),
+                         ('Cancelled', counts['Cancelled'], MUTED), ('Queued', counts['Queued'], AMBER),
+                         ('Offered', counts['Offered'], BLUE), ('Received', counts['Received'], BLUE)], total, doc.width),
+             p('Pending states at the deadline are not classified as failures.', 'muted'), Spacer(1, 4*mm),
+             p('Verified connectivity', 'heading'),
+             Comparison([('Before', before, GREEN), ('At snapshot', after, BLUE)], total, doc.width),
+             p('Online means an authenticated check-in in the preceding 12 minutes, not a connectivity guarantee.', 'muted'),
+             Spacer(1, 3*mm), p('Device details', 'heading')]
     for d in devices:
-        if y<120:
-            pdf.showPage();y=height-42
-        line(f"{d['device']}  |  {d['farm']}  |  Account: {d['owner']}  |  {d['district']}",10)
-        line(f"Status: {d['status']}    Before: {d['before']['presence']} / {d['before']['firmware'] or 'unknown'}    After: {d['after']['presence']} / {d['after']['firmware'] or 'unknown'}",8)
-        line(f"Last authenticated check-in: {timestamp(d['after']['seen'])}",8)
-        for name, data in (('Before',d['before']),('After',d['after'])):
-            vital=data.get('vitals') or {}
-            selected=('moisture_pct','air_temp_c','soil_temp_c','humidity_pct','rssi','relay','ble_connected')
-            parts=[f'{k}={vital[k]}' for k in selected if k in vital and vital[k] is not None]
-            line(f"{name} stats: " + (', '.join(parts) or 'No reported values'),8)
-        errors=d.get('errors') or ([d['error']] if d.get('error') else [])
+        story.extend([p(str(d['device']), 'device'),
+                      p(f"Farm: {d['farm']}  |  Account: {d['owner']}  |  District: {d['district']}", 'muted'),
+                      p(f"Status: {d['status']}  |  Before: {d['before']['presence']} / {d['before']['firmware'] or 'unknown'}  |  After: {d['after']['presence']} / {d['after']['firmware'] or 'unknown'}", 'body'),
+                      p(f"Last authenticated check-in: {timestamp(d['after']['seen'])}", 'muted')])
+        for name, data in (('Before', d['before']), ('After', d['after'])):
+            vital = data.get('vitals') or {}
+            selected = ('moisture_pct', 'air_temp_c', 'soil_temp_c', 'humidity_pct', 'rssi', 'relay', 'ble_connected')
+            parts = [f'{k}={vital[k]}' for k in selected if k in vital and vital[k] is not None]
+            story.append(p(f"{name} stats: " + (', '.join(parts) or 'No reported values'), 'muted'))
+        errors = d.get('errors') or ([d['error']] if d.get('error') else [])
         if not errors:
-            line('Errors: None recorded',8)
+            story.append(p('Errors: None recorded', 'muted'))
         for error in errors:
-            line(f"Error: {error['code']} ({error['source']}, native {error['native']})",8)
-        y-=6
-    pdf.save()
+            story.append(p(f"Error: {error['code']} ({error['source']}, native {error['native']})", 'muted'))
+        rule = Table([['']], colWidths=[doc.width], rowHeights=[1])
+        rule.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), TRACK), ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0)]))
+        story.extend([Spacer(1, 2*mm), rule, Spacer(1, 2*mm)])
+    def footer(canvas, doc):
+        canvas.setFillColor(MUTED); canvas.setFont('Helvetica', 8)
+        canvas.drawString(21*mm, 12*mm, 'ASTRA  /  OTA ROLLOUT')
+        canvas.drawRightString(A4[0]-21*mm, 12*mm, str(doc.page))
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return out.getvalue()
