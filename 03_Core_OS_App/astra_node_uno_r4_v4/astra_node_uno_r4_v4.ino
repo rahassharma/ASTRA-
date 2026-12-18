@@ -50,7 +50,7 @@ static_assert(ASTRA_RELAY_ACTIVE_LOW == 0 || ASTRA_RELAY_ACTIVE_LOW == 1,
 #error "ASTRA V4 requires ASTRA_DEVICE_ID and ASTRA_DEVICE_TOKEN in arduino_secrets.h"
 #endif
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "4.0.0"
+#define ASTRA_FIRMWARE_VERSION "4.0.1"
 #endif
 static_assert(ASTRA_FIRMWARE_VERSION[0] == '4' && ASTRA_FIRMWARE_VERSION[1] == '.',
               "ASTRA V4 requires an update target in the 4.x.y version series");
@@ -67,6 +67,7 @@ static_assert(ASTRA_FIRMWARE_VERSION[0] == '4' && ASTRA_FIRMWARE_VERSION[1] == '
 #error "ASTRA V4 requires OTA, credential sync, and BLE Wi-Fi provisioning"
 #endif
 #include <ArduinoBLE.h>
+#include <Arduino_LED_Matrix.h>
 #include <time.h>
 #include <Wire.h>
 #include <BH1750.h>
@@ -220,6 +221,11 @@ BLECharacteristic cropProfileCharacteristic("12345678-1234-5678-1234-56781234568
 #include "wifi_ble.h"
 #define ASTRA_HAS_WIFI_PROVISIONING 1
 #endif
+
+// A small ASTRA "A" with a star on the UNO R4 WiFi's built-in 12x8 matrix.
+// This stays visible after boot, making the OTA test easy to identify.
+ArduinoLEDMatrix astraMatrix;
+const uint32_t ASTRA_LOGO_FRAME[3] = {0x0600F119, 0xA30C3F86, 0x0C60C000};
 
 bool bleInitialized = false;
 
@@ -725,7 +731,7 @@ void finishReport(bool retrying, bool fleetReached, bool archiveReached, bool ar
 static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character enrollment token, not a database hash or placeholder");
 #define ASTRA_LOG_ID ASTRA_DEVICE_ID
 #ifndef ASTRA_FIRMWARE_VERSION
-#define ASTRA_FIRMWARE_VERSION "4.0.0"
+#define ASTRA_FIRMWARE_VERSION "4.0.1"
 #endif
 #if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
 // Without provisioning this sends initial compiled settings. With provisioning,
@@ -1570,6 +1576,12 @@ void setup() {
 
   delay(2000); // let the connectivity module boot with the relay already off
   Serial.println("\nASTRA Node - UNO R4 WiFi / automatic recovery");
+  if (astraMatrix.begin()) {
+    astraMatrix.loadFrame(ASTRA_LOGO_FRAME);
+    Serial.println("[MATRIX] ASTRA logo displayed");
+  } else {
+    Serial.println("[MATRIX] Could not initialize LED matrix");
+  }
 #ifdef ASTRA_HAS_WIFI_PROVISIONING
   if (astra_wifi_ble::begin(ssid,password)) {
     ssid=astra_wifi_ble::network();password=astra_wifi_ble::password();

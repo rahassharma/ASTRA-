@@ -14,7 +14,7 @@ class V4ContractTests(unittest.TestCase):
             self.assertEqual((V4/name).read_bytes(), (V3/name).read_bytes(), name)
     def test_firmware_declares_v4_and_required_admin_features(self):
         source=(V4/'astra_node_uno_r4_v4.ino').read_text()
-        self.assertIn('#define ASTRA_FIRMWARE_VERSION "4.0.0"',source)
+        self.assertIn('#define ASTRA_FIRMWARE_VERSION "4.0.1"',source)
         for name in ('ASTRA_ENABLE_OTA','ASTRA_ENABLE_CREDENTIAL_SYNC','ASTRA_ENABLE_WIFI_PROVISIONING'):
             self.assertIn('#define '+name+' 1',source)
         for endpoint in ('/api/fleet/credentials','/api/fleet/check-in','/api/fleet/ota'):
@@ -27,6 +27,12 @@ class V4ContractTests(unittest.TestCase):
             self.assertEqual(set(archive.namelist()),{'astra_node_uno_r4_v4/'+name for name in expected})
             for name in expected:
                 self.assertEqual(archive.read('astra_node_uno_r4_v4/'+name),(V4/name).read_bytes())
+
+    def test_ota_test_logo_uses_builtin_matrix(self):
+        source = (V4/'astra_node_uno_r4_v4.ino').read_text()
+        self.assertIn('#include <Arduino_LED_Matrix.h>', source)
+        self.assertIn('astraMatrix.loadFrame(ASTRA_LOGO_FRAME)', source)
+        self.assertIn('[MATRIX] ASTRA logo displayed', source)
 
     def test_sync_retries_independently_and_reports_readiness(self):
         source = (V4/'astra_node_uno_r4_v4.ino').read_text()

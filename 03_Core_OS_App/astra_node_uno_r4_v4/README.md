@@ -5,11 +5,12 @@ retains its sensor, research Firebase, Core, relay/profile and telemetry paths.
 It requires per-device fleet identity and enables signed OTA support, encrypted
 BLE Wi-Fi provisioning, and authenticated Wi-Fi credential sync by default.
 It is for **Arduino UNO R4 WiFi**, not UNO R4 Minima, UNO R3, or ESP32.
+This test version displays a stylized A and star on the built-in LED matrix.
 
 ## Build through Admin
 
 Select `astra_node_uno_r4_v4.ino` in **Admin → Bulk firmware update**, choose a
-version in the `4.x.y` series (first release `4.0.0`), and review the masked
+version in the `4.x.y` series (use `4.0.1` for the LED-logo OTA test), and review the masked
 per-device headers. The durable worker uses each device's encrypted stored
 identity and Wi-Fi; select one file for the fleet. It compiles and stages one
 image per board. A separate typed `INSTALL` queues the update. The uploaded
