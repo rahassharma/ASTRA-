@@ -1,4 +1,4 @@
-"""Build a static, Fieldnote-inspired PDF from a frozen rollout snapshot."""
+"""Build a warm brown and gold PDF from a frozen rollout snapshot."""
 from datetime import datetime, timezone
 from html import escape
 from io import BytesIO
@@ -9,14 +9,14 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-INK = colors.HexColor('#171614')
-MUTED = colors.HexColor('#696762')
-PAPER = colors.HexColor('#F9F8F6')
-TRACK = colors.HexColor('#E9E8E4')
-GREEN = colors.HexColor('#287C67')
-AMBER = colors.HexColor('#B07B32')
-RED = colors.HexColor('#B5524A')
-BLUE = colors.HexColor('#55799F')
+INK = colors.HexColor('#F7EBD8')
+MUTED = colors.HexColor('#D9C6B4')
+TRACK = colors.HexColor('#715745')
+GOLD = colors.HexColor('#E4C57E')
+GREEN = colors.HexColor('#C5D5B2')
+AMBER = colors.HexColor('#D7AE70')
+RED = colors.HexColor('#E4A49A')
+BLUE = colors.HexColor('#B6C7D1')
 
 
 def timestamp(value):
@@ -54,9 +54,9 @@ def render(report):
     doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=21*mm, rightMargin=21*mm,
                             topMargin=19*mm, bottomMargin=20*mm, title='ASTRA OTA rollout report')
     styles = {
-        'eyebrow': ParagraphStyle('eyebrow', fontName='Helvetica-Bold', fontSize=8, leading=12, textColor=GREEN, spaceAfter=9),
-        'title': ParagraphStyle('title', fontName='Helvetica-Bold', fontSize=27, leading=32, textColor=INK, spaceAfter=10),
-        'heading': ParagraphStyle('heading', fontName='Helvetica-Bold', fontSize=14, leading=19, textColor=INK, spaceBefore=10, spaceAfter=6),
+        'eyebrow': ParagraphStyle('eyebrow', fontName='Helvetica-Bold', fontSize=8, leading=12, textColor=GOLD, spaceAfter=9),
+        'title': ParagraphStyle('title', fontName='Times-Roman', fontSize=31, leading=36, textColor=GOLD, spaceAfter=10),
+        'heading': ParagraphStyle('heading', fontName='Times-Roman', fontSize=16, leading=20, textColor=GOLD, spaceBefore=10, spaceAfter=6),
         'body': ParagraphStyle('body', fontName='Helvetica', fontSize=9, leading=14, textColor=INK, spaceAfter=5, wordWrap='CJK'),
         'muted': ParagraphStyle('muted', fontName='Helvetica', fontSize=8, leading=12, textColor=MUTED, spaceAfter=5, wordWrap='CJK'),
         'device': ParagraphStyle('device', fontName='Helvetica-Bold', fontSize=11, leading=15, textColor=INK, spaceBefore=8, spaceAfter=4, wordWrap='CJK'),
@@ -99,9 +99,31 @@ def render(report):
         rule = Table([['']], colWidths=[doc.width], rowHeights=[1])
         rule.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), TRACK), ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0)]))
         story.extend([Spacer(1, 2*mm), rule, Spacer(1, 2*mm)])
-    def footer(canvas, doc):
+    def decorate(canvas, doc):
+        # Warm vertical gradient and fine gold waves, drawn below the report content.
+        canvas.saveState()
+        width, height = A4
+        bottom = (0.105, 0.073, 0.063)
+        top = (0.30, 0.225, 0.19)
+        bands = 100
+        for i in range(bands):
+            f = i / (bands - 1)
+            canvas.setFillColor(colors.Color(*(bottom[j] + (top[j] - bottom[j]) * f for j in range(3))))
+            canvas.rect(0, height*i/bands, width, height/bands + 1, stroke=0, fill=1)
+        # Decorative lines stay near the page edge so labels and chart values remain clear.
+        canvas.setStrokeColor(colors.HexColor('#8C7357'))
+        canvas.setLineWidth(0.35)
+        for i in range(25):
+            path = canvas.beginPath()
+            path.moveTo(width-6-i*2.5, height)
+            path.curveTo(width-25-i*3, height-34, width-42-i*3, height-45, width-5, height-92-i*2)
+            canvas.drawPath(path, stroke=1, fill=0)
+        canvas.setStrokeColor(colors.HexColor('#A78B63'))
+        canvas.setLineWidth(0.45)
+        canvas.line(21*mm, 16*mm, width-21*mm, 16*mm)
         canvas.setFillColor(MUTED); canvas.setFont('Helvetica', 8)
         canvas.drawString(21*mm, 12*mm, 'ASTRA  /  OTA ROLLOUT')
-        canvas.drawRightString(A4[0]-21*mm, 12*mm, str(doc.page))
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+        canvas.drawRightString(width-21*mm, 12*mm, str(doc.page))
+        canvas.restoreState()
+    doc.build(story, onFirstPage=decorate, onLaterPages=decorate)
     return out.getvalue()
