@@ -41,6 +41,26 @@ class ReportTests(unittest.TestCase):
         self.clock.return_value=200000
         self.fx.beat('one')
         self.assertEqual(self.report(batch)['report'],report)
+    def test_frozen_report_uses_read_only_transaction(self):
+        batch=self.queue()
+        for job in self.fx.fleet.snapshot()['jobs']:
+            self.fx.fleet.admin(dict(action='cancel', job=job['id']))
+        original=self.fx.fleet.connect
+        with patch.object(self.fx.fleet, 'connect', wraps=original) as connect:
+            self.assertTrue(self.report(batch)['ready'])
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.args, (False,))
+
+    def test_pending_report_still_freezes_at_deadline(self):
+        batch=self.queue()
+        self.clock.return_value=103600
+        original=self.fx.fleet.connect
+        with patch.object(self.fx.fleet, 'connect', wraps=original) as connect:
+            result=self.report(batch)
+            self.assertTrue(result['ready'])
+            self.assertEqual(result['report']['reason'], 'deadline')
+            self.assertEqual([call.args for call in connect.call_args_list], [(False,), ()])
+
     def test_deadline_freezes_before_later_activity_with_pending_not_failed(self):
         batch=self.queue();self.clock.return_value=103600
         self.fx.beat('one')

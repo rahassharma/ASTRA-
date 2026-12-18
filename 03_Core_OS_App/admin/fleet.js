@@ -1035,19 +1035,39 @@ async function showOtaReport(batch) {
       <p>Download timing is device-reported and excludes verification, installation and reboot. Queue-to-check-in includes waiting and is not an installation timer.</p>
       <p>Report history uses the configured fleet database. Separate queue chunks produce separate reports.</p>
       <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
-      <button id="notify-ota-report" type="button" class="button button--secondary">Retry affected-account notices</button><p id="report-error" role="alert"></p>`);
+      <button id="notify-ota-report" type="button" class="button button--secondary">Retry affected-account notices</button>
+      <p id="report-progress" role="status" aria-live="polite"></p><p id="report-error" role="alert"></p><div id="report-download-link"></div>`);
     $("#notify-ota-report").onclick=()=>fleetForm("Notify affected accounts?", `<p>Priority in-app messages and opted-in push alerts are queued automatically for accounts whose devices were marked Failed when this report completed. Retry missing notices now. Retired or reassigned devices are excluded. Repeating this action will not send duplicates.</p><p>Push alerts are queued for accounts that enabled them on a device; queued does not mean delivered. Push requires server configuration.</p>${inputField("confirm","Type SEND to confirm",'pattern="SEND"')}`, "Send notices", async ({confirm})=>{
       const result=await fleetCall("ota_report_notify",{batch,confirm});
       setTimeout(()=>openPanel("In-app notifications", `<p>${result.sent} account(s) notified; ${result.already_sent} already notified. ${result.push_queued || 0} push alert(s) queued, not confirmed delivered.</p>`),0);
       return {};
     });
     $("#download-ota-report").onclick=async()=>{
+      const button=$("#download-ota-report"), progress=$("#report-progress"), errorText=$("#report-error"), linkHolder=$("#report-download-link");
+      const controller=new AbortController();
+      const slow=setTimeout(()=>{ if(progress.isConnected) progress.textContent='Still preparing the report. The server or database may be slow…'; },8000);
+      const timeout=setTimeout(()=>controller.abort(),90000);
+      button.disabled=true; progress.textContent='Preparing your PDF…'; errorText.textContent=''; linkHolder.replaceChildren();
       try {
-        const response=await fetch('/api/admin/ota-report-pdf',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Admin-Token':session.getItem(TOKEN_KEY)},body:JSON.stringify({batch})});
-        if(!response.ok) throw Error((await response.json().catch(()=>({}))).error || 'Report download failed.');
-        const url=URL.createObjectURL(await response.blob()), a=document.createElement('a');
-        a.href=url;a.download=`astra-ota-${batch}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
-      } catch(error) {const el=$("#report-error");if(el)el.textContent=error.message;}
+        const response=await fetch('/api/admin/ota-report-pdf',{method:'POST',redirect:'error',signal:controller.signal,headers:{'Content-Type':'application/json','X-Admin-Token':session.getItem(TOKEN_KEY)},body:JSON.stringify({batch})});
+        if(!response.ok) throw Error((await response.json().catch(()=>({}))).error || `Report download failed (HTTP ${response.status}).`);
+        if(!response.headers.get('content-type')?.toLowerCase().includes('application/pdf')) throw Error('The server did not return a PDF. Check the deployment and retry.');
+        const blob=await response.blob();
+        if(!blob.size) throw Error('The server returned an empty PDF. Please retry.');
+        if(!linkHolder.isConnected) return;
+        const url=URL.createObjectURL(blob), a=document.createElement('a');
+        a.href=url; a.download=`astra-ota-${batch}.pdf`; a.textContent='Download prepared PDF';
+        linkHolder.replaceChildren(a); progress.textContent='PDF is ready. If the download did not start, use the link below.';
+        a.click();
+        // Keep a manual, user-gesture download link for browsers that block
+        // automatic downloads after an asynchronous fetch.
+        setTimeout(()=>{URL.revokeObjectURL(url);if(a.isConnected){a.remove();if(progress.isConnected)progress.textContent='Prepared link expired. Select Download PDF to prepare it again.';}},300000);
+      } catch(error) {
+        if(errorText.isConnected) errorText.textContent=error.name==='AbortError' ? 'PDF preparation timed out after 90 seconds. Check Render and retry.' : error.message || 'PDF download failed. Please retry.';
+        if(progress.isConnected) progress.textContent='';
+      } finally {
+        clearTimeout(slow); clearTimeout(timeout); if(button.isConnected) button.disabled=false;
+      }
     };
   } catch(error) {openPanel("Report unavailable", `<p>${esc(error.message)}</p>`);}
 }

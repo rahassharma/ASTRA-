@@ -867,6 +867,25 @@ class Fleet:
             return MANAGED_BUILDS.stage(self,job,p.get("signature"))
         if action == "setup_check":
             return self.setup_check(identifier(p, "device"))
+        if action == "ota_report":
+            batch = identifier(p, "batch")
+            # Frozen snapshots are immutable. Read them without acquiring the
+            # fleet-wide writer lock (important for PostgreSQL image storage).
+            with self.connect(False) as db:
+                row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
+                if not row:
+                    raise ValueError("No report is available for this batch. Older batches are not tracked.")
+                if row["report"] is not None:
+                    return dict(ready=True, report=json.loads(row["report"]))
+            # A pending report may have just reached its deadline. A write
+            # transaction preserves freeze_due's serialization and notifications.
+            with self.connect() as db:
+                row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
+                if not row:
+                    raise ValueError("No report is available for this batch. Older batches are not tracked.")
+                if row["report"] is None:
+                    return dict(ready=False, batch=batch, deadline=row["deadline"])
+                return dict(ready=True, report=json.loads(row["report"]))
         if action == "research_workbench":
             with self.connect(False) as db:
                 return research_workbench(db, p, int(time.time()))
@@ -888,14 +907,6 @@ class Fleet:
                 if not row or row["report"] is None:
                     raise ValueError("Notifications require a completed rollout report.")
                 return notify_ota_report(db, batch, json.loads(row["report"]), now)
-            if action == "ota_report":
-                batch = identifier(p, "batch")
-                row = db.execute("SELECT * FROM ota_report_batches WHERE batch=?", (batch,)).fetchone()
-                if not row:
-                    raise ValueError("No report is available for this batch. Older batches are not tracked.")
-                if row["report"] is None:
-                    return dict(ready=False, batch=batch, deadline=row["deadline"])
-                return dict(ready=True, report=json.loads(row["report"]))
             if action == "history":
                 rows = many(
                     db,
