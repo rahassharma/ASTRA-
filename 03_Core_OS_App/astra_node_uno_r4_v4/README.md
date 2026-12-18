@@ -43,7 +43,7 @@ acknowledgement schedules a fresh fleet check-in, rather
 than waiting for the next five-minute snapshot. The sync status line contains no
 Wi-Fi password or device token. A server-side stored revision can still conflict
 with the board's current revision; check the reported HTTP status and server logs.
-Existing installed firmware does not gain these changes until separately updated.
+The fleet check-in waits up to 30 seconds for the first response while the connection remains open (a closed socket can fail sooner). During that wait the sketch polls BLE, processes relay writes and checks the relay timeout; individual modem calls may still block. Firebase snapshot and credential-sync timeouts are separate. This is not a guarantee that an OTA offer arrives or is installed. Existing installed firmware does not gain these changes until separately updated.
 
 ## What testing does and does not establish
 

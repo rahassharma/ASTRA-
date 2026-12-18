@@ -44,6 +44,21 @@ class V4ContractTests(unittest.TestCase):
         self.assertIn('const bool responseReceived = statusLine.indexOf(" 200 ") >= 0;', source)
         self.assertNotIn('if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();', source)
 
+    def test_fleet_response_wait_is_30_seconds_with_relay_safeguards(self):
+        source = (V4/'astra_node_uno_r4_v4.ino').read_text()
+        start = source.index('// A managed node also receives its pending manifest')
+        end = source.index('String statusLine', start)
+        wait = source[start:end]
+        self.assertIn('FLEET_RESPONSE_TIMEOUT_MS = 30000UL', wait)
+        self.assertIn('BLE.poll()', wait)
+        self.assertIn('relayCharacteristic.written()', wait)
+        self.assertIn('RELAY_MAX_ON_MS', wait)
+        self.assertIn('setRelay(false, nullptr)', wait)
+        self.assertIn('if (fleetWaitFailsafe) pushDecisionToFirebase', source[end:])
+        self.assertIn('[FLEET] No response within 30s.', source)
+        firebase = source[source.index('bool pushReadingToFirebase'):]
+        self.assertIn('(millis() - waitStart) < 5000', firebase)
+
     def test_v4_is_a_distinct_uploaded_sketch(self):
         sketch='astra_node_uno_r4_v4.ino'
         self.assertNotEqual(hashlib.sha256((V4/sketch).read_bytes()).digest(),

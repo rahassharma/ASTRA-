@@ -1158,8 +1158,22 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   client.print(body);
 
   // A managed node also receives its pending manifest on this connection.
-  unsigned long waitStart = millis();
-  while (client.connected() && !client.available() && (millis() - waitStart) < 5000) {
+  // Slow server-side checks can take longer than the previous five seconds.
+  // Preserve relay command handling and the pump timeout during the longer wait.
+  const uint32_t FLEET_RESPONSE_TIMEOUT_MS = 30000UL;
+  const uint32_t waitStart = millis();
+  bool fleetWaitFailsafe = false;
+  while (client.connected() && !client.available() && uint32_t(millis() - waitStart) < FLEET_RESPONSE_TIMEOUT_MS) {
+    if (bleInitialized) BLE.poll();
+    if (bleInitialized && relayCharacteristic.written()) {
+      bool wantOn = relayCharacteristic.value() != 0;
+      if (wantOn != relayState) setRelay(wantOn, nullptr);
+    }
+    if (relayState && relayOnSince != 0 && uint32_t(millis() - relayOnSince) >= RELAY_MAX_ON_MS) {
+      Serial.println("[RELAY] WARN: max continuous runtime exceeded -- forcing OFF (failsafe)");
+      setRelay(false, nullptr);  // don't start another TLS connection during this request
+      fleetWaitFailsafe = true;
+    }
     delay(10);
   }
   String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
@@ -1167,6 +1181,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
 #endif
   client.stop();
+  if (fleetWaitFailsafe) pushDecisionToFirebase(false, "Hardware failsafe: max continuous runtime exceeded");
 
 #ifdef ASTRA_FIREBASE_PING_HOST
   Serial.print("[FIREBASE] Fleet ping -> ");
@@ -1178,7 +1193,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 #ifdef ASTRA_FLEET_NODE
   if (statusLine.indexOf(" 403 ") >= 0) Serial.println("[FLEET] Rejected. Compare this sketch's header using Admin > Devices > Check setup.");
   if (statusLine.indexOf(" 400 ") >= 0) Serial.println("[FLEET] Check-in data rejected. Check report format and sensor ranges.");
-  if (statusLine == "(no response)") Serial.println("[FLEET] No response within 5s. Check backend availability and logs; this does not prove token rejection.");
+  if (statusLine == "(no response)") Serial.println("[FLEET] No response within 30s. Check backend availability and logs; this does not prove token rejection.");
 #endif
 #if defined(ASTRA_FIREBASE_PING_HOST) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   // Separate command-only poll. A Core outage cannot lose the Firebase snapshot.
