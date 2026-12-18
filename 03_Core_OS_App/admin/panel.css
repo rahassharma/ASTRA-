@@ -1539,6 +1539,12 @@ button {
   gap: 16px;
   min-width: 0;
 }
+#fleet-form input[type="file"],
+#fleet-form select,
+#fleet-form label {
+  min-width: 0;
+  max-width: 100%;
+}
 #fleet-form label {
   display: grid;
   gap: 7px;
@@ -1555,6 +1561,29 @@ button {
 #popup {
   overflow-wrap: anywhere;
 }
+/* Fleet review needs room for location, account and actions on the same row. */
+#popup.bulk-update-popup {
+  width: min(1500px, 96vw);
+  max-width: 96vw;
+  max-height: 92vh;
+}
+#popup.bulk-update-popup .data-table-wrap { max-width: 100%; }
+#popup.bulk-update-popup .managed-device-table { min-width: 0; table-layout: fixed; }
+#popup.bulk-update-popup .managed-device-table th:first-child { width: 58px; }
+#popup.bulk-update-popup .managed-device-table th:nth-child(5) { width: 27%; }
+#popup.bulk-update-popup .managed-device-table th:nth-child(6) { width: 15%; }
+#popup.bulk-update-popup .managed-device-table :is(td, th) { overflow-wrap: anywhere; white-space: normal; }
+#popup.bulk-update-popup .managed-device-table button { display: flex; width: 100%; max-width: 100%; white-space: normal; margin-bottom: 6px; }
+@media (max-width: 700px) {
+  #popup.bulk-update-popup { width: 98vw; max-width: 98vw; padding: 16px; }
+  #popup.bulk-update-popup .managed-device-table,
+  #popup.bulk-update-popup .managed-device-table :is(tbody, tr, td) { display: block; width: 100%; }
+  #popup.bulk-update-popup .managed-device-table thead { display: none; }
+  #popup.bulk-update-popup .managed-device-table tr { border: 1px solid var(--border); border-radius: 12px; margin: 10px 0; }
+  #popup.bulk-update-popup .managed-device-table td { border: 0; padding: 8px 12px; }
+  #popup.bulk-update-popup .managed-device-table td::before { content: attr(data-label); display: block; font-weight: 700; margin-bottom: 4px; }
+}
+
 #popup pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1943,3 +1972,9 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Last reported OTA transfer, distinct from installation completion. */
+.ota-transfer { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border, #d5ddd9); border-radius: 12px; }
+.ota-progress, .ota-progress-empty { display: block; width: 100%; height: 12px; border-radius: 99px; overflow: hidden; }
+.ota-progress { accent-color: var(--accent, #177d78); }
+.ota-progress-empty { background: #dce5e1; }

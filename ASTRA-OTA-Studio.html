@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>ASTRA · OTA Studio</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #f5f5ed;
+        color: #153f34;
+        font:
+          15px/1.55 system-ui,
+          sans-serif;
+        margin: 0;
+      }
+      main {
+        max-width: 1040px;
+        margin: auto;
+        padding: 30px 24px;
+      }
+      header,
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header {
+        border-bottom: 1px solid #c6d2c8;
+        padding-bottom: 18px;
+      }
+      header b {
+        letter-spacing: 0.19em;
+      }
+      header span,
+      code,
+      output,
+      .tag {
+        font: 13px/1.6 monospace;
+        overflow-wrap: anywhere;
+      }
+      header span,
+      .tag {
+        background: #e2efd9;
+        padding: 4px 11px;
+        border-radius: 20px;
+      }
+      h1,
+      h2 {
+        font:
+          normal 48px/1.12 Georgia,
+          serif;
+        letter-spacing: -0.035em;
+        margin: 30px 0 10px;
+      }
+      h2 {
+        font-size: 30px;
+        margin: 0;
+      }
+      p {
+        margin: 8px 0 16px;
+        color: #476258;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin-top: 26px;
+      }
+      section {
+        background: #fff;
+        border: 1px solid #dae0d6;
+        border-radius: 20px;
+        padding: 24px;
+        min-width: 0;
+      }
+      label,
+      summary {
+        font-weight: 600;
+        font-size: 14px;
+        display: block;
+        margin: 14px 0 5px;
+      }
+      summary {
+        cursor: pointer;
+        display: list-item;
+      }
+      input,
+      select,
+      button,
+      textarea {
+        font: inherit;
+        border-radius: 10px;
+        padding: 11px 13px;
+        border: 1px solid #c2cfc7;
+        background: white;
+        color: inherit;
+        max-width: 100%;
+      }
+      input,
+      select,
+      textarea {
+        width: 100%;
+      }
+      textarea {
+        font: 14px/1.5 monospace;
+        resize: none;
+        word-break: break-all;
+      }
+      button {
+        font-weight: 600;
+        cursor: pointer;
+        background: #174f40;
+        color: #fff;
+        border-color: transparent;
+        font-size: 14px;
+      }
+      button:hover {
+        filter: brightness(1.13);
+      }
+      button.alt {
+        color: #174f40;
+        background: #edf2ec;
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: not-allowed;
+      }
+      .row button {
+        flex: 1;
+      }
+      .row > div {
+        flex: 1;
+        min-width: 120px;
+      }
+      output {
+        display: block;
+        margin: 12px 0;
+      }
+      output:empty {
+        display: none;
+      }
+      .bad {
+        color: #9f361c;
+      }
+      small {
+        display: block;
+        margin-top: 8px;
+        color: #52685f;
+      }
+      #sign {
+        width: 100%;
+        margin-top: 18px;
+      }
+      #result {
+        margin: 16px 0;
+        background: #103e33;
+        color: #fcfff9;
+      }
+      #result small {
+        color: #cfdfd5;
+      }
+      #result button {
+        background: #dafa92;
+        color: #163e30;
+      }
+      #result output {
+        color: #dcf1e6;
+      }
+      footer {
+        padding: 14px 0;
+        color: #53695f;
+        font-size: 13px;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid #dce4da;
+        margin: 18px 0;
+      }
+      @media (max-width: 760px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 18px 12px;
+        }
+        section {
+          padding: 18px;
+        }
+        h1 {
+          font-size: 37px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <b>✳ ASTRA / RELEASES</b><span>● Offline · Local files only</span>
+      </header>
+      <h1>OTA Studio</h1>
+      <p>
+        Package your firmware and sign a release for one enrolled device.
+        Nothing is sent to a server.
+      </p>
+      <div class="grid">
+        <section>
+          <div class="row">
+            <h2>Signing key</h2>
+            <span class="tag">01 / Ed25519</span>
+          </div>
+          <p>
+            Generate once, then reuse the same private key for future updates.
+            If Render already has your public key, import its matching PEM.
+          </p>
+          <div class="row">
+            <button id="generate">Generate key pair</button
+            ><button id="load" class="alt">Import PEM</button>
+          </div>
+          <input hidden type="file" accept=".pem" id="pem" />
+          <output id="keyStatus" role="status"></output>
+          <div id="keys" hidden>
+            <button id="saveKey">Save private key (.pem)</button
+            ><small
+              >Unencrypted. Store securely outside your repository. Never upload
+              this file. Closing this tab clears the in-memory copy.</small
+            >
+            <hr />
+            <output id="keyId"></output>
+            <label for="pub">ASTRA_OTA_PUBLIC_KEY</label
+            ><textarea id="pub" readonly rows="3" spellcheck="false"></textarea
+            ><button id="copy" class="alt">Copy public key</button
+            ><small
+              >Paste only these 64 hex characters in Render. Set
+              ASTRA_OTA_BUCKET to your private bucket name, e.g.
+              astra-ota.</small
+            >
+            <details>
+              <summary>Optional public-key signature</summary>
+              <p>
+                Self-signature over the 32 raw public-key bytes, for separate
+                verification only. Not a firmware signature or a Render setting.
+              </p>
+              <button class="alt" id="proof">Save public-key.sig</button>
+            </details>
+          </div>
+        </section>
+        <section>
+          <div class="row">
+            <h2>Firmware</h2>
+            <span class="tag">02 / Package</span>
+          </div>
+          <label for="board">Board</label
+          ><select id="board">
+            <option>UNO R4 WiFi</option>
+            <option>ESP32</option>
+          </select>
+          <label for="file">Compiled firmware</label
+          ><input id="file" type="file" accept=".bin,.ota" /><small id="tip"
+            >Arduino IDE → Sketch → Export Compiled Binary. Choose the UNO R4
+            WiFi sketch .bin without bootloader, or an existing .ota.</small
+          >
+          <output id="fileStatus" role="status"></output
+          ><button id="package" class="alt" hidden>Save converted .ota</button>
+          <div class="row">
+            <div>
+              <label for="device">Enrolled device ID</label
+              ><input
+                id="device"
+                maxlength="64"
+                placeholder="Exact ID from Admin"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div>
+              <label for="version">Compiled version</label
+              ><input
+                id="version"
+                maxlength="32"
+                placeholder="e.g. 2.0.2"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+          <small
+            >Use the ID and new version compiled into the sketch. These fields
+            do not change the binary. No device token is needed here.</small
+          >
+          <button id="sign" disabled>Sign &amp; verify firmware →</button
+          ><output id="error" class="bad" role="alert"></output>
+        </section>
+      </div>
+      <section style="margin-top: 16px">
+        <h2>Check an existing signature</h2>
+        <p>
+          Use the exact upload image, board, device ID and version above. For
+          UNO, choose the final .ota, not the source .bin. No private key is
+          needed.
+        </p>
+        <label for="serverKey"
+          >Render · ASTRA_OTA_PUBLIC_KEY (64 hex characters)</label
+        >
+        <input
+          id="serverKey"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Public key only, not a token, PEM or key ID"
+        />
+        <label for="existing">Firmware signature from Signed release</label>
+        <input id="existing" type="file" accept=".sig" />
+        <button id="verify" style="margin-top: 12px">
+          Check signature locally
+        </button>
+        <output id="diagnosis" role="status"></output>
+      </section>
+      <section id="result" hidden>
+        <h2>Signed release</h2>
+        <output id="summary"></output>
+        <div class="row">
+          <button id="image"></button><button id="sig"></button>
+        </div>
+        <small
+          >Download both files. In Admin → Devices → Upload OTA, select the same
+          device and version, then upload this pair. Never substitute the
+          public-key signature.</small
+        >
+      </section>
+      <footer>
+        Use a current Chrome or Edge browser. Keep firmware private: it may
+        include network and device credentials. Format checks cannot prove board
+        compatibility. Bench-test with the pump disconnected and a USB recovery
+        cable ready.
+      </footer>
+    </main>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id),
+        hex = (bytes) =>
+          Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const bytes = (buffer) => new Uint8Array(buffer),
+        encode = (s) => new TextEncoder().encode(s);
+      const fail = (message) => {
+        throw Error(message);
+      };
+      const MAX_UNO = 0x40000 - 0x4000;
+      // Arduino UNOR4WIFI: 11-bit ring position, four-bit length minus two, MSB first.
+      function compress(src) {
+        const data = [],
+          head = new Int32Array(65536).fill(-1),
+          prev = new Int32Array(src.length);
+        let bits = 0,
+          n = 0;
+        function write(v, width) {
+          bits = (bits << width) | v;
+          n += width;
+          while (n >= 8) {
+            n -= 8;
+            data.push((bits >>> n) & 255);
+          }
+          bits &= (1 << n) - 1;
+        }
+        const pair = (i) => src[i] * 256 + src[i + 1];
+        for (let i = 0; i < src.length;) {
+          let best = 1,
+            pos = 0,
+            limit = Math.min(17, src.length - i);
+          if (limit >= 2)
+            for (let j = head[pair(i)]; j >= 0 && i - j <= 2031; j = prev[j]) {
+              let k = 2;
+              while (k < limit && src[j + k] === src[i + k]) k++;
+              if (k > best) {
+                best = k;
+                pos = j;
+                if (k === limit) break;
+              }
+            }
+          if (best === 1) write(256 + src[i], 9);
+          else write((((2031 + pos) & 2047) << 4) | (best - 2), 16);
+          for (let k = 0; k < best; k++, i++)
+            if (i + 1 < src.length) {
+              const h = pair(i);
+              prev[i] = head[h];
+              head[h] = i;
+            }
+        }
+        if (n) data.push((bits << (8 - n)) & 255);
+        return new Uint8Array(data);
+      }
+      function expand(src) {
+        const ring = new Uint8Array(2048),
+          out = new Uint8Array(MAX_UNO);
+        ring.fill(32, 0, 2031);
+        let bit = 0,
+          used = 0;
+        function read(n) {
+          let v = 0;
+          while (n--) {
+            v = v * 2 + ((src[bit >> 3] >> (7 - (bit % 8))) & 1);
+            bit++;
+          }
+          return v;
+        }
+        function append(b) {
+          if (used >= MAX_UNO)
+            fail("Expanded image exceeds UNO application flash.");
+          ring[(2031 + used) & 2047] = b;
+          out[used++] = b;
+        }
+        while (src.length * 8 - bit >= 9) {
+          if (read(1)) append(read(8));
+          else {
+            if (src.length * 8 - bit < 15) fail("Incomplete LZSS stream.");
+            const start = read(11),
+              len = read(4) + 2;
+            for (let j = 0; j < len; j++) append(ring[(start + j) & 2047]);
+          }
+        }
+        if (read(src.length * 8 - bit) !== 0) fail("Invalid LZSS padding.");
+        return out.slice(0, used);
+      }
+      function crc32(data) {
+        let c = -1;
+        for (const b of data) {
+          c ^= b;
+          for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+        }
+        return ~c >>> 0;
+      }
+      function checkUno(raw) {
+        if (raw.length < 64 || raw.length > MAX_UNO)
+          fail("Expected a UNO R4 WiFi application of at most 240 KiB.");
+        const v = new DataView(raw.buffer, raw.byteOffset, raw.length),
+          sp = v.getUint32(0, true),
+          entry = v.getUint32(4, true);
+        if (
+          sp <= 0x20000000 ||
+          sp > 0x20008000 ||
+          sp % 4 ||
+          !(entry & 1) ||
+          entry < 0x4001 ||
+          entry >= 0x4000 + raw.length
+        )
+          fail(
+            "Not a standard UNO R4 WiFi application vector table. Export the sketch without bootloader.",
+          );
+      }
+      function checkOta(data) {
+        const v = new DataView(data.buffer, data.byteOffset, data.length);
+        if (
+          data.length <= 20 ||
+          v.getUint32(0, true) !== data.length - 8 ||
+          v.getUint32(8, true) !== 0x23411002 ||
+          data[19] !== 64 ||
+          data.slice(12, 19).some(Boolean)
+        )
+          fail("Invalid UNO R4 WiFi compressed OTA header.");
+        if (v.getUint32(4, true) !== crc32(data.subarray(8)))
+          fail("Firmware CRC mismatch.");
+        const raw = expand(data.subarray(20));
+        checkUno(raw);
+        return raw;
+      }
+      function makeOta(raw) {
+        checkUno(raw);
+        const packed = compress(raw),
+          data = new Uint8Array(20 + packed.length),
+          v = new DataView(data.buffer);
+        v.setUint32(0, data.length - 8, true);
+        v.setUint32(8, 0x23411002, true);
+        data[19] = 64;
+        data.set(packed, 20);
+        v.setUint32(4, crc32(data.subarray(8)), true);
+        const decoded = checkOta(data);
+        if (
+          decoded.length !== raw.length ||
+          decoded.some((b, i) => b !== raw[i])
+        )
+          fail("Compression round trip failed.");
+        return data;
+      }
+      function save(name, data) {
+        const url = URL.createObjectURL(
+            new Blob([data], { type: "application/octet-stream" }),
+          ),
+          a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+      let key = null,
+        firmware = null,
+        revision = 0,
+        fileRevision = 0;
+      function reset() {
+        revision++;
+        $("diagnosis").textContent = "";
+        $("result").hidden = true;
+        $("image").onclick = $("sig").onclick = null;
+        $("error").textContent = "";
+        $("sign").disabled = $("generate").disabled || !(key && firmware);
+      }
+      const subtle = globalThis.crypto?.subtle;
+      async function signature(k, data) {
+        const sig = bytes(await subtle.sign("Ed25519", k.privateKey, data));
+        if (!(await subtle.verify("Ed25519", k.publicKey, sig, data)))
+          fail("Signature verification failed.");
+        return sig;
+      }
+      async function prepareKey(file) {
+        if (
+          key &&
+          !confirm(
+            "Replace the current key in memory? Make sure you saved its private PEM.",
+          )
+        )
+          return;
+        $("generate").disabled = $("load").disabled = true;
+        reset();
+        $("sign").disabled = true;
+        try {
+          let pair;
+          if (file) {
+            if (file.size > 8192) fail("Invalid PEM size.");
+            const match = (await file.text())
+              .trim()
+              .match(
+                /^-----BEGIN PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+)-----END PRIVATE KEY-----$/,
+              );
+            if (!match) fail("Use an unencrypted Ed25519 PKCS#8 private PEM.");
+            const privateKey = await subtle.importKey(
+              "pkcs8",
+              Uint8Array.from(atob(match[1].replace(/\s/g, "")), (c) =>
+                c.charCodeAt(0),
+              ),
+              "Ed25519",
+              true,
+              ["sign"],
+            );
+            const { x } = await subtle.exportKey("jwk", privateKey);
+            const publicKey = await subtle.importKey(
+              "jwk",
+              { kty: "OKP", crv: "Ed25519", x },
+              "Ed25519",
+              true,
+              ["verify"],
+            );
+            pair = { privateKey, publicKey };
+          } else
+            pair = await subtle.generateKey("Ed25519", true, [
+              "sign",
+              "verify",
+            ]);
+          const raw = bytes(await subtle.exportKey("raw", pair.publicKey));
+          const proof = await signature(pair, raw);
+          const pem = btoa(
+            String.fromCharCode(
+              ...bytes(await subtle.exportKey("pkcs8", pair.privateKey)),
+            ),
+          );
+          const id = await keyId(raw);
+          key = pair;
+          $("keyId").textContent = "Signing key ID: " + id;
+          $("pub").value = hex(raw);
+          $("keys").hidden = false;
+          $("saveKey").onclick = () =>
+            save(
+              "astra-release.pem",
+              "-----BEGIN PRIVATE KEY-----\n" +
+                pem.match(/.{1,64}/g).join("\n") +
+                "\n-----END PRIVATE KEY-----\n",
+            );
+          $("proof").onclick = () => save("public-key.sig", proof);
+          $("keyStatus").textContent = file
+            ? "Private key imported and verified."
+            : "Key pair generated. Save the PEM now.";
+        } catch (e) {
+          $("keyStatus").textContent =
+            "Key not changed. Use a recent Chrome or Edge browser and a valid Ed25519 private key.";
+        } finally {
+          $("generate").disabled = $("load").disabled = false;
+          reset();
+        }
+      }
+      $("generate").onclick = () => prepareKey();
+      $("load").onclick = () => $("pem").click();
+      $("pem").onchange = (e) => {
+        const f = e.target.files[0];
+        e.target.value = "";
+        if (f) prepareKey(f);
+      };
+      $("copy").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText($("pub").value);
+          $("keyStatus").textContent = "Public key copied.";
+        } catch {
+          $("pub").select();
+          $("keyStatus").textContent = "Press Ctrl+C or Cmd+C to copy.";
+        }
+      };
+      function clearFile() {
+        fileRevision++;
+        firmware = null;
+        reset();
+        $("fileStatus").textContent = "";
+        $("package").hidden = true;
+        $("package").onclick = null;
+      }
+      $("board").onchange = () => {
+        clearFile();
+        $("file").value = "";
+        const uno = $("board").value === "UNO R4 WiFi";
+        $("file").accept = uno ? ".bin,.ota" : ".bin";
+        $("tip").textContent = uno
+          ? "Export the UNO R4 WiFi sketch .bin without bootloader, or select an existing .ota."
+          : "Use an ESP32 application .bin, not a merged, bootloader or partitions image. No conversion is required.";
+      };
+      $("file").onchange = async (e) => {
+        clearFile();
+        const file = e.target.files[0],
+          current = fileRevision,
+          uno = $("board").value === "UNO R4 WiFi";
+        if (!file) return;
+        try {
+          if (!file.size || file.size > (uno ? 300000 : 8388608))
+            fail("Incorrect firmware size.");
+          const data = bytes(await file.arrayBuffer());
+          if (current !== fileRevision) return;
+          if (uno && /\.bin$/i.test(file.name)) {
+            const ota = makeOta(data);
+            firmware = ota;
+            $("package").hidden = false;
+            $("package").onclick = () =>
+              save(file.name.slice(0, -4) + ".ota", ota);
+          } else if (uno && /\.ota$/i.test(file.name)) {
+            checkOta(data);
+            firmware = data;
+          } else if (
+            !uno &&
+            /\.bin$/i.test(file.name) &&
+            data.length > 256 &&
+            data[0] === 0xe9 &&
+            new DataView(data.buffer).getUint32(32, true) === 0xabcd5432
+          ) {
+            firmware = data;
+          } else fail("Choose the correct application image for this board.");
+          $("fileStatus").textContent = uno
+            ? `OTA validated · ${firmware.length} bytes · CRC & LZSS checked`
+            : `ESP32 application · ${firmware.length} bytes`;
+          reset();
+        } catch (err) {
+          if (current === fileRevision) $("error").textContent = err.message;
+        }
+      };
+      $("device").oninput = $("version").oninput = reset;
+      const sha256 = async (data) =>
+        hex(bytes(await subtle.digest("SHA-256", data)));
+      const keyId = async (raw) => (await sha256(raw)).slice(0, 16);
+      async function releaseInfo() {
+        const device = $("device").value,
+          version = $("version").value,
+          board = $("board").value,
+          img = firmware;
+        if (!img) fail("Select a valid firmware image above.");
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(device))
+          fail("Use the exact enrolled ID, with no spaces.");
+        if (!/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-[A-Za-z0-9.-]+)?$/.test(version))
+          fail("Enter the compiled version, for example 2.0.2.");
+
+        const digest = await sha256(img);
+        const message = encode(
+          `ASTRA/1\n${device}\n${board}\n${version}\n${digest}\n`,
+        );
+        return { device, version, board, img, digest, message };
+      }
+      $("serverKey").oninput = $("existing").onchange = () => {
+        revision++;
+        $("diagnosis").textContent = "";
+      };
+      $("verify").onclick = async () => {
+        const r = ++revision,
+          out = $("diagnosis");
+        out.className = "bad";
+        out.textContent = "";
+        try {
+          const file = $("existing").files[0],
+            pub = $("serverKey").value.trim().toLowerCase();
+          if (!/^[a-f0-9]{64}$/.test(pub))
+            fail("Paste the 64-character public key from Render.");
+          if (!file || file.size !== 64)
+            fail("Choose a 64-byte firmware signature.");
+          if (/^public-key(?: \(\d+\))?\.sig$/i.test(file.name))
+            fail(
+              "This is a public-key proof. Select the firmware .ota.sig or .bin.sig instead.",
+            );
+          if (
+            $("board").value === "UNO R4 WiFi" &&
+            !/\.ota$/i.test($("file").files[0]?.name || "")
+          )
+            fail("Select the exact .ota that you uploaded, not the .bin.");
+          const { message, digest } = await releaseInfo();
+          const raw = Uint8Array.from(pub.match(/../g), (v) => parseInt(v, 16)),
+            sig = bytes(await file.arrayBuffer());
+          const verifier = await subtle.importKey(
+            "raw",
+            raw,
+            "Ed25519",
+            false,
+            ["verify"],
+          );
+          const id = await keyId(raw);
+          if (await subtle.verify("Ed25519", verifier, sig, raw))
+            fail(
+              "This signs the public key, not firmware. Use the signature from Signed release.",
+            );
+          if (!(await subtle.verify("Ed25519", verifier, sig, message))) {
+            if (
+              key &&
+              $("pub").value !== pub &&
+              (await subtle.verify("Ed25519", key.publicKey, sig, message))
+            )
+              fail(
+                "Wrong key: this release verifies with the loaded signing key but not the Render key. Import the PEM matching Render and sign again.",
+              );
+            fail(
+              `Does not verify with key ID ${id}. Compare the device ID, board, version and image SHA-256 with the signed release: ${digest}`,
+            );
+          }
+          if (r === revision) {
+            out.className = "";
+            out.textContent = `Signature valid for the supplied key. Compare key ID ${id} with Admin. Image SHA-256: ${digest}`;
+          }
+        } catch (e) {
+          if (r === revision) out.textContent = e.message;
+        }
+      };
+      $("sign").onclick = async () => {
+        reset();
+        const k = key,
+          r = revision;
+        try {
+          const { device, version, board, img, digest, message } =
+            await releaseInfo();
+          const sig = await signature(k, message);
+          if (revision !== r) return;
+          const signingId = await keyId(
+            bytes(await subtle.exportKey("raw", k.publicKey)),
+          );
+          if (revision !== r) return;
+          const name =
+            `${device}-${version}-${digest.slice(0, 8)}-${signingId}` +
+            (board === "ESP32" ? ".bin" : ".ota");
+          $("summary").textContent =
+            `${device} · ${board} · ${version} · Ed25519 verified\nKey ID: ${signingId}\nSHA-256: ${digest}`;
+          for (const [id, filename, data] of [
+            ["image", name, img],
+            ["sig", name + ".sig", sig],
+          ]) {
+            $(id).textContent = "Save " + filename;
+            $(id).onclick = () => save(filename, data);
+          }
+          $("result").hidden = false;
+          $("result").scrollIntoView({ behavior: "smooth" });
+        } catch (e) {
+          $("error").textContent = e.message;
+        }
+      };
+    </script>
+  </body>
+</html>

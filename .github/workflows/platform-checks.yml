@@ -5,12 +5,110 @@ on:
     paths:
       - '03_Core_OS_App/**'
       - 'app/**'
+      - 'tools/uno-build-worker/**'
+      - 'tools/uno-credentials/**'
+      - 'tools/uno-wifi-provisioning/**'
+      - 'tools/admin-ui/**'
       - '.github/workflows/platform-checks.yml'
 permissions:
   contents: read
 jobs:
+  isolated-builder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: astra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d astra_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'cryptography>=43,<48' 'psycopg[binary]>=3.2,<4' 'requests==2.32.3'
+      - name: Install UNO toolchain for sandbox image
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:renesas_uno@1.5.3
+          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 'Crypto@0.4.0'
+      - name: Build sandbox and compile synthetic device
+        shell: bash
+        run: |
+          set -uo pipefail
+          (
+            set -e
+            echo 'Preparing synthetic worker context'
+            python tools/uno-build-worker/make_context.py \
+              --context "$RUNNER_TEMP/astra-worker-context" \
+              --arduino-cli "$(command -v arduino-cli)" \
+              --arduino-data "$HOME/.arduino15" \
+              --arduino-libraries "$HOME/Arduino/libraries"
+            echo 'Building worker image'
+            docker build -t astra-uno-worker-ci "$RUNNER_TEMP/astra-worker-context"
+            export ASTRA_WORKER_IMAGE="$(docker image inspect astra-uno-worker-ci --format '{{.Id}}')"
+            echo 'Testing isolated synthetic compile'
+            python tools/uno-build-worker/test_real_container.py
+            export ASTRA_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/astra_test
+            python tools/uno-build-worker/test_durable_container.py
+            echo 'Testing real isolated compiler with native fleet storage'
+            ASTRA_TEST_NATIVE_FLEET=1 python tools/uno-build-worker/test_durable_container.py
+          ) 2>&1 | tee /tmp/astra-isolated-ci.log
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python -c "from pathlib import Path; text='\n'.join(Path('/tmp/astra-isolated-ci.log').read_text(errors='replace').splitlines()[-40:]); print('::error::'+text.replace('%','%25').replace('\n','%0A').replace('\r','%0D'))"
+          fi
+          exit "$result"
+  postgres-fleet:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: astra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d astra_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'cryptography>=43,<48' 'psycopg[binary]>=3.2,<4'
+      - name: PostgreSQL integration tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest test_postgres_fleet test_durable_build test_native_fleet_schema test_native_migration 2>&1 | tee /tmp/postgres-tests.log || {
+            python -c 'from pathlib import Path; s=Path("/tmp/postgres-tests.log").read_text(errors="replace")[-12000:]; print("::error::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
+            exit 1
+          }
+        working-directory: 03_Core_OS_App
+        env:
+          ASTRA_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/astra_test
   core:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: astra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d astra_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: 03_Core_OS_App
@@ -20,8 +118,37 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest test_admin test_fleet test_live
-      - run: node --check admin/panel.js && node --check admin/fleet.js
+      - run: python -m unittest discover -s . -p 'test_*.py'
+      - name: Native fleet HTTP compatibility probe
+        run: python -m unittest test_native_fleet_http
+        env:
+          ASTRA_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/astra_test
+          ASTRA_TEST_NATIVE_HTTP: '1'
+      - run: node --check admin/panel.js && node --check admin/fleet.js && node --check admin/ota.js && node --check astra-push-sw.js
+      - run: node --test admin/test/ota-progress.test.js
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-fleet-identity/test_identity.cpp -o /tmp/astra-identity-test && /tmp/astra-identity-test
+      - run: python ../tools/uno-fleet-identity/test_shared_rollout.py
+      - run: python ../tools/uno-fleet-identity/test_personalize.py
+      - run: python ../tools/uno-fleet-identity/test_telemetry.py
+      - run: python ../tools/uno-build-worker/test_worker.py
+      - run: python ../tools/uno-credentials/test_vault.py
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=undefined ../tools/uno-wifi-provisioning/test_store.cpp -o /tmp/astra-wifi-store-test && /tmp/astra-wifi-store-test
+  admin-bulk-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'playwright>=1.49,<2'
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python tools/admin-ui/test_bulk_popup.py -v
+          python tools/admin-ui/test_rtdb_archive.py -v
+          python tools/admin-ui/test_recover_cleanup.py -v
+        env:
+          ASTRA_TEST_CHROMIUM: auto
   android:
     runs-on: ubuntu-latest
     steps:
@@ -45,6 +172,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install 'cryptography>=43,<48'
       - name: Compile both managed sketches with test definitions only
         working-directory: 03_Core_OS_App
         shell: bash
@@ -57,10 +188,11 @@ jobs:
           }
           arduino-cli core update-index
           arduino-cli core install arduino:renesas_uno esp32:esp32
-          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 WebSockets
+          arduino-cli lib install 'ArduinoJson@6.21.5' 'DHT sensor library' OneWire DallasTemperature ArduinoBLE BH1750 'Crypto@0.4.0' WebSockets
+          python ../tools/uno-build-worker/test_real_build.py
           for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
             cat > "$board/arduino_secrets.h" <<'HEADER'
-          #define ASTRA_DEVICE_TOKEN "build-test-only"
+          #define ASTRA_DEVICE_TOKEN "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           #define ASTRA_DEVICE_ID "CI-01"
           #define ASTRA_BACKEND_HOST "test.invalid"
           #define SECRET_SSID "build-test-only"
@@ -69,5 +201,33 @@ jobs:
           #define ASTRA_ENABLE_OTA 1
           HEADER
           done
+          # V4 is also an ordinary Arduino IDE sketch with its own matching
+          # support headers. Test its defaults, not just generated build flags.
+          cat > astra_node_uno_r4_v4/arduino_secrets.h <<'HEADER'
+          #define ASTRA_DEVICE_TOKEN "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          #define ASTRA_DEVICE_ID "CI-V4-01"
+          #define SECRET_SSID "build-test-only"
+          #define SECRET_PASS "build-test-only"
+          #define ASTRA_ROOT_CA "build-test-only"
+          HEADER
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_v4
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property 'compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 -DASTRA_ENABLE_WIFI_PROVISIONING=1' astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn esp32:esp32:esp32 astra_node
+          python ../tools/uno-fleet-identity/make_candidate.py "$RUNNER_TEMP/astra_fleet_candidate"
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_BOOTSTRAP_TEMPLATE=1 --output-dir "$RUNNER_TEMP/astra_bootstrap" "$RUNNER_TEMP/astra_fleet_candidate"
+          build --fqbn arduino:renesas_uno:unor4wifi --output-dir "$RUNNER_TEMP/astra_common" "$RUNNER_TEMP/astra_fleet_candidate"
+          python ../tools/uno-fleet-identity/check_build.py "$RUNNER_TEMP/astra_bootstrap" "$RUNNER_TEMP/astra_common"
+          for board in astra_node astra_node_uno_r4_ble_PRODUCTION; do
+            echo '#define ASTRA_FIREBASE_PING_HOST "test.invalid"' >> "$board/arduino_secrets.h"
+          done
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn arduino:renesas_uno:unor4wifi --build-property compiler.cpp.extra_flags=-DASTRA_ENABLE_CREDENTIAL_SYNC=1 astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn esp32:esp32:esp32 astra_node
+          sed -i '/#define ASTRA_ENABLE_OTA/d' astra_node*/arduino_secrets.h
+          build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
+          build --fqbn esp32:esp32:esp32 astra_node
+          sed -i '/#define ASTRA_FIREBASE_PING_HOST/d' astra_node*/arduino_secrets.h
           build --fqbn arduino:renesas_uno:unor4wifi astra_node_uno_r4_ble_PRODUCTION
           build --fqbn esp32:esp32:esp32 astra_node

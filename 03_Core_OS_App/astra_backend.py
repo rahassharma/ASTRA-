@@ -26,11 +26,15 @@ import struct
 import asyncio
 import hmac
 import secrets
+print("[ASTRA] Loading runtime dependencies...", flush=True)
 import ml_engine
 import sqlite3
 import hashlib
 from fleet import Fleet
-from cloud_bridge import research_page
+from cloud_bridge import Connectivity, research_page
+from releases import MAX_IMAGE
+from supabase_storage import SUPABASE_PROJECT_URL
+from firebase_fleet import configured_fleet, CloudUnavailable
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
@@ -1534,7 +1538,15 @@ class CropPlanningSimplexSolver:
         # low-fertility soils). See project research note on EC thresholds.
         EC_MIN_USCM_FALLBACK = 200.0
 
-        for key, info in CROP_AGMARKNET_DATABASE.items():
+        # Each planning run reads one coherent configuration snapshot; no executable model files are loaded.
+        import model_controls
+        planning_controls = {}
+        if model_controls.native_enabled():
+            with FLEET.connect(False) as control_db:
+                planning_controls = model_controls.read_all(control_db)
+        for key, default_info in CROP_AGMARKNET_DATABASE.items():
+            control = planning_controls.get(key, {})
+            info = dict(default_info, **control.get('baseline', {}))
             # ==========================================
             # STEP 1: Hard Filter (Agronomic Feasibility)
             # ==========================================
@@ -1673,12 +1685,15 @@ class CropPlanningSimplexSolver:
             # STEP 2: Yield Prediction Scoring
             # ==========================================
             # Predict yield using True ML Random Forest
-            try:
-                yield_predictor = ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
-                predicted_yield = yield_predictor.predict_yield(key, soil_npk, imd_forecast)
-            except Exception as e:
-                print(f"[Solver] ML Predictor failed: {e}. Falling back to baseline.")
-                predicted_yield = info["yield"]
+            if control.get('yield_model'):
+                predicted_yield = model_controls.predict_yield(control['yield_model'], info, soil_npk, imd_forecast)
+            else:
+                try:
+                    yield_predictor = ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
+                    predicted_yield = yield_predictor.predict_yield(key, soil_npk, imd_forecast)
+                except Exception as e:
+                    print(f"[Solver] ML Predictor failed: {e}. Falling back to baseline.")
+                    predicted_yield = info["yield"]
             
             opt_n, opt_p, opt_k = info.get("npk_opt", [100, 50, 50])
             cur_n, cur_p, cur_k = soil_npk
@@ -1696,12 +1711,15 @@ class CropPlanningSimplexSolver:
             # STEP 3: Market Demand & Price Forecasting
             # ==========================================
             # True ARIMA Time Series forecasting
-            try:
-                price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
-                future_price = price_forecaster.predict_price(key)
-            except Exception as e:
-                print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
-                future_price = info['mandi_price']
+            if control.get('price_model'):
+                future_price = control['price_model']['value']
+            else:
+                try:
+                    price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
+                    future_price = price_forecaster.predict_price(key)
+                except Exception as e:
+                    print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
+                    future_price = info['mandi_price']
                 
             price_info = None
             for alias in [key, info['name'].split('(')[0].strip(), key.title()]:
@@ -1715,6 +1733,9 @@ class CropPlanningSimplexSolver:
             else:
                 market_name = 'MSP Baseline'
                 price_source = 'MSP + ARIMA'
+            if control.get('price_model'):
+                market_name = 'Admin-defined model'
+                price_source = 'ADMIN MODEL'
                 
             # Local Proximity Weighting (Transport penalty: assume ₹50 per quintal flat cost)
             transport_cost_per_qtl = 50.0 
@@ -1740,6 +1761,7 @@ class CropPlanningSimplexSolver:
             results.append({
                 "crop_key": key,
                 "crop_name": info["name"],
+                "planning_model_source": control.get("source") if control else "Default synthetic models",
                 "mandi_price_rs_qtl": round(projected_price, 0),
                 "price_source": price_source,
                 "market_name": market_name,
@@ -2365,7 +2387,7 @@ def _watering_engine_background_ticker(interval_seconds=25):
 
 ADMIN_SECRET = os.environ.get("ASTRA_ADMIN_SECRET", "")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-SUPABASE_PROJECT_URL = "https://bwempleyqjylhkcxjqfv.supabase.co"
+
 ADMIN_SESSION_TTL_SECONDS = 12 * 3600  # 12 hours
 
 
@@ -2451,7 +2473,12 @@ def _supabase_admin_request(method, path, body=None):
         return 502, {"message": "Supabase is unreachable. Try again later."}
 
 
-FLEET = Fleet()
+FLEET = Fleet(cloud=configured_fleet())
+# Tests and embedded handlers can use the API without run_server(). The real
+# server clears this before binding and sets it only after initial recovery.
+_STARTUP_READY = threading.Event()
+_STARTUP_READY.set()
+CONNECTIVITY = Connectivity(FIREBASE_DECISIONS_URL.rsplit('/', 1)[0])
 
 
 # Signed-in Core clients share neither the legacy soil session nor its relay engine.
@@ -2905,14 +2932,18 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_request(self, code='-', size='-'):
-        if not getattr(self,'path','').startswith('/api/fleet/release/'):
+        if not getattr(self,'path','').startswith(('/api/fleet/release/', '/r/')):
             super().log_request(code,size)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith('/api/fleet/release/'):
+        if not _STARTUP_READY.is_set() and parsed.path not in ('/', '/index.html', '/api/status', '/api/v1/system/status'):
+            return self._send_json_error(503, 'Server starting; fleet recovery is not complete. Retry shortly.')
+        if parsed.path.startswith(('/api/fleet/release/', '/r/')):
+            # Both routes share the same single-use grant. Never log either path.
+            prefix = '/r/' if parsed.path.startswith('/r/') else '/api/fleet/release/'
             try:
-                data = FLEET.download(parsed.path[len('/api/fleet/release/'):])
+                data = FLEET.download(parsed.path[len(prefix):])
             except (PermissionError,ValueError,sqlite3.Error):
                 return self._send_json_error(404,'Release unavailable.')
             self.send_response(200)
@@ -2928,6 +2959,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             '/admin/panel.css': 'text/css', '/admin/panel.js': 'text/javascript',
             '/admin/tokens.css': 'text/css',
             '/admin/components.css': 'text/css', '/admin/fleet.js': 'text/javascript',
+            '/admin/ota.js': 'text/javascript',
+            '/admin/ota-studio.html': 'text/html; charset=utf-8',
         }
         if path in admin_assets:
             import os
@@ -2939,6 +2972,25 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header('Content-Type', admin_assets[path])
+            if path == '/admin/ota-studio.html':
+                self.send_header('Content-Security-Policy', "frame-ancestors 'self'")
+                self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(asset)))
+            self.end_headers()
+            self.wfile.write(asset)
+            return
+        if path == '/astra-push-sw.js':
+            import os
+            try:
+                with open(os.path.join(os.path.dirname(__file__), 'astra-push-sw.js'), 'rb') as f:
+                    asset = f.read()
+            except OSError:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/javascript; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Length', str(len(asset)))
             self.end_headers()
             self.wfile.write(asset)
@@ -3071,7 +3123,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             res = {
                 "system": "ASTRA Master Computational Engine",
                 "version": "4.0.0-PROD",
-                "status": "ONLINE",
+                "status": "ONLINE" if _STARTUP_READY.is_set() else "STARTING",
                 "modules_active": 8,
                 "languages_supported": len(SCHEDULED_LANGUAGES_MASTER),
                 "mandi_api_configured": bool(DATAGOV_API_KEY and DATAGOV_API_KEY != 'YOUR_API_KEY_HERE'),
@@ -3159,18 +3211,69 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         try:
             if not isinstance(p, dict):
                 raise ValueError('Expected a JSON object.')
-            if path == '/api/fleet/check-in':
-                result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+            if path == '/api/fleet/credentials':
+                result = FLEET.sync_wifi_credentials(self.headers.get('X-Device-Token'), p)
+            elif path == '/api/fleet/ota':
+                result = FLEET.poll_ota(self.headers.get('X-Device-Token'), p)
+            elif path == '/api/fleet/check-in':
+                try:
+                    result = FLEET.heartbeat(self.headers.get('X-Device-Token'), p)
+                except (CloudUnavailable, sqlite3.Error):
+                    CONNECTIVITY.reject(p.get('device'), 503)
+                    raise
+                except PermissionError:
+                    CONNECTIVITY.reject(p.get('device'), 403)
+                    raise
+                except (ValueError, TypeError, OverflowError):
+                    CONNECTIVITY.reject(p.get('device'), 400)
+                    raise
             elif path == '/api/fleet/member':
-                result = FLEET.member(_fleet_owner(self.headers.get('Authorization', '')), p)
+                owner = _fleet_owner(self.headers.get('Authorization', ''))
+                if FLEET.cloud and p.get('action') in ('sync', 'inbox'):
+                    FLEET.cloud.refresh(FLEET)
+                result = FLEET.member(owner, p)
             elif p.get('action') == 'import':
                 result = _sync_workflows()
             elif p.get('action') == 'connections':
                 result = _connections()
             elif p.get('action') == 'research':
                 result = _research_page(p)
+            elif p.get('action') in ('planning_control_get', 'planning_control_save'):
+                import model_controls
+                crop = p.get('crop')
+                if not isinstance(crop, str) or crop not in CROP_AGMARKNET_DATABASE:
+                    raise ValueError('Unknown crop.')
+                write = p.get('action') == 'planning_control_save'
+                if not model_controls.native_enabled():
+                    raise ValueError('Install the planning-controls native migration and set ASTRA_ENABLE_PLANNING_CONTROLS=1.')
+                if write:
+                    model_controls.ensure_writable_storage()
+                with FLEET.connect(write) as db:
+                    if write:
+                        if p.get('confirm') != 'APPLY':
+                            raise ValueError('Type APPLY to change crop-planning behavior.')
+                        clean = model_controls.validate(p.get('config'))
+                        effective = dict(CROP_AGMARKNET_DATABASE[crop], **clean['baseline'])
+                        if effective['ec_min'] > effective['ec_limit']:
+                            raise ValueError('EC minimum exceeds maximum.')
+                        result = model_controls.save(db, crop, clean, p.get('revision'))
+                        from fleet import audit
+                        audit(db, 'Crop planning control applied', crop, 'Revision ' + str(result['revision']))
+                    else:
+                        result = model_controls.get(db, crop)
+                    result['defaults'] = CROP_AGMARKNET_DATABASE[crop]
+                    result['storage'] = FLEET.enrollment_storage()
+            elif p.get('action') == 'synthetic_research':
+                from model_research import summarize
+                result = summarize(ml_engine.DATA_DIR, CROP_AGMARKNET_DATABASE, p.get('crop'), p.get('kind'))
             else:
+                if FLEET.cloud and p.get('action', 'snapshot') in ('snapshot', 'analytics', 'history'):
+                    FLEET.cloud.refresh(FLEET)
                 result = FLEET.admin(p)
+                if p.get('connectivity') is True and p.get('action') in ('snapshot', 'analytics'):
+                    CONNECTIVITY.annotate(result)
+        except CloudUnavailable as error:
+            return self._send_json_error(503, str(error))
         except PermissionError as error:
             return self._send_json_error(403, str(error))
         except (ValueError, TypeError, OverflowError) as error:
@@ -3233,10 +3336,41 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global ACTIVE_SESSION
+        if not _STARTUP_READY.is_set():
+            return self._send_json_error(503, 'Server starting; fleet recovery is not complete. Retry shortly.')
         try:
             content_length = int(self.headers.get('Content-Length', 0))
         except ValueError:
             return self._send_json_error(400, 'Invalid content length.')
+        if urllib.parse.urlparse(self.path).path == '/api/admin/ota-upload':
+            # Authenticate before reading a binary body. Never accept a client file path.
+            if not ADMIN_SESSIONS.validate(self.headers.get('X-Admin-Token')):
+                return self._send_json_error(401, 'Sign in to upload a release.')
+            if not 0 < content_length <= MAX_IMAGE:
+                return self._send_json_error(413, 'Expected an image up to 8 MiB.')
+            if self.headers.get_content_type() != 'application/octet-stream':
+                return self._send_json_error(415, 'Expected a binary firmware image.')
+            try:
+                signature = bytes.fromhex(self.headers.get('X-Release-Signature', ''))
+                image = self.rfile.read(content_length)
+                if len(image) != content_length:
+                    raise ValueError('Incomplete image.')
+                mode = self.headers.get('X-OTA-Mode', '')
+                if mode not in ('', 'shared'):
+                    raise ValueError('Invalid OTA mode.')
+                result = FLEET.upload(self.headers.get('X-Device-ID', ''),
+                                      self.headers.get('X-Firmware-Version', ''), image, signature,
+                                      shared=(mode == 'shared'))
+            except ValueError as error:
+                return self._send_json_error(400, str(error))
+            except (OSError, sqlite3.Error):
+                return self._send_json_error(503, 'Private release storage unavailable.')
+            return self._send_private(result)
+        if urllib.parse.urlparse(self.path).path == '/api/fleet/credentials':
+            if not 0 < content_length <= 4096:
+                return self._send_json_error(413, 'Invalid credential-sync request size.')
+            if self.headers.get_content_type() != 'application/json':
+                return self._send_json_error(415, 'Expected JSON.')
         if not 0 <= content_length <= 1024*1024:
             return self._send_json_error(413, 'Request too large.')
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
@@ -3267,7 +3401,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return self._send_json_error(400, str(error))
             except sqlite3.Error:
                 return self._send_json_error(503, 'Account storage unavailable.')
-        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member'):
+        if parsed_path in ('/api/fleet/check-in', '/api/fleet/member', '/api/fleet/ota', '/api/fleet/credentials'):
             return self._fleet_request(parsed_path, payload)
         # -- Super Admin Portal routes (single-operator only; see MODULE 7C) ----
         # Every /api/admin/* route is POST-only (login included) and, except login
@@ -3297,6 +3431,56 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"ok": False, "error": "admin session invalid or expired"}).encode('utf-8'))
                 return
 
+            if parsed_path == '/api/admin/advisory-report-pdf':
+                try:
+                    farm_id, device_id = payload.get('farm', ''), payload.get('device', '')
+                    if not isinstance(farm_id, str) or not isinstance(device_id, str):
+                        raise ValueError('Invalid farm or device selection.')
+                    if FLEET.cloud:
+                        FLEET.cloud.refresh(FLEET)
+                    snapshot = FLEET.snapshot()
+                    farms = [f for f in snapshot['farms'] if not farm_id or f['id'] == farm_id]
+                    if farm_id and not farms:
+                        raise ValueError('Unknown farm.')
+                    if device_id and not any(d['id'] == device_id and not d.get('revoked') and
+                                             (not farm_id or d.get('farm') == farm_id)
+                                             for d in snapshot['devices']):
+                        raise ValueError('Unknown device for this farm.')
+                    advice = [a for a in snapshot['advice'] if not farm_id or a['farm'] == farm_id]
+                    from advisory_report_pdf import render
+                    data = render(farms, advice, device_id or None)
+                except (ValueError, TypeError, OverflowError) as error:
+                    return self._send_json_error(400, str(error))
+                except sqlite3.Error:
+                    return self._send_json_error(503, 'Advisory storage unavailable.')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Disposition', 'attachment; filename="astra-crop-advisories.pdf"')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if parsed_path == '/api/admin/ota-report-pdf':
+                try:
+                    result = FLEET.admin({'action': 'ota_report', 'batch': payload.get('batch')})
+                    if not result['ready']:
+                        return self._send_json_error(409, 'Report not ready; waiting for final states or the deadline.')
+                    from ota_report_pdf import render
+                    data = render(result['report'])
+                except (ValueError, TypeError, OverflowError) as error:
+                    return self._send_json_error(400, str(error))
+                except sqlite3.Error:
+                    return self._send_json_error(503, 'Rollout report storage unavailable.')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/pdf')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Disposition', 'attachment; filename="astra-ota-report.pdf"')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if parsed_path == '/api/admin/fleet':
                 return self._fleet_request(parsed_path, payload)
 
@@ -3996,51 +4180,67 @@ def _scheduled_imd_refresh(interval_seconds=43200):
         _refresh_imd_data_background()
         time.sleep(interval_seconds)
 
-def run_server(start_port=8000):
-    # Recover any in-progress multi-day soil analysis session from disk (crash/restart survival)
-    _resume_active_session_from_disk()
+def _preload_models():
+    print("[ASTRA] Preloading ML models in the background...", flush=True)
+    try:
+        ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
+        ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, {})
+        print("[ASTRA] Models preloaded.", flush=True)
+    except Exception as e:
+        print(f"[ASTRA] Warning: model preload failed: {e}", flush=True)
 
+
+def _initialize_server(stop=None):
+    # Preserve the original recovery-before-fleet-requests guarantee while
+    # allowing the health endpoint to respond during a slow Firebase sync.
+    try:
+        print("[ASTRA] Recovering local sessions and fleet...", flush=True)
+        _resume_active_session_from_disk()
+        print("[ASTRA] Local session recovery finished.", flush=True)
+        if FLEET.cloud:
+            print("[ASTRA] Synchronizing fleet registry...", flush=True)
+            FLEET.cloud.refresh(FLEET)
+            state = getattr(FLEET.cloud, 'status', {}).get('state', 'unknown')
+            print(f"[ASTRA] Initial fleet synchronization finished: {state}.", flush=True)
+        _STARTUP_READY.set()
+        print("[ASTRA] Initial recovery complete; accepting requests.", flush=True)
+    except Exception as e:
+        # Unexpected startup errors must not accept requests against partial state.
+        print(f"[ASTRA] Initial recovery failed; requests remain unavailable: {type(e).__name__}", flush=True)
+        return
+    if stop is not None and not stop.is_set():
+        from ota_reports import scheduler
+        threading.Thread(target=scheduler, args=(FLEET, stop),
+                         kwargs={'on_error': lambda kind: print(
+                             f"[OTA reports] Storage unavailable ({kind}); will retry.", flush=True)},
+                         daemon=True).start()
+    if stop is not None and not stop.is_set():
+        from push_notifications import scheduler as push_scheduler
+        threading.Thread(target=push_scheduler, args=(FLEET, stop), daemon=True).start()
     if SUPABASE_SERVICE_ROLE_KEY and os.environ.get('ASTRA_WORKFLOW_SYNC','1') == '1':
         threading.Thread(target=_workflow_loop, daemon=True).start()
-    # Start 12-hour IMD auto-refresh loop
     threading.Thread(target=_scheduled_imd_refresh, daemon=True).start()
-
-    # Start the watering decision engine's background ticker (resolves WAIT_RECHECK /
-    # ASK_FARMER deadlines in real time even without HTTP traffic).
     threading.Thread(target=_watering_engine_background_ticker, daemon=True).start()
-
-    # Start the BLE background loop: scans for / connects to the real ASTRA Arduino
-    # node and, once connected, feeds live telemetry + the 30-min soil-profiling
-    # sampler. Degrades gracefully (connected=False, honest last_error) with no hardware.
     threading.Thread(target=_ble_manager_background_loop, daemon=True).start()
+    # Training may take many minutes on small hosts. Existing ML endpoints can
+    # still load/train on demand; optional warm-up never blocks server startup.
+    if os.environ.get('ASTRA_PRELOAD_MODELS', '0') == '1':
+        threading.Thread(target=_preload_models, daemon=True).start()
 
-    print("[ASTRA] Preloading ML Models from disk. This may take a moment...")
-    try:
-        # Load yield predictors and price forecasters on boot to prevent lazy-load lag on the first API request.
-        ml_engine.get_yield_predictor(CROP_AGMARKNET_DATABASE)
-        # Empty dict for live mandi prices since it's just initializing the cache for prices right now
-        ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, {})
-        print("[ASTRA] Models successfully preloaded.")
-    except Exception as e:
-        print(f"[ASTRA] Warning: Error preloading ML models: {e}")
 
-    for port in [start_port, 8001, 8002, 8080]:
+def run_server(start_port=8000):
+    # Bind the exact configured port before potentially slow session or cloud
+    # recovery. Never silently fall back to a different port on Render.
+    _STARTUP_READY.clear()
+    print(f"[ASTRA] Binding HTTP port {start_port}...", flush=True)
+    with ReusableHTTPServer(('', start_port), MasterASTRABackendHandler) as httpd:
+        print(f"[ASTRA] Listening on 0.0.0.0:{httpd.server_port}; starting recovery.", flush=True)
+        stop = threading.Event()
+        threading.Thread(target=_initialize_server, args=(stop,), daemon=True).start()
         try:
-            server_address = ('', port)
-            httpd = ReusableHTTPServer(server_address, MasterASTRABackendHandler)
-            print("=================================================================")
-            print(f" Starting ASTRA Master Analytical Engine on http://localhost:{port}")
-            print(f" Modules 1-8 Active | 22 Scheduled Indian Languages Ready")
-            print(f" IMD auto-refresh: every 12 hours | Mandi: warming up...")
-            print("=================================================================")
             httpd.serve_forever()
-            break
-        except OSError as err:
-            if err.errno == 48:
-                print(f"Port {port} is occupied. Trying next port...")
-                continue
-            else:
-                raise err
+        finally:
+            stop.set()
 
 if __name__ == "__main__":
     run_server(int(os.environ.get('PORT','8000')))

@@ -9,6 +9,7 @@ import math
 import os
 import joblib
 import argparse
+import threading
 
 warnings.filterwarnings("ignore")
 
@@ -240,18 +241,22 @@ class PriceForecaster:
 
 _YIELD_PREDICTOR = None
 _PRICE_FORECASTER = None
+_YIELD_LOCK = threading.Lock()
+_PRICE_LOCK = threading.Lock()
 
 def get_yield_predictor(crops_db, force_train=False):
     global _YIELD_PREDICTOR
-    if _YIELD_PREDICTOR is None or force_train:
-        _YIELD_PREDICTOR = YieldPredictor(crops_db, force_train)
-    return _YIELD_PREDICTOR
-    
+    with _YIELD_LOCK:
+        if _YIELD_PREDICTOR is None or force_train:
+            _YIELD_PREDICTOR = YieldPredictor(crops_db, force_train)
+        return _YIELD_PREDICTOR
+
 def get_price_forecaster(crops_db, live_mandi_prices, force_train=False):
     global _PRICE_FORECASTER
-    if _PRICE_FORECASTER is None or force_train:
-        _PRICE_FORECASTER = PriceForecaster(crops_db, live_mandi_prices, force_train)
-    return _PRICE_FORECASTER
+    with _PRICE_LOCK:
+        if _PRICE_FORECASTER is None or force_train:
+            _PRICE_FORECASTER = PriceForecaster(crops_db, live_mandi_prices, force_train)
+        return _PRICE_FORECASTER
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ASTRA Machine Learning Engine")

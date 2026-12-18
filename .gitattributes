@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# PDF preview must be kept byte-for-byte for valid offsets.
+/OTA-report-template-preview.pdf binary

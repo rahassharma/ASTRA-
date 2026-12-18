@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>ASTRA · UNO R4 Compiler</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183f35;font:16px/1.5 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:48px 22px}header{display:flex;justify-content:space-between;border-bottom:1px solid #bbcfc1;padding-bottom:16px;letter-spacing:.12em;font-size:12px;font-weight:700}h1{font:normal clamp(36px,7vw,62px)/1.05 Georgia,serif;letter-spacing:-.035em;margin:44px 0 16px}p{color:#526b60}.card{background:white;border:1px solid #d6e0d7;border-radius:18px;padding:26px;margin:24px 0}label{display:block;font-weight:700;margin-bottom:10px}input{width:100%;padding:14px;border:1px solid #becfc1;border-radius:9px;font:inherit;background:#fafcf9}button{border:0;border-radius:9px;padding:13px 19px;background:#255b46;color:white;font:inherit;font-weight:700;cursor:pointer;margin-top:18px}button:disabled{opacity:.5;cursor:wait}small{display:block;margin-top:12px;color:#526b60}pre{background:#172c25;color:#dbecdf;border-radius:10px;white-space:pre-wrap;word-break:break-word;padding:16px;max-height:280px;overflow:auto}a{color:#215e45}.badge{background:#deecda;color:#315a3e;border-radius:30px;padding:6px 12px;letter-spacing:0}.warn{border-left:3px solid #bb7c31;padding-left:14px}
+</style>
+</head>
+<body><main><header><span>ASTRA / BUILD TOOLS</span><span class="badge">LOCAL COMPILATION</span></header>
+<h1>Your sketch.<br>Ready for OTA.</h1>
+<p>Turn a UNO R4 WiFi sketch folder into an application <strong>.bin</strong>. The compiler runs on this computer, not on the ASTRA server.</p>
+<div class="card"><label for="zip">1. Select your sketch folder as a ZIP</label><input id="zip" type="file" accept=".zip,application/zip"><small>Include the main .ino and its required .h files, including your private arduino_secrets.h if the sketch needs it.</small><button id="build">Compile for UNO R4 WiFi →</button><p id="state" role="status">Ready when you are.</p><pre id="error" hidden></pre></div>
+<p class="warn"><strong>Keep the resulting binary private.</strong> It may contain your Wi-Fi password and device credentials. Compile only sketches you trust. This tool does not sign, upload or install firmware.</p>
+<p><strong>First build can take several minutes.</strong> Subsequent builds reuse the local compiler cache where possible. The Arduino CLI, UNO core and required libraries must already be installed; see README.md.</p>
+</main><script>
+const token="__ASTRA_TOKEN__";
+const btn=document.getElementById('build'), file=document.getElementById('zip'), state=document.getElementById('state'), error=document.getElementById('error');
+btn.onclick=async()=>{error.hidden=true;error.textContent='';const f=file.files[0];if(!f){state.textContent='Choose a ZIP file first.';return}if(!/\.zip$/i.test(f.name)||f.size>16*1024*1024){state.textContent='Choose a ZIP file up to 16 MiB.';return}btn.disabled=true;state.textContent='Compiling locally… The first build may take several minutes.';try{const r=await fetch('/compile',{method:'POST',headers:{'Content-Type':'application/zip','X-Astra-Token':token},body:f});if(!r.ok){const j=await r.json().catch(()=>({}));throw Error(j.error||`Build failed (${r.status}).`)}const blob=await r.blob();const a=document.createElement('a');const u=URL.createObjectURL(blob);a.href=u;a.download='ASTRA-UNO-R4.bin';a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);state.textContent='Build complete. Your application .bin has been downloaded.'}catch(e){state.textContent='Build failed. Review the details below.';error.textContent=e.message;error.hidden=false}finally{btn.disabled=false}};
+</script></body></html>
