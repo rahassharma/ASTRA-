@@ -1075,8 +1075,10 @@ class Fleet:
                         "target": job["target"],
                         "digest": job["digest"],
                         "confirm": "INSTALL",
+                        "wifi_overrides": p.get("wifi_overrides", {}),
                     },
                     now,
+                    retry_batch=job["batch"],
                 )
                 audit(
                     db,
@@ -1297,7 +1299,7 @@ class Fleet:
                 return {}
             return self._ota_offer(db, job, firmware, vitals, p, int(time.time()))
 
-    def queue(self, db, p, now):
+    def queue(self, db, p, now, retry_batch=None):
         kind = text(p, "kind")
         entries = p.get("entries")
         mixed = entries is not None
@@ -1346,8 +1348,11 @@ class Fleet:
                 raise ValueError("Specify a version, HTTPS release URL and SHA-256 digest.")
         elif kind != "Diagnostics" or target not in ("Standard", "Extended"):
             raise ValueError("Unknown update type or value.")
-        batch = uid()
-        if kind == "OTA":
+        batch = retry_batch or uid()
+        overrides = p.get("wifi_overrides", {})
+        if not isinstance(overrides, dict) or any(not isinstance(k, str) or type(v) is not int or v < 0 for k, v in overrides.items()):
+            raise ValueError("Invalid Wi-Fi revision approvals.")
+        if kind == "OTA" and not retry_batch:
             seconds = p.get("report_after_seconds", 86400)
             if type(seconds) is not int or not 3600 <= seconds <= 604800:
                 raise ValueError("Report deadline must be between one hour and seven days.")
@@ -1398,10 +1403,14 @@ class Fleet:
                     verify_shared_uno(image)
                     verified_common.add(digest)
                 binding = db.execute("SELECT revision FROM ota_build_bindings WHERE device=? AND target=? AND digest=?",(device,target,digest)).fetchone()
+                approved_revision = None
                 if binding:
                     current = db.execute("SELECT revision FROM wifi_credential_vault WHERE device=?",(device,)).fetchone()
-                    if (current["revision"] if current else 0) != binding["revision"]:
-                        raise ValueError(f"{device}: Wi-Fi settings changed since the build. Build again.")
+                    approved_revision = current["revision"] if current else 0
+                    if approved_revision != binding["revision"]:
+                        if overrides.get(device) != approved_revision:
+                            raise ValueError(f"WIFI_CHANGED|{device}|{approved_revision}")
+                        audit(db, "OTA stale Wi-Fi override", device, f"{target} · built revision {binding['revision']} · approved revision {approved_revision}")
                 if not build_runtime_pins_match(db,device,target,digest,self.cloud):
                     raise ValueError(f"{device}: OTA certificate or device connection changed since the build. Build again.")
                 bind_queued_release(device, node["model"], target, digest)
@@ -1415,7 +1424,7 @@ class Fleet:
             if kind == "OTA":
                 ota_reports.add_device(db, job_id, node, now)
                 if binding:
-                    db.execute("INSERT INTO ota_build_jobs VALUES(?,?)",(job_id,binding["revision"]))
+                    db.execute("INSERT INTO ota_build_jobs VALUES(?,?)",(job_id,approved_revision))
                 db.execute(
                     "INSERT INTO ota_transfer(job,size) VALUES(?,?)",
                     (job_id, len(image)),

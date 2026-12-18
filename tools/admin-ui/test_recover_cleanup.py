@@ -86,5 +86,27 @@ class RecoverCleanupTest(unittest.TestCase):
             self.assertNotIn('target',updates[0])
             browser.close()
 
+    def test_wifi_change_confirmation_and_revision_recheck(self):
+        with sync_playwright() as pw:
+            binary=os.environ['ASTRA_TEST_CHROMIUM']
+            browser=pw.chromium.launch(executable_path=None if binary=='auto' else binary,args=['--no-sandbox'])
+            page=browser.new_page()
+            page.evaluate("""() => {
+              window.calls=[];window.dialogs=[];
+              window.confirm=(text)=>{dialogs.push(text);return true};
+              window.api=async(url,p)=>{calls.push(JSON.parse(JSON.stringify(p)));
+                if(!p.wifi_overrides.one)throw Error('WIFI_CHANGED|one|2');
+                if(p.wifi_overrides.one===2)throw Error('WIFI_CHANGED|one|3');
+                return {batch:'ok'};
+              };
+            }""")
+            page.add_script_tag(path=str(ROOT/'03_Core_OS_App/admin/fleet.js'))
+            result=page.evaluate("fleetCallWithWifiApproval('retry_ota',{job:'j',confirm:'INSTALL'})")
+            self.assertEqual(result['batch'],'ok')
+            self.assertEqual(page.evaluate('calls.map(c=>c.wifi_overrides.one || 0)'),[0,2,3])
+            self.assertEqual(page.evaluate('dialogs.length'),2)
+            self.assertIn('could lose connectivity',page.evaluate('dialogs[0]'))
+            browser.close()
+
 if __name__ == '__main__':
     unittest.main()

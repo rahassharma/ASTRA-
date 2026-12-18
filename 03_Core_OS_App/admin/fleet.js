@@ -3,6 +3,22 @@
 const pendingStates = ["Queued", "Paused", "Offered", "Received"];
 const fleetCall = (action, params = {}) =>
   api("/api/admin/fleet", { action, ...params });
+// Approval is tied to the exact server-reported revision; another change asks again.
+async function fleetCallWithWifiApproval(action, params) {
+  const approvals = {};
+  for (let attempts = 0; attempts < 510; attempts++) {
+    try { return await fleetCall(action, {...params, wifi_overrides: approvals}); }
+    catch (error) {
+      const match = String(error.message || '').match(/WIFI_CHANGED\|([^|\s]+)\|(\d+)/);
+      if (!match) throw error;
+      const [, device, revision] = match;
+      if (!window.confirm(`Wi-Fi settings changed since the build for ${device} (current revision ${revision}). The image may contain older Wi-Fi defaults and the board could lose connectivity or revert settings. Proceed with this signed image anyway? Keep USB recovery available.`))
+        throw Error('Installation cancelled: Wi-Fi settings changed.');
+      approvals[device] = Number(revision);
+    }
+  }
+  throw Error('Wi-Fi settings changed repeatedly; refresh and review again.');
+}
 const when = (t) => (t ? fmtDate(iso(t)) : "—");
 // Presence is for display only. Firmware, commands and measurements use verified check-ins.
 const recent = (stamp, now) => !!stamp && stamp <= now && now - stamp <= 720;
@@ -343,7 +359,7 @@ function otaDiagnostic(j) {
     OTA_INSTALL_FAILED:
       "The board reported an install error. Inspect it locally with stable power and USB recovery available.",
     OTA_CREDENTIALS_CHANGED:
-      "The Wi-Fi settings changed after the image was built. Build and authorize a new release with the current settings.",
+      "Wi-Fi settings changed after the image was built or approved. Reattempt to review the risk and decide whether to proceed, or build a release with the current settings.",
     OTA_STAGING_UNCONFIRMED:
       "The release staging record is missing. Re-stage the same verified image and review before authorizing a new installation.",
     OTA_BUILD_CONFIG_CHANGED:
@@ -1158,7 +1174,7 @@ function reviewBatchOTA({devices,target,digest,shared,entries}) {
       for(const chunk of chunks) {
         if(!form.isConnected || !popup.open) return;
         $("#shared-queue-state").textContent=`Queuing batch ${done+1}/${chunks.length}…`;
-        await fleetCall("update",{kind:"OTA",...(mixed ? {entries:chunk} : {...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target}),confirm:"INSTALL",report_after_seconds:Number(new FormData(form).get("report_after_seconds"))});
+        await fleetCallWithWifiApproval("update",{kind:"OTA",...(mixed ? {entries:chunk} : {...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target}),confirm:"INSTALL",report_after_seconds:Number(new FormData(form).get("report_after_seconds"))});
         done++;
       }
       if(form.isConnected && popup.open) openPanel(shared ? "Common rollout queued" : "Rollout queued", `<p>${done} batches queued for ${devices.length} devices. Monitor individual results in Update history.</p>`);
@@ -1185,7 +1201,7 @@ function reviewOTA({ staged, board }) {
       `<p>The board will download the image on its next eligible poll and restart. Only proceed after bench testing with equipment safely isolated.</p>${reportDeadlineField}${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
     "Queue installation",
     ({ confirm, report_after_seconds }) =>
-      fleetCall("update", {
+      fleetCallWithWifiApproval("update", {
         devices: [board.id],
         target: staged.target,
         kind: "OTA",
@@ -1207,7 +1223,7 @@ function rollout(devices) {
  <label>Update type<select name="kind">${firebase ? "" : '<option>Diagnostics</option><option value="Firmware">Firmware · USB manifest</option>'}<option value="OTA">Signed OTA · install</option><option value="Restore">Restore known-good · new version</option></select></label><div id="update-fields"></div>
  <p>Offline devices receive the update on their next check-in. A batch is rejected if any target has a pending update.</p>`,
     "Queue update",
-    (p) => fleetCall("update", { ...p, kind: p.kind === "Restore" ? "OTA" : p.kind, devices: devices.map((d) => d.id) }),
+    (p) => (p.kind === "OTA" || p.kind === "Restore" ? fleetCallWithWifiApproval : fleetCall)("update", { ...p, kind: p.kind === "Restore" ? "OTA" : p.kind, devices: devices.map((d) => d.id) }),
   );
   const type = $("#fleet-form select");
   type.onchange = () => {
@@ -1882,9 +1898,9 @@ async function loadPlatform() {
         if (op === "retry-ota")
           return fleetForm(
             "Reattempt OTA?",
-            `<p>Reattempt ${esc(j.target)} on ${esc(j.device)} using the same verified release. Confirm the board is not flashing, check its actual running version, and keep USB recovery available. This creates a new delivery; it does not resume the old one.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
+            `<p>Reattempt ${esc(j.target)} on ${esc(j.device)} using the same verified release. Confirm the board is not flashing, check its actual running version, and keep USB recovery available. This creates a new delivery in the same batch; it does not resume the old one. A previously frozen report remains unchanged.</p>${inputField("confirm", "Type INSTALL to authorize", 'pattern="INSTALL"')}`,
             "Authorize reattempt",
-            ({ confirm }) => fleetCall("retry_ota", { job: j.id, confirm }),
+            ({ confirm }) => fleetCallWithWifiApproval("retry_ota", { job: j.id, confirm }),
             true,
           );
         if (op === "detail") return showDeliveryDetails(j);

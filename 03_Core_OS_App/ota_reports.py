@@ -45,7 +45,7 @@ def freeze_due(db, now, started_at=None):
                     d.seen,d.firmware,d.mode,d.vitals,e.code,e.source,e.native,t.bytes,t.size,t.phase,t.elapsed
                FROM jobs j JOIN ota_report_nodes n ON n.job=j.id JOIN devices d ON d.id=j.device
                LEFT JOIN ota_diagnostics e ON e.job=j.id LEFT JOIN ota_transfer t ON t.job=j.id
-               WHERE j.batch=? ORDER BY j.device''', (batch['batch'],)).fetchall()
+               WHERE j.batch=? AND j.rowid=(SELECT j2.rowid FROM jobs j2 WHERE j2.batch=j.batch AND j2.device=j.device ORDER BY j2.created DESC,j2.rowid DESC LIMIT 1) ORDER BY j.device''', (batch['batch'],)).fetchall()
         devices=[]
         for r in rows:
             after=dict(firmware=r['firmware'], mode=r['mode'], seen=r['seen'],
