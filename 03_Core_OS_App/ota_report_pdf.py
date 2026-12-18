@@ -67,25 +67,85 @@ class Cover(Flowable):
         c.restoreState()
 
 
-class Comparison(Flowable):
-    """Rounded bars compare counts; the counts, not decoration, are the data."""
-    def __init__(self, rows, total, width):
+PANEL = colors.HexColor('#352720')
+PANEL_BORDER = colors.HexColor('#6A5140')
+STATUS_COLORS = (GREEN, RED, MUTED, AMBER, BLUE, colors.HexColor('#D5B9A3'), colors.HexColor('#A69282'))
+
+
+class Metrics(Flowable):
+    def __init__(self, total, applied, failed, width):
         super().__init__()
-        self.rows, self.total, self.width = rows, total, width
-        self.height = 26 * len(rows) + 2
+        self.total, self.applied, self.failed = total, applied, failed
+        self.width, self.height = width, 72
 
     def draw(self):
         c = self.canv
-        x, bar_width = 82, max(10, self.width - 150)
-        for i, (name, count, color) in enumerate(self.rows):
-            y = self.height - 20 - i * 26
-            c.setFont('Helvetica', 9); c.setFillColor(INK); c.drawString(0, y, name)
-            c.setFillColor(TRACK); c.roundRect(x, y-1, bar_width, 8, 4, stroke=0, fill=1)
-            length = bar_width * count / max(self.total, 1)
-            if length > 0:
-                c.setFillColor(color); c.roundRect(x, y-1, length, 8, min(4, length/2), stroke=0, fill=1)
-            c.setFont('Helvetica-Bold', 9); c.setFillColor(INK)
-            c.drawRightString(self.width, y, f'{count} / {self.total}')
+        gap = 9
+        block = (self.width - gap*2)/3
+        for i, (heading, value, sub) in enumerate((
+            ('SCOPE', self.total, 'devices in batch'),
+            ('APPLIED', self.applied, 'confirmed applied'),
+            ('FAILED', self.failed, 'reported failed'),
+        )):
+            x = i*(block+gap)
+            c.setFillColor(PANEL); c.setStrokeColor(PANEL_BORDER); c.setLineWidth(0.5)
+            c.roundRect(x, 0, block, self.height, 5, stroke=1, fill=1)
+            c.setFillColor(GOLD); c.setFont('Helvetica-Bold', 7); c.drawString(x+12, 53, heading)
+            c.setFillColor(INK); c.setFont('Times-Roman', 23); c.drawString(x+12, 27, str(value))
+            c.setFillColor(MUTED); c.setFont('Helvetica', 7); c.drawString(x+12, 12, sub)
+
+
+class StatusChart(Flowable):
+    """Status distribution of this batch; no values are inferred or omitted."""
+    def __init__(self, counts, total, width):
+        super().__init__()
+        self.counts, self.total, self.width = counts, total, width
+        self.height = 153
+
+    def draw(self):
+        c = self.canv
+        c.setFillColor(PANEL); c.setStrokeColor(PANEL_BORDER); c.setLineWidth(0.5)
+        c.roundRect(0, 0, self.width, self.height, 6, stroke=1, fill=1)
+        cx, cy, radius = 82, 80, 49
+        c.setFillColor(TRACK); c.circle(cx, cy, radius, stroke=0, fill=1)
+        if self.total:
+            start = 90
+            for (name, value), color in zip(self.counts.items(), STATUS_COLORS):
+                angle = 360 * value / self.total
+                if angle:
+                    c.setFillColor(color)
+                    c.wedge(cx-radius, cy-radius, cx+radius, cy+radius, start, angle, stroke=0, fill=1)
+                    start += angle
+        c.setFillColor(PANEL); c.circle(cx, cy, 34, stroke=0, fill=1)
+        c.setFillColor(INK); c.setFont('Times-Roman', 20); c.drawCentredString(cx, cy-1, str(self.total))
+        c.setFillColor(MUTED); c.setFont('Helvetica', 7); c.drawCentredString(cx, cy-14, 'DEVICES')
+        x, right = 158, self.width-18
+        for i, ((name, value), color) in enumerate(zip(self.counts.items(), STATUS_COLORS)):
+            y = self.height - 22 - i*18
+            c.setFillColor(color); c.circle(x, y+2, 3, stroke=0, fill=1)
+            c.setFillColor(INK); c.setFont('Helvetica', 8); c.drawString(x+10, y, name)
+            c.setFont('Helvetica-Bold', 8); c.drawRightString(right, y, str(value))
+
+
+class ConnectivityChart(Flowable):
+    """Two separate snapshot counts, not a continuous connectivity time series."""
+    def __init__(self, before, after, total, width):
+        super().__init__()
+        self.before, self.after, self.total, self.width = before, after, total, width
+        self.height = 88
+
+    def draw(self):
+        c = self.canv
+        c.setFillColor(PANEL); c.setStrokeColor(PANEL_BORDER); c.setLineWidth(0.5)
+        c.roundRect(0, 0, self.width, self.height, 6, stroke=1, fill=1)
+        left, right = 120, self.width-73
+        span = right-left
+        for label_text, value, y, color in (('BEFORE', self.before, 57, GREEN), ('AT SNAPSHOT', self.after, 28, BLUE)):
+            c.setFillColor(MUTED); c.setFont('Helvetica-Bold', 7); c.drawString(14, y-2, label_text)
+            c.setStrokeColor(TRACK); c.setLineWidth(5); c.setLineCap(1); c.line(left, y, right, y)
+            if self.total and value:
+                c.setStrokeColor(color); c.line(left, y, left + span*value/self.total, y)
+            c.setFillColor(INK); c.setFont('Helvetica-Bold', 9); c.drawRightString(self.width-15, y-3, f'{value} / {self.total}')
 
 
 def render(report):
@@ -104,6 +164,7 @@ def render(report):
         return Paragraph(escape(str(value if value is not None else '')).replace('\n', '<br/>'), styles[style])
     devices = report['devices']; total = len(devices)
     counts = {state: sum(d['status'] == state for d in devices) for state in ('Applied', 'Failed', 'Cancelled', 'Queued', 'Offered', 'Received')}
+    counts['Other'] = total - sum(counts.values())
     before = sum(d['before']['presence'] == 'Online' for d in devices)
     after = sum(d['after']['presence'] == 'Online' for d in devices)
     story = [Cover(report, doc.width, doc.height-14), PageBreak(),
@@ -111,16 +172,18 @@ def render(report):
              p(f"Batch {report['batch']}  |  Target {report['target']}", 'body'),
              p(f"Queued {timestamp(report['created'])}  |  Snapshot {timestamp(report['finished'])} ({report['reason']})", 'muted'),
              p(f"Deadline {timestamp(report['deadline'])}", 'muted'), Spacer(1, 5*mm),
-             p('Rollout at a glance', 'heading'),
-             p(f"{total} devices  /  {counts['Applied']} applied  /  {counts['Failed']} failed", 'body'),
-             Comparison([('Applied', counts['Applied'], GREEN), ('Failed', counts['Failed'], RED),
-                         ('Cancelled', counts['Cancelled'], MUTED), ('Queued', counts['Queued'], AMBER),
-                         ('Offered', counts['Offered'], BLUE), ('Received', counts['Received'], BLUE)], total, doc.width),
-             p('Pending states at the deadline are not classified as failures.', 'muted'), Spacer(1, 4*mm),
-             p('Verified connectivity', 'heading'),
-             Comparison([('Before', before, GREEN), ('At snapshot', after, BLUE)], total, doc.width),
-             p('Online means an authenticated check-in in the preceding 12 minutes, not a connectivity guarantee.', 'muted'),
-             Spacer(1, 3*mm), p('Device details', 'heading')]
+             Metrics(total, counts['Applied'], counts['Failed'], doc.width), Spacer(1, 4*mm),
+             p('01  /  Rollout status', 'heading'),
+             p('Distribution of device states at the report snapshot.', 'muted'),
+             StatusChart(counts, total, doc.width),
+             p('Queued, Offered and Received are pending; they are not classified as failures.', 'muted'),
+             Spacer(1, 3*mm), p('02  /  Verified connectivity', 'heading'),
+             p('Two snapshots, before rollout and at report time.', 'muted'),
+             ConnectivityChart(before, after, total, doc.width),
+             p('Online means an authenticated check-in in the preceding 12 minutes; it is not a connectivity guarantee.', 'muted'),
+             PageBreak(), p('ASTRA  /  FLEET INTELLIGENCE   /   02', 'eyebrow'),
+             p('Device details', 'title'),
+             p('Reported status, check-ins, sensor snapshots and recorded errors.', 'muted')]
     for d in devices:
         story.extend([p(str(d['device']), 'device'),
                       p(f"Farm: {d['farm']}  |  Account: {d['owner']}  |  District: {d['district']}", 'muted'),
