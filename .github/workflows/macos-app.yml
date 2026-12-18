@@ -1,0 +1,40 @@
+name: Build ASTRA macOS app
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: macos-14
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: macos-app/package-lock.json
+      - name: Install dependencies
+        working-directory: macos-app
+        run: npm ci --no-audit --no-fund
+      - name: Test
+        working-directory: macos-app
+        run: npm test
+      - name: Build unsigned app and disk image
+        working-directory: macos-app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac -- --${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ASTRA-macOS-${{ matrix.arch }}-unsigned
+          path: |
+            macos-app/dist/*.dmg
+            macos-app/dist/*.zip
+          if-no-files-found: error
+          retention-days: 14

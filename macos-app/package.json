@@ -1,0 +1,36 @@
+{
+  "name": "astra-mac",
+  "productName": "ASTRA",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ASTRA for macOS — the live Core and administration interface",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist:mac": "electron-builder --mac dmg zip",
+    "dist:mac:arm64": "electron-builder --mac dmg zip --arm64",
+    "dist:mac:x64": "electron-builder --mac dmg zip --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.soilsense.astra.desktop",
+    "productName": "ASTRA",
+    "directories": { "output": "dist" },
+    "files": [ "main.js", "url-policy.js", "offline.html", "package.json" ],
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.icns",
+      "target": ["dmg", "zip"],
+      "identity": null,
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "ASTRA uses Bluetooth to connect to your field sensor when you choose to pair it.",
+        "NSBluetoothPeripheralUsageDescription": "ASTRA uses Bluetooth to connect to your field sensor when you choose to pair it."
+      }
+    }
+  }
+}

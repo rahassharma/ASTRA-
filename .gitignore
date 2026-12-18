@@ -53,3 +53,7 @@ astra-firebase-service-account.json
 03_Core_OS_App/.firebase/
 firebase-service-account.json
 firebase-debug*.log
+
+# macOS desktop app dependencies and release artifacts
+macos-app/node_modules/
+macos-app/dist/
