@@ -1,4 +1,4 @@
-"""Build a warm brown and gold PDF from a frozen rollout snapshot."""
+"""Build a modern blue gradient PDF from a frozen rollout snapshot."""
 from datetime import datetime, timezone
 from html import escape
 from io import BytesIO
@@ -9,14 +9,14 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Flowable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-INK = colors.HexColor('#F7EBD8')
-MUTED = colors.HexColor('#D9C6B4')
-TRACK = colors.HexColor('#715745')
-GOLD = colors.HexColor('#E4C57E')
-GREEN = colors.HexColor('#C5D5B2')
-AMBER = colors.HexColor('#D7AE70')
-RED = colors.HexColor('#E4A49A')
-BLUE = colors.HexColor('#B6C7D1')
+INK = colors.HexColor('#F4FAFF')
+MUTED = colors.HexColor('#C2D4E2')
+TRACK = colors.HexColor('#38566B')
+GOLD = colors.HexColor('#A6E4F1')
+GREEN = colors.HexColor('#74DFC6')
+AMBER = colors.HexColor('#F2C47C')
+RED = colors.HexColor('#F49C9B')
+BLUE = colors.HexColor('#82C9F1')
 
 
 def timestamp(value):
@@ -70,39 +70,36 @@ class Cover(Flowable):
     def draw(self):
         c = self.canv
         w, h = self.width, self.height
-        center_x, center_y = w / 2, h * 0.57
         c.saveState()
-        # Nested, fine elliptical contours frame a quiet central title.
-        c.setLineWidth(0.35)
-        c.setStrokeColor(colors.HexColor('#947A55'))
-        for i in range(28):
-            rx, ry = 105 + i * 3.4, 125 + i * 3.1
-            c.ellipse(center_x-rx, center_y-ry, center_x+rx, center_y+ry, stroke=1, fill=0)
-        # A dark centre keeps the gold lettering legible over the contours.
-        c.setFillColor(colors.HexColor('#443126'))
-        c.ellipse(center_x-103, center_y-122, center_x+103, center_y+122, stroke=0, fill=1)
-        c.setStrokeColor(colors.HexColor('#B39561')); c.setLineWidth(0.5)
-        c.ellipse(center_x-103, center_y-122, center_x+103, center_y+122, stroke=1, fill=0)
+        # Editorial, left-aligned typography inspired by a modern presentation cover.
         c.setFillColor(GOLD); c.setFont('Helvetica-Bold', 8)
-        c.drawCentredString(center_x, h-25, 'A S T R A   /   F L E E T   I N T E L L I G E N C E')
-        c.setFont('Helvetica', 8)
-        c.drawCentredString(center_x, center_y+59, 'T H E   F L E E T   R E P O R T')
-        c.setFont('Times-Roman', 39)
-        c.drawCentredString(center_x, center_y+12, 'OTA')
-        c.setFont('Times-Roman', 25)
-        c.drawCentredString(center_x, center_y-19, 'ROLLOUT')
-        c.setStrokeColor(GOLD); c.line(center_x-32, center_y-39, center_x+32, center_y-39)
+        c.drawString(0, h-20, 'ASTRA  /  FLEET INTELLIGENCE')
+        c.setStrokeColor(colors.HexColor('#7DB4C7')); c.setLineWidth(0.5)
+        c.line(0, h-34, w, h-34)
+        c.setFillColor(MUTED); c.setFont('Helvetica-Bold', 9)
+        c.drawString(0, h*0.70, 'UPDATE  /  FLEET REPORT')
+        c.setFillColor(INK); c.setFont('Helvetica-Bold', 56)
+        c.drawString(0, h*0.70-64, 'OTA')
+        c.drawString(0, h*0.70-126, 'ROLLOUT')
+        c.setFillColor(MUTED); c.setFont('Helvetica', 13)
+        c.drawString(2, h*0.70-158, 'A snapshot of your connected fleet')
+        # A dark information strip separates metadata from the atmospheric backdrop.
+        c.setFillColor(PANEL); c.setStrokeColor(PANEL_BORDER); c.setLineWidth(0.5)
+        c.roundRect(0, h*0.14, w, 62, 8, stroke=1, fill=1)
+        c.setFillColor(GOLD); c.setFont('Helvetica-Bold', 7)
+        c.drawString(14, h*0.14+41, 'TARGET RELEASE')
+        c.drawString(w*0.40, h*0.14+41, 'REPORT SNAPSHOT')
         c.setFillColor(INK); c.setFont('Helvetica', 9)
-        c.drawCentredString(center_x, center_y-62, 'TARGET  ' + label(self.report['target'], 20))
+        c.drawString(14, h*0.14+22, label(self.report['target'], 20))
+        c.drawString(w*0.40, h*0.14+22, timestamp(self.report['finished']))
         c.setFillColor(MUTED); c.setFont('Helvetica', 8)
-        c.drawCentredString(center_x, h*0.17, 'BATCH  ' + label(self.report['batch'], 55))
-        c.drawCentredString(center_x, h*0.17-17, 'SNAPSHOT  ' + timestamp(self.report['finished']))
+        c.drawString(0, h*0.14-23, 'BATCH  ' + label(self.report['batch'], 55))
         c.restoreState()
 
 
-PANEL = colors.HexColor('#352720')
-PANEL_BORDER = colors.HexColor('#6A5140')
-STATUS_COLORS = (GREEN, RED, MUTED, AMBER, BLUE, colors.HexColor('#D5B9A3'), colors.HexColor('#A69282'))
+PANEL = colors.HexColor('#102C43')
+PANEL_BORDER = colors.HexColor('#43667B')
+STATUS_COLORS = (GREEN, RED, MUTED, AMBER, BLUE, colors.HexColor('#C0B7EF'), colors.HexColor('#91A7B6'))
 
 
 class Metrics(Flowable):
@@ -124,7 +121,7 @@ class Metrics(Flowable):
             c.setFillColor(PANEL); c.setStrokeColor(PANEL_BORDER); c.setLineWidth(0.5)
             c.roundRect(x, 0, block, self.height, 5, stroke=1, fill=1)
             c.setFillColor(GOLD); c.setFont('Helvetica-Bold', 7); c.drawString(x+12, 53, heading)
-            c.setFillColor(INK); c.setFont('Times-Roman', 23); c.drawString(x+12, 27, str(value))
+            c.setFillColor(INK); c.setFont('Helvetica-Bold', 22); c.drawString(x+12, 27, str(value))
             c.setFillColor(MUTED); c.setFont('Helvetica', 7); c.drawString(x+12, 12, sub)
 
 
@@ -150,7 +147,7 @@ class StatusChart(Flowable):
                     c.wedge(cx-radius, cy-radius, cx+radius, cy+radius, start, angle, stroke=0, fill=1)
                     start += angle
         c.setFillColor(PANEL); c.circle(cx, cy, 34, stroke=0, fill=1)
-        c.setFillColor(INK); c.setFont('Times-Roman', 20); c.drawCentredString(cx, cy-1, str(self.total))
+        c.setFillColor(INK); c.setFont('Helvetica-Bold', 19); c.drawCentredString(cx, cy-1, str(self.total))
         c.setFillColor(MUTED); c.setFont('Helvetica', 7); c.drawCentredString(cx, cy-14, 'DEVICES')
         x, right = 158, self.width-18
         for i, ((name, value), color) in enumerate(zip(self.counts.items(), STATUS_COLORS)):
@@ -187,8 +184,8 @@ def render(report):
                             topMargin=19*mm, bottomMargin=20*mm, title='ASTRA OTA rollout report')
     styles = {
         'eyebrow': ParagraphStyle('eyebrow', fontName='Helvetica-Bold', fontSize=8, leading=12, textColor=GOLD, spaceAfter=9),
-        'title': ParagraphStyle('title', fontName='Times-Roman', fontSize=31, leading=36, textColor=GOLD, spaceAfter=10),
-        'heading': ParagraphStyle('heading', fontName='Times-Roman', fontSize=16, leading=20, textColor=GOLD, spaceBefore=10, spaceAfter=6),
+        'title': ParagraphStyle('title', fontName='Helvetica-Bold', fontSize=30, leading=36, textColor=INK, spaceAfter=10),
+        'heading': ParagraphStyle('heading', fontName='Helvetica-Bold', fontSize=15, leading=20, textColor=INK, spaceBefore=10, spaceAfter=6),
         'body': ParagraphStyle('body', fontName='Helvetica', fontSize=9, leading=14, textColor=INK, spaceAfter=5, wordWrap='CJK'),
         'muted': ParagraphStyle('muted', fontName='Helvetica', fontSize=8, leading=12, textColor=MUTED, spaceAfter=5, wordWrap='CJK'),
         'device': ParagraphStyle('device', fontName='Helvetica-Bold', fontSize=11, leading=15, textColor=INK, spaceBefore=8, spaceAfter=4, wordWrap='CJK'),
@@ -240,7 +237,7 @@ def render(report):
         table_rows.append([p('No devices in batch', 'cell'), p('Not reported', 'cell'), p('Not reported', 'cell')])
     timing_table = Table(table_rows, colWidths=[doc.width*.34, doc.width*.33, doc.width*.33], repeatRows=1, hAlign='LEFT')
     timing_table.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), PANEL),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [PANEL, colors.HexColor('#3D2D25')]),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [PANEL, colors.HexColor('#173850')]),
         ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('TOPPADDING', (0, 0), (-1, -1), 8),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 8), ('LEFTPADDING', (0, 0), (-1, -1), 9),
         ('LINEBELOW', (0, 0), (-1, 0), 0.5, PANEL_BORDER)]))
@@ -266,25 +263,33 @@ def render(report):
         rule.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), TRACK), ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0)]))
         story.extend([Spacer(1, 2*mm), rule, Spacer(1, 2*mm)])
     def decorate(canvas, doc):
-        # Warm vertical gradient and fine gold waves, drawn below the report content.
+        # Vector gradient with translucent, soft blue/teal glows; no raster assets.
         canvas.saveState()
         width, height = A4
-        bottom = (0.105, 0.073, 0.063)
-        top = (0.30, 0.225, 0.19)
+        bottom = (0.018, 0.055, 0.095)
+        top = (0.07, 0.16, 0.24)
         bands = 100
         for i in range(bands):
             f = i / (bands - 1)
             canvas.setFillColor(colors.Color(*(bottom[j] + (top[j] - bottom[j]) * f for j in range(3))))
             canvas.rect(0, height*i/bands, width, height/bands + 1, stroke=0, fill=1)
-        # Decorative lines stay near the page edge so labels and chart values remain clear.
-        canvas.setStrokeColor(colors.HexColor('#8C7357'))
-        canvas.setLineWidth(0.35)
-        for i in range(25):
-            path = canvas.beginPath()
-            path.moveTo(width-6-i*2.5, height)
-            path.curveTo(width-25-i*3, height-34, width-42-i*3, height-45, width-5, height-92-i*2)
-            canvas.drawPath(path, stroke=1, fill=0)
-        canvas.setStrokeColor(colors.HexColor('#A78B63'))
+        if doc.page == 1:
+            # Overlapping low-opacity ellipses create a gradual atmospheric bloom.
+            for i in range(55, 0, -1):
+                f = i / 55
+                canvas.setFillColor(colors.Color(0.12, 0.48, 0.67, alpha=0.008 + (1-f)*0.012))
+                canvas.ellipse(width*.31-width*.47*f, height*.64-height*.22*f,
+                               width*.31+width*.47*f, height*.64+height*.22*f, stroke=0, fill=1)
+                canvas.setFillColor(colors.Color(0.36, 0.75, 0.76, alpha=0.006 + (1-f)*0.008))
+                canvas.ellipse(width*.88-width*.32*f, height*.81-height*.18*f,
+                               width*.88+width*.32*f, height*.81+height*.18*f, stroke=0, fill=1)
+        else:
+            for i in range(35, 0, -1):
+                f = i / 35
+                canvas.setFillColor(colors.Color(0.10, 0.38, 0.53, alpha=0.006))
+                canvas.ellipse(width*.92-width*.40*f, height*.94-height*.20*f,
+                               width*.92+width*.40*f, height*.94+height*.20*f, stroke=0, fill=1)
+        canvas.setStrokeColor(colors.HexColor('#527485'))
         canvas.setLineWidth(0.45)
         canvas.line(21*mm, 16*mm, width-21*mm, 16*mm)
         canvas.setFillColor(MUTED); canvas.setFont('Helvetica', 8)
