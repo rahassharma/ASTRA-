@@ -242,13 +242,14 @@ def ota_diagnostic(db, job, code, source, native=None):
 
 
 def expire_unconfirmed_offers(db, now):
-    # Never reissue an offer. Expired or lost grants cannot establish whether
-    # a request reached Core, so report an unconfirmed outcome, not a diagnosis.
+    # Keep an unredeemed authorization available for later authenticated polls.
+    # An expired grant alone cannot prove whether an earlier response was lost.
+    # Bound the overall offer window to one day; a downloaded job is Received.
     rows = db.execute(
         """SELECT j.* FROM jobs j WHERE j.kind='OTA' AND j.status='Offered'
            AND j.updated<=? AND NOT EXISTS
              (SELECT 1 FROM grants g WHERE g.job=j.id AND g.expires>?)""",
-        (now - 90, now),
+        (now - 86400, now),
     ).fetchall()
     for job in rows:
         db.execute("DELETE FROM grants WHERE job=?", (job["id"],))
@@ -1305,9 +1306,8 @@ class Fleet:
                 if not isinstance(code, str) or code not in BOARD_OTA_ERRORS:
                     code = "OTA_DEVICE_FAILED"
                 ota_diagnostic(db, job, code, "Device", p.get("ota_native"))
-        elif status == "Offered":
-            # One offer per authorized job, even across device reboots. A lost
-            # response is an uncertain outcome, not permission to resend.
+        elif status == "Offered" and p.get("ack") == job["id"]:
+            # The board has seen this offer and may be starting its download.
             return {}
         elif status == "Received":
             if now - job["updated"] < 1800:
@@ -1356,7 +1356,10 @@ class Fleet:
         if status != "Offered":
             return {}
         ticket = secrets.token_hex(32)
-        db.execute("DELETE FROM grants WHERE expires<? OR job=?", (now - 3600, job["id"]))
+        # A previously issued response may still be in flight. Keep every
+        # unexpired ticket valid until the first download atomically claims the
+        # job; that transition removes all tickets and prevents a second claim.
+        db.execute("DELETE FROM grants WHERE expires<=?", (now,))
         db.execute(
             "INSERT INTO grants VALUES(?,?,?)",
             (hashlib.sha256(ticket.encode()).hexdigest(), job["id"], now + 90),
@@ -1391,7 +1394,7 @@ class Fleet:
             failure = None
             if row["expires"] <= now:
                 failure = "OTA_TICKET_EXPIRED"
-                db.execute("DELETE FROM grants WHERE job=?", (row["id"],))
+                db.execute("DELETE FROM grants WHERE hash=?", (hashlib.sha256(ticket.encode()).hexdigest(),))
             elif not release_registry_allows(db,row["device"],row["target"],row["digest"]):
                 failure = "OTA_STAGING_UNCONFIRMED"
                 db.execute("DELETE FROM grants WHERE job=?",(row["id"],))

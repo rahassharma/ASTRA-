@@ -27,8 +27,10 @@ class LegacyVersionTests(test_live.LiveTests):
         self.post("admin/fleet", dict(action="update", kind="OTA", devices=[device_id], target="3.0.1", confirm="INSTALL"), self.admin)
         offer = self.post("fleet/check-in", report, headers)
         self.assertEqual(offer["target"], "3.0.1")
-        self.assertEqual(self.post("fleet/check-in", report, headers), {})
+        retry = self.post("fleet/check-in", report, headers)
+        self.assertEqual(retry["id"], offer["id"])
         self.assertEqual(self.download(offer["ticket"], 200, short=True), image)
+        self.download(retry["ticket"], 404, short=True)
         self.post("fleet/check-in", dict(report, firmware="3.0.1"), headers)
         self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Applied")
 

@@ -85,12 +85,44 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(next(body for status, body in results if status == 200), self.image.read_bytes())
         self.assertEqual(self.fleet.snapshot()['jobs'][0]['status'], 'Received')
 
-    def test_existing_database_restart_does_not_reoffer(self):
+    def test_parallel_distinct_reoffered_tickets_claim_only_one_download(self):
+        first = self.offer()
+        second = self.post("fleet/check-in", self.check, self.device)["ticket"]
+        self.assertNotEqual(first, second)
+        barrier = threading.Barrier(2)
+        results, errors = [], []
+        def request(ticket):
+            try:
+                conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+                barrier.wait(timeout=5)
+                conn.request('GET', '/r/' + ticket)
+                response = conn.getresponse()
+                results.append((response.status, response.read()))
+                conn.close()
+            except Exception as exc:
+                errors.append(exc)
+        threads = [threading.Thread(target=request, args=(ticket,)) for ticket in (first, second)]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join(20)
+        self.assertFalse(errors, errors)
+        self.assertEqual(sorted(status for status, _ in results), [200, 404])
+        self.assertEqual(self.fleet.snapshot()['jobs'][0]['status'], 'Received')
+
+    def test_expired_old_ticket_does_not_revoke_new_offer(self):
+        old = self.offer()
+        new = self.post("fleet/check-in", self.check, self.device)["ticket"]
+        with self.fleet.connect() as db:
+            db.execute("UPDATE grants SET expires=0 WHERE hash=?", (hashlib.sha256(old.encode()).hexdigest(),))
+        self.download(old, 404)
+        self.assertEqual(self.download(new, 200), self.image.read_bytes())
+        self.assertEqual(self.fleet.snapshot()["jobs"][0]["status"], "Received")
+
+    def test_existing_database_restart_reoffers_only_before_download(self):
         ticket = self.offer()
         old_job = self.fleet.snapshot()['jobs'][0]['id']
         restarted = Fleet(Path(self.root) / 'fleet.db')
         with patch.object(api, 'FLEET', restarted):
-            self.assertEqual(self.post('fleet/check-in', self.check, self.device), {})
+            self.assertEqual(self.post('fleet/check-in', self.check, self.device)['id'], old_job)
             self.assertEqual(self.download(ticket, 200), self.image.read_bytes())
             self.assertEqual(self.post('fleet/check-in', self.check, self.device), {})
             self.assertEqual(restarted.snapshot()['jobs'][0]['id'], old_job)
@@ -489,7 +521,7 @@ class LiveTests(unittest.TestCase):
     def test_failed_partial_transfer(self):
         ticket = self.offer()
         self.check["ota_modem"] = "0.5.2"
-        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        self.assertEqual(self.post("fleet/check-in", self.check, self.device)["kind"], "OTA")
         self.download(ticket, 200)
         job = self.fail_ota(
             ota_error="OTA_DOWNLOAD_TIMEOUT",
@@ -505,7 +537,7 @@ class LiveTests(unittest.TestCase):
                 job["ota_bytes"],
                 job["ota_ms"],
             ),
-            (None, "OTA_DOWNLOAD_TIMEOUT", "progress", 10, 30500),
+            ("0.5.2", "OTA_DOWNLOAD_TIMEOUT", "progress", 10, 30500),
         )
         self.assertEqual(self.fleet.snapshot()["devices"][0]["vitals"]["ota_modem"], "0.5.2")
 
@@ -528,17 +560,19 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(job["ota_error"], "OTA_DEVICE_FAILED")
         self.assertNotIn(ticket, json.dumps(self.fleet.snapshot()))
 
-    def test_offer_is_once_then_expires_without_device_and_manual_retry(self):
+    def test_offer_retries_then_expires_without_device_and_manual_retry(self):
         ticket = self.offer()
         first = self.fleet.snapshot()["jobs"][0]
-        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
-        self.assertEqual(self.post("fleet/check-in", self.check, self.device), {})
+        retry = self.post("fleet/check-in", self.check, self.device)
+        self.assertEqual(retry["id"], first["id"])
+        self.assertNotEqual(retry["ticket"], ticket)
+        self.assertEqual(self.post("fleet/check-in", dict(self.check, ack=first["id"]), self.device), {})
         with self.fleet.connect() as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM grants WHERE job=?", (first["id"],)).fetchone()[0],
-                1,
+                2,
             )
-            db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (first["id"],))
+            db.execute("UPDATE jobs SET updated=updated-86401 WHERE id=?", (first["id"],))
             db.execute("UPDATE grants SET expires=0 WHERE job=?", (first["id"],))
         failed = self.fleet.snapshot()["jobs"][0]
         self.assertEqual((failed["status"], failed["ota_error"]), ("Failed", "OTA_OFFER_UNCONFIRMED"))
@@ -573,7 +607,7 @@ class LiveTests(unittest.TestCase):
         self.offer()
         job = self.fleet.snapshot()["jobs"][0]
         with self.fleet.connect() as db:
-            db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (job["id"],))
+            db.execute("UPDATE jobs SET updated=updated-86401 WHERE id=?", (job["id"],))
             db.execute("UPDATE grants SET expires=0 WHERE job=?", (job["id"],))
         self.assertEqual(self.fleet.snapshot()["jobs"][0]["ota_error"], "OTA_OFFER_UNCONFIRMED")
         self.post(

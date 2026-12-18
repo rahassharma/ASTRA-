@@ -28,6 +28,14 @@ class V4ContractTests(unittest.TestCase):
             for name in expected:
                 self.assertEqual(archive.read('astra_node_uno_r4_v4/'+name),(V4/name).read_bytes())
 
+    def test_sync_retries_independently_and_reports_readiness(self):
+        source = (V4/'astra_node_uno_r4_v4.ino').read_text()
+        self.assertIn('uint32_t(millis() - credentialSyncLastAttempt) >= 30000UL', source)
+        self.assertIn('credentialSyncAttempted=false;', source)
+        self.assertIn('retryFleetAt = millis() - 60000UL;', source)
+        self.assertIn('const bool responseReceived = statusLine.indexOf(" 200 ") >= 0;', source)
+        self.assertNotIn('if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();', source)
+
     def test_v4_is_a_distinct_uploaded_sketch(self):
         sketch='astra_node_uno_r4_v4.ino'
         self.assertNotEqual(hashlib.sha256((V4/sketch).read_bytes()).digest(),

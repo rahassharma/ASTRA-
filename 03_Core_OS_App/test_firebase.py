@@ -229,9 +229,13 @@ class FirebaseTests(unittest.TestCase):
                 self.fleet.poll_ota("wrong", report)
             self.assertEqual(self.fleet.poll_ota(self.token, dict(report, relay=True)), {})
             offer = self.fleet.poll_ota(self.token, report)
-            # A restart or repeated Firebase poll must not issue another ticket.
-            self.assertEqual(self.fleet.poll_ota(self.token, report), {})
+            # A lost response can be retried without invalidating an in-flight ticket.
+            again = self.fleet.poll_ota(self.token, report)
+            self.assertEqual(again["id"], offer["id"])
+            self.assertNotEqual(again["ticket"], offer["ticket"])
             self.assertEqual(self.fleet.download(offer["ticket"]), b"fixture")
+            with self.assertRaises(PermissionError):
+                self.fleet.download(again["ticket"])
             self.fleet.poll_ota(
                 self.token,
                 dict(
@@ -269,9 +273,10 @@ class FirebaseTests(unittest.TestCase):
                 )
             )
             offer = self.fleet.poll_ota(self.token, report)
-            self.assertEqual(self.fleet.poll_ota(self.token, report), {})
+            again = self.fleet.poll_ota(self.token, report)
+            self.assertEqual(again["id"], offer["id"])
             with self.fleet.connect() as db:
-                db.execute("UPDATE jobs SET updated=updated-91 WHERE id=?", (offer["id"],))
+                db.execute("UPDATE jobs SET updated=updated-86401 WHERE id=?", (offer["id"],))
                 db.execute("UPDATE grants SET expires=0 WHERE job=?", (offer["id"],))
             failed = self.fleet.snapshot()["jobs"][0]
             self.assertEqual(

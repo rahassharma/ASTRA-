@@ -34,6 +34,15 @@ example token/CA are placeholders. Set `ASTRA_FIREBASE_PING_HOST` only for a
 board enrolled for that Firebase channel; Core is the default. Never commit or
 share the populated header or compiled BIN: they contain private credentials.
 
+## Wi-Fi sync and OTA readiness
+
+After joining Wi-Fi, the board retries credential synchronization every 30 seconds
+while idle. A successful acknowledgement schedules a fresh fleet check-in, rather
+than waiting for the next five-minute snapshot. The sync status line contains no
+Wi-Fi password or device token. A server-side stored revision can still conflict
+with the board's current revision; check the reported HTTP status and server logs.
+Existing installed firmware does not gain these changes until separately updated.
+
 ## What testing does and does not establish
 
 CI compiles the V4 sketch for UNO R4 WiFi using synthetic credentials and tests

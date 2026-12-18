@@ -731,8 +731,13 @@ static_assert(sizeof(ASTRA_DEVICE_TOKEN) == 44, "Use the original 43-character e
 // Without provisioning this sends initial compiled settings. With provisioning,
 // it retries the persisted revision until acknowledged. Never log secrets.
 bool initialCredentialsSynced = false;
+// Sync has its own retry clock; a successful sensor report must not clear it.
+uint32_t credentialSyncLastAttempt = 0;
+bool credentialSyncAttempted = false;
 void syncInitialCredentials() {
   if (initialCredentialsSynced || !wifiLoggingReady) return;
+  credentialSyncAttempted = true;
+  credentialSyncLastAttempt = millis();
   StaticJsonDocument<256> request;
   request["device"] = ASTRA_DEVICE_ID;
 #ifdef ASTRA_HAS_WIFI_PROVISIONING
@@ -747,7 +752,11 @@ void syncInitialCredentials() {
   if (serializeJson(request, body) == 0) return;
   WiFiSSLClient client;
   client.setTimeout(500);
-  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) { body = ""; return; }
+  if (!client.connect(BACKEND_HOST, BACKEND_PORT)) {
+    body = "";
+    Serial.println("[FLEET] Wi-Fi sync connection failed; retrying when idle.");
+    return;
+  }
   client.println("POST /api/fleet/credentials HTTP/1.0");
   client.print("Host: "); client.println(BACKEND_HOST);
   client.println("Content-Type: application/json");
@@ -759,6 +768,7 @@ void syncInitialCredentials() {
   while (client.connected() && !client.available() && millis()-start < 5000) delay(10);
   String line = client.available() ? client.readStringUntil('\n') : "";
   const bool ok = line.indexOf(" 200 ") >= 0;
+  const String syncStatus = line;
   // HTTP headers and a small bounded JSON acknowledgment; no response bytes are logged.
   bool headersDone = false;
   while ((client.connected() || client.available()) && millis()-start < 5000) {
@@ -777,9 +787,16 @@ void syncInitialCredentials() {
   StaticJsonDocument<128> ack;
   if (ok && !deserializeJson(ack, reply) && ack["revision"].is<unsigned long>() && ack["revision"].as<unsigned long>() == activeRevision) {
     initialCredentialsSynced = true;
-    Serial.println("[FLEET] Initial Wi-Fi settings synced.");
+    Serial.println("[FLEET] Initial Wi-Fi settings synced; reporting OTA readiness.");
+    // Publish the changed capability without waiting for the five-minute sample.
+    retryFleet = true;
+    retryFleetAt = millis() - 60000UL;
   } else {
-    Serial.println("[FLEET] Wi-Fi settings not acknowledged; will retry when idle.");
+    Serial.print("[FLEET] Wi-Fi sync not acknowledged; HTTP ");
+    if (ok) Serial.println("200, invalid revision acknowledgement");
+    else if (syncStatus.startsWith("HTTP/")) Serial.println(syncStatus);
+    else Serial.println("no response");
+    Serial.println("[FLEET] Wi-Fi sync will retry when idle.");
   }
 }
 #endif
@@ -1148,7 +1165,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   Serial.print("[WIFI] Snapshot response -> ");
 #endif
   Serial.println(statusLine);
-  const bool responseReceived = statusLine.startsWith("HTTP/");
+  const bool responseReceived = statusLine.indexOf(" 200 ") >= 0;
 #ifdef ASTRA_FLEET_NODE
   if (statusLine.indexOf(" 403 ") >= 0) Serial.println("[FLEET] Rejected. Compare this sketch's header using Admin > Devices > Check setup.");
   if (statusLine.indexOf(" 400 ") >= 0) Serial.println("[FLEET] Check-in data rejected. Check report format and sensor ranges.");
@@ -1646,6 +1663,7 @@ void loop() {
     wifiChangePending=true;
 #if defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
     initialCredentialsSynced=false;
+    credentialSyncAttempted=false;
 #endif
   }
   if (wifiChangePending && !phoneConnected && !relayState) {
@@ -1814,11 +1832,6 @@ void loop() {
         return; // reserve the modem while downloading; retry archive when idle
       }
 #endif
-#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
-      // Keep OTA grants and time-sensitive relay/BLE operation ahead of this
-      // separate credential request. A failed sync does not report a ping failure.
-      if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();
-#endif
       if (!retrying || retryArchive) {
         reachedArchive = pushReadingToFirebase(reading, phoneConnected, archiveStarted);
       }
@@ -1850,6 +1863,18 @@ void loop() {
       Serial.println("}");
     }
   }
+
+#if defined(ASTRA_FLEET_NODE) && defined(ASTRA_ENABLE_CREDENTIAL_SYNC) && ASTRA_ENABLE_CREDENTIAL_SYNC
+  // Keep trying even if a check-in failed or its response was an HTTP error.
+  // Do not interrupt an OTA transfer, BLE session or active relay.
+  if (!initialCredentialsSynced && wifiLoggingReady && !relayState && !phoneConnected
+#if defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
+      && !otaActive && !pendingTicket.length()
+#endif
+      && (!credentialSyncAttempted || uint32_t(millis() - credentialSyncLastAttempt) >= 30000UL)) {
+    syncInitialCredentials();
+  }
+#endif
 
   // ======== SERIAL COMMANDS ========
   if (Serial.available()) {
