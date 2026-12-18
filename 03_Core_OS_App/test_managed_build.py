@@ -164,7 +164,7 @@ class ManagedBuildTests(unittest.TestCase):
         job=self.start();status=self.status(job)
         self.fx.fleet.admin({'action':'build_stage','job':job,'signature':self.signature(status['digest'])})
         self.update_wifi()
-        with self.assertRaisesRegex(ValueError,'changed'):
+        with self.assertRaisesRegex(ValueError,r'WIFI_CHANGED\|node\|2'):
             self.fx.fleet.admin({'action':'update','kind':'OTA','devices':['node'],'target':'3.0.5','digest':status['digest'],'confirm':'INSTALL'})
         self.assertEqual(self.fx.fleet.snapshot()['jobs'],[])
     def test_changed_settings_invalidate_outstanding_ticket(self):

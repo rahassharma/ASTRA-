@@ -284,11 +284,15 @@ bool bleInitialized = false;
 const bool RELAY_ACTIVE_LOW = ASTRA_RELAY_ACTIVE_LOW != 0;
 
 bool relayState = false;  // logical state: true = pump ON, false = pump OFF
-const unsigned long RELAY_MAX_ON_MS = 30UL * 60UL * 1000UL;  // hardware failsafe: auto-off
+const unsigned long RELAY_MAX_ON_MS = 30UL * 60UL * 1000UL;  // software runtime cutoff: auto-off
                                                                // after 30 min continuous run,
                                                                // in case the phone's BLE link
                                                                // is lost while the relay is ON
 unsigned long relayOnSince = 0;
+// Once the runtime limit trips, do not let autonomy or BLE immediately restart
+// the pump. The latch is RAM-only and clears on reboot; inspect the installation
+// and isolate the pump before restarting. This is not an independent watchdog.
+bool relayFailsafeTripped = false;
 
 // decisionReason == nullptr means "don't log this transition to Firebase" -- pass that
 // explicitly from the boot-time sync and from the phone-mirrored write (Core_UI.html logs
@@ -301,6 +305,11 @@ unsigned long relayOnSince = 0;
 // argument given for parameter 2... after a previous specification"), so every call site
 // below passes decisionReason explicitly, nullptr included.
 void setRelay(bool on, const char* decisionReason) {
+  if (on && relayFailsafeTripped) {
+    Serial.println("[RELAY] ON refused: runtime failsafe latched until restart");
+    if (bleInitialized) relayCharacteristic.writeValue(0);
+    return;
+  }
   relayState = on;
   bool pinLevel = RELAY_ACTIVE_LOW ? !on : on;
   digitalWrite(PIN_RELAY, pinLevel ? HIGH : LOW);
@@ -414,7 +423,7 @@ void saveCropProfileIfChanged(CropProfile incoming) {
 // relay doesn't chatter right at the threshold edge.
 void applyAutonomousIrrigation() {
   if (!profileValid) return; // no crop synced yet -- do nothing rather than guess
-  if (currentVWC <= activeProfile.moistureLow && !relayState) {
+  if (currentVWC <= activeProfile.moistureLow && !relayState && !relayFailsafeTripped) {
     Serial.println("[AUTO] Soil below crop's moisture threshold -- pump ON (offline autonomy)");
     setRelay(true, "Offline autonomy: soil moisture at/below crop's low threshold");
     // Mirrors straight to Firebase too (see pushSerialLogToFirebase() further down) --
@@ -1160,7 +1169,7 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
   // A managed node also receives its pending manifest on this connection.
   // Slow server-side checks can take longer than the previous five seconds.
   // Preserve relay command handling and the pump timeout during the longer wait.
-  const uint32_t FLEET_RESPONSE_TIMEOUT_MS = 30000UL;
+  const uint32_t FLEET_RESPONSE_TIMEOUT_MS = 60000UL;
   const uint32_t waitStart = millis();
   bool fleetWaitFailsafe = false;
   while (client.connected() && !client.available() && uint32_t(millis() - waitStart) < FLEET_RESPONSE_TIMEOUT_MS) {
@@ -1169,19 +1178,21 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
       bool wantOn = relayCharacteristic.value() != 0;
       if (wantOn != relayState) setRelay(wantOn, nullptr);
     }
-    if (relayState && relayOnSince != 0 && uint32_t(millis() - relayOnSince) >= RELAY_MAX_ON_MS) {
+    if (relayState && uint32_t(millis() - relayOnSince) >= RELAY_MAX_ON_MS) {
       Serial.println("[RELAY] WARN: max continuous runtime exceeded -- forcing OFF (failsafe)");
+      relayFailsafeTripped = true;
       setRelay(false, nullptr);  // don't start another TLS connection during this request
       fleetWaitFailsafe = true;
     }
     delay(10);
   }
+  const bool fleetWaitTimedOut = uint32_t(millis() - waitStart) >= FLEET_RESPONSE_TIMEOUT_MS;
   String statusLine = client.available() ? client.readStringUntil('\n') : "(no response)";
 #if defined(ASTRA_FLEET_NODE) && !defined(ASTRA_FIREBASE_PING_HOST)
   if (statusLine.indexOf(" 200 ") >= 0) readFleetOffer(client);
 #endif
   client.stop();
-  if (fleetWaitFailsafe) pushDecisionToFirebase(false, "Hardware failsafe: max continuous runtime exceeded");
+  if (fleetWaitFailsafe) pushDecisionToFirebase(false, "Software runtime failsafe: max continuous runtime exceeded");
 
 #ifdef ASTRA_FIREBASE_PING_HOST
   Serial.print("[FIREBASE] Fleet ping -> ");
@@ -1193,7 +1204,12 @@ bool pushReadingOverWiFi(const SoilReading &reading, bool phoneConnected, bool s
 #ifdef ASTRA_FLEET_NODE
   if (statusLine.indexOf(" 403 ") >= 0) Serial.println("[FLEET] Rejected. Compare this sketch's header using Admin > Devices > Check setup.");
   if (statusLine.indexOf(" 400 ") >= 0) Serial.println("[FLEET] Check-in data rejected. Check report format and sensor ranges.");
-  if (statusLine == "(no response)") Serial.println("[FLEET] No response within 30s. Check backend availability and logs; this does not prove token rejection.");
+  if (statusLine == "(no response)") {
+    if (fleetWaitTimedOut)
+      Serial.println("[FLEET] No response within 60s. Check backend availability and logs; this does not prove token rejection.");
+    else
+      Serial.println("[FLEET] Connection closed before a response. Check backend availability and logs; this does not prove token rejection.");
+  }
 #endif
 #if defined(ASTRA_FIREBASE_PING_HOST) && defined(ASTRA_ENABLE_OTA) && ASTRA_ENABLE_OTA
   // Separate command-only poll. A Core outage cannot lose the Firebase snapshot.
@@ -1732,14 +1748,15 @@ void loop() {
     }
   }
 
-  // ======== RELAY: hardware failsafe -- auto-off if left ON too long ========
+  // ======== RELAY: software runtime cutoff -- auto-off if left ON too long ========
   // Independent of whatever the phone intends: if the relay has been ON continuously
   // for longer than RELAY_MAX_ON_MS (e.g. because the farmer walked out of BLE range
   // and the phone never got to send the OFF command), cut it here regardless. Protects
   // against a flooded field from a lost connection.
-  if (relayState && relayOnSince != 0 && (currentMillis - relayOnSince >= RELAY_MAX_ON_MS)) {
+  if (relayState && uint32_t(currentMillis - relayOnSince) >= RELAY_MAX_ON_MS) {
     Serial.println("[RELAY] WARN: max continuous runtime exceeded -- forcing OFF (failsafe)");
-    setRelay(false, "Hardware failsafe: max continuous runtime exceeded");
+    relayFailsafeTripped = true;
+    setRelay(false, "Software runtime failsafe: max continuous runtime exceeded");
   }
 
   // ======== OFFLINE AUTONOMY: no phone connected -- fall back to the last synced crop profile ========
@@ -1765,8 +1782,8 @@ void loop() {
     float airTemp = dht.readTemperature();
     float humidity = dht.readHumidity();
     airTempIsFallback = (isnan(airTemp) || isnan(humidity));
-    if (isnan(airTemp)) airTemp = 28.4f;   // DHT22 not responding -- check D3 wiring + pull-up
-    if (isnan(humidity)) humidity = 62.0f; // DHT22 not responding -- check D3 wiring + pull-up
+    if (isnan(airTemp)) airTemp = 28.4f;   // DHT22 not responding -- check D5 wiring + pull-up
+    if (isnan(humidity)) humidity = 62.0f; // DHT22 not responding -- check D5 wiring + pull-up
 
     float ec = readEC(soilTemp);
 

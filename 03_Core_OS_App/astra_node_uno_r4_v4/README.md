@@ -43,7 +43,7 @@ acknowledgement schedules a fresh fleet check-in, rather
 than waiting for the next five-minute snapshot. The sync status line contains no
 Wi-Fi password or device token. A server-side stored revision can still conflict
 with the board's current revision; check the reported HTTP status and server logs.
-The fleet check-in waits up to 30 seconds for the first response while the connection remains open (a closed socket can fail sooner). During that wait the sketch polls BLE, processes relay writes and checks the relay timeout; individual modem calls may still block. Firebase snapshot and credential-sync timeouts are separate. This is not a guarantee that an OTA offer arrives or is installed. Existing installed firmware does not gain these changes until separately updated.
+The fleet check-in waits up to 60 seconds for the first response while the connection remains open (a closed socket can fail sooner). During that wait the sketch polls BLE, processes relay writes and checks the relay timeout; individual modem calls may still block. Firebase snapshot and credential-sync timeouts are separate. This is not a guarantee that an OTA offer arrives or is installed. Existing installed firmware does not gain these changes until separately updated.
 
 ## What testing does and does not establish
 
@@ -53,3 +53,7 @@ It does not flash a board or establish BLE pairing, modem behavior, Wi-Fi flash
 retention, or real OTA compatibility. A successful compile is not hardware proof.
 No pump or relay is required to build or to use fleet monitoring, but the
 existing sensor/relay control code remains in the sketch for wired installations.
+
+## Relay runtime cutoff
+
+The 30-minute continuous runtime cutoff latches the relay off until the board restarts; BLE and offline autonomy cannot immediately turn it back on. The latch is in RAM and **does not survive a power cycle**. This is a software check, not an independent hardware watchdog: blocked modem calls, resets and wiring faults can delay or defeat it. Use a separate physical pump timeout/interlock and verify the installation before reconnecting the pump.

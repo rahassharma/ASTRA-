@@ -18,7 +18,7 @@ from fleet_migration_preflight import inspect_backup
 # unexpected SQLite tables or interpolating user-controlled SQL identifiers.
 ROWID_TABLES = frozenset(('samples','jobs','advice','support','audit'))
 
-TABLES = ('farms','removed_farms','devices','wifi_credential_vault','wifi_store_required',
+TABLES = ('crop_planning_controls','farms','removed_farms','devices','wifi_credential_vault','wifi_store_required',
           'device_token_vault','core_sessions','firebase_links','core_backups','samples',
           'grants','jobs','ota_transfer','ota_shared_jobs','ota_release_registry',
           'ota_build_bindings','ota_build_jobs','ota_build_runtime_pins','ota_report_batches',

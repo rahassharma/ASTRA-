@@ -9,6 +9,16 @@ import psycopg
 from fleet import SCHEMA
 from init_native_fleet import initialize
 
+class MigrationInventoryTests(unittest.TestCase):
+    def test_sqlite_source_table_inventory_matches_import_allowlist(self):
+        from native_fleet_import import check_source_tables
+        with sqlite3.connect(':memory:') as db:
+            db.executescript(SCHEMA)
+            check_source_tables(db)
+            db.execute('CREATE TABLE unexpected_sensitive_data(secret TEXT)')
+            with self.assertRaisesRegex(ValueError, 'Source tables'):
+                check_source_tables(db)
+
 URL=os.getenv('ASTRA_TEST_POSTGRES_URL')
 
 @unittest.skipUnless(URL,'requires disposable PostgreSQL test service')

@@ -1,5 +1,8 @@
 """V4 source and the Admin worker must ship the same Wi-Fi support code."""
 import hashlib
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 import unittest
 import zipfile
@@ -44,20 +47,63 @@ class V4ContractTests(unittest.TestCase):
         self.assertIn('const bool responseReceived = statusLine.indexOf(" 200 ") >= 0;', source)
         self.assertNotIn('if (reachedServer && !relayState && !phoneConnected) syncInitialCredentials();', source)
 
-    def test_fleet_response_wait_is_30_seconds_with_relay_safeguards(self):
+    def test_fleet_response_wait_is_60_seconds_with_relay_safeguards(self):
         source = (V4/'astra_node_uno_r4_v4.ino').read_text()
         start = source.index('// A managed node also receives its pending manifest')
         end = source.index('String statusLine', start)
         wait = source[start:end]
-        self.assertIn('FLEET_RESPONSE_TIMEOUT_MS = 30000UL', wait)
+        self.assertIn('FLEET_RESPONSE_TIMEOUT_MS = 60000UL', wait)
         self.assertIn('BLE.poll()', wait)
         self.assertIn('relayCharacteristic.written()', wait)
         self.assertIn('RELAY_MAX_ON_MS', wait)
         self.assertIn('setRelay(false, nullptr)', wait)
         self.assertIn('if (fleetWaitFailsafe) pushDecisionToFirebase', source[end:])
-        self.assertIn('[FLEET] No response within 30s.', source)
+        self.assertIn('[FLEET] No response within 60s.', source)
         firebase = source[source.index('bool pushReadingToFirebase'):]
         self.assertIn('(millis() - waitStart) < 5000', firebase)
+
+    def test_relay_runtime_cutoff_latches_and_blocks_automatic_and_ble_restart(self):
+        source = (V4/'astra_node_uno_r4_v4.ino').read_text()
+        self.assertIn('bool relayFailsafeTripped = false;', source)
+        self.assertIn('if (on && relayFailsafeTripped)', source)
+        self.assertIn('!relayState && !relayFailsafeTripped', source)
+        self.assertEqual(source.count('relayFailsafeTripped = true;'), 2)
+        self.assertNotIn('relayOnSince != 0 &&', source)
+        self.assertIn('Connection closed before a response', source)
+
+    @unittest.skipUnless(shutil.which('g++'), 'requires a host C++ compiler')
+    def test_relay_latch_executes_against_actual_firmware_function(self):
+        source = (V4/'astra_node_uno_r4_v4.ino').read_text()
+        start = source.index('void setRelay(bool on, const char* decisionReason) {')
+        end = source.index('\n\n// ============================================================================', start)
+        function = source[start:end]
+        harness = r"""
+#include <cassert>
+#include <cstdint>
+struct Log { void print(const char*) {} void println(const char*) {} } Serial;
+struct Characteristic { int value = -1; void writeValue(int v) { value = v; } } relayCharacteristic;
+static bool bleInitialized=true, relayState=false, relayFailsafeTripped=false;
+static bool RELAY_ACTIVE_LOW=true;
+static int PIN_RELAY=4, lastPin=-1;
+static const int HIGH=1, LOW=0;
+static unsigned long relayOnSince=0, now=100;
+unsigned long millis() { return now; }
+void digitalWrite(int, int value) { lastPin=value; }
+void pushDecisionToFirebase(bool, const char*) {}
+""" + function + r"""
+int main() {
+  setRelay(true, nullptr); assert(relayState && lastPin == LOW && relayOnSince == 100);
+  relayFailsafeTripped = true; setRelay(false, nullptr);
+  assert(!relayState && lastPin == HIGH && relayCharacteristic.value == 0);
+  now=200; setRelay(true, nullptr);
+  assert(!relayState && lastPin == HIGH && relayCharacteristic.value == 0);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            cpp=Path(tmp)/'relay.cpp'; exe=Path(tmp)/'relay'
+            cpp.write_text(harness)
+            subprocess.run(['g++','-std=c++17','-Wall','-Werror',str(cpp),'-o',str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
 
     def test_v4_is_a_distinct_uploaded_sketch(self):
         sketch='astra_node_uno_r4_v4.ino'

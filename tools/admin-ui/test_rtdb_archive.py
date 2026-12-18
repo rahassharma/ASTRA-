@@ -24,7 +24,7 @@ class ArchiveBrowserTest(unittest.TestCase):
                     {rows:[{node_id:'<img src=x onerror=alert(1)>',source:'firmware',action:'pump_on',reason:'low moisture',crop_name:'wheat',timestamp:1000}],before:'cursor'};};
             }''')
             page.add_script_tag(path=str(ROOT/'03_Core_OS_App/admin/fleet.js'))
-            page.evaluate("mountFirebaseDecisions(document.querySelector('#card'), new AbortController().signal)")
+            page.evaluate("mountFirebaseDecisions(document.querySelector('#card'), new AbortController().signal, {panel:document.querySelector('#card'),devices:[],selection:()=>({farm:'',device:''})})")
             self.assertIn('low moisture',page.locator('[data-archive-rows]').inner_text())
             self.assertIn('<img',page.locator('[data-archive-rows]').inner_text())
             self.assertEqual(page.locator('[data-archive-rows] img').count(),0)
