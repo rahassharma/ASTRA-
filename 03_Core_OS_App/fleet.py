@@ -1298,14 +1298,35 @@ class Fleet:
             return self._ota_offer(db, job, firmware, vitals, p, int(time.time()))
 
     def queue(self, db, p, now):
-        targets = p.get("devices")
-        if (
-            not isinstance(targets, list)
-            or not 1 <= len(targets) <= 500
-            or not all(isinstance(i, str) for i in targets)
-        ):
-            raise ValueError("Select 1–500 devices.")
-        kind, target = text(p, "kind"), text(p, "target", 32)
+        kind = text(p, "kind")
+        entries = p.get("entries")
+        mixed = entries is not None
+        per_device = {}
+        if mixed:
+            if kind != "OTA" or any(k in p for k in ("devices", "target", "digest", "shared")):
+                raise ValueError("Device-specific entries cannot be combined with shared targets or releases.")
+            if not isinstance(entries, list) or not 1 <= len(entries) <= 500:
+                raise ValueError("Select 1–500 device-specific releases.")
+            for entry in entries:
+                if not isinstance(entry, dict) or set(entry) != {"device", "target", "digest"}:
+                    raise ValueError("Each release must specify device, target and reviewed digest.")
+                device = identifier(entry, "device")
+                target_value = text(entry, "target", 32)
+                version(target_value)
+                digest_value = entry.get("digest")
+                if not isinstance(digest_value, str) or not re.fullmatch(r"[0-9a-f]{64}", digest_value):
+                    raise ValueError("Each release needs its reviewed SHA-256 digest.")
+                if device in per_device:
+                    raise ValueError("Select only one release per device in a batch.")
+                per_device[device] = (target_value, digest_value)
+            targets = list(per_device)
+            target = next(iter(per_device.values()))[0]
+        else:
+            targets = p.get("devices")
+            if (not isinstance(targets, list) or not 1 <= len(targets) <= 500
+                or not all(isinstance(i, str) for i in targets)):
+                raise ValueError("Select 1–500 devices.")
+            target = text(p, "target", 32)
         url = digest = ""
         if kind == "OTA":
             version(target)
@@ -1330,7 +1351,8 @@ class Fleet:
             seconds = p.get("report_after_seconds", 86400)
             if type(seconds) is not int or not 3600 <= seconds <= 604800:
                 raise ValueError("Report deadline must be between one hour and seven days.")
-            ota_reports.start_batch(db, batch, target, now, seconds)
+            report_target = "Multiple versions" if mixed and len({v[0] for v in per_device.values()}) > 1 else target
+            ota_reports.start_batch(db, batch, report_target, now, seconds)
         models = set()
         shared = p.get("shared") is True
         verified_common = set()
@@ -1339,6 +1361,8 @@ class Fleet:
         if shared and (not isinstance(p.get("digest"), str) or not re.fullmatch(r"[0-9a-f]{64}", p["digest"])):
             raise ValueError("A reviewed common-image digest is required.")
         for device in set(targets):
+            if mixed:
+                target, expected_digest = per_device[device]
             if db.execute("SELECT 1 FROM firebase_links WHERE device=?", (device,)).fetchone():
                 if not self.cloud or kind != "OTA":
                     raise ValueError("Firebase boards require a configured signed OTA channel.")
@@ -1366,7 +1390,7 @@ class Fleet:
                 check_release_history(db, device, target, digest)
                 if db.execute("SELECT 1 FROM wifi_store_required WHERE device=?",(device,)).fetchone() and not inspect_wifi_uno(image):
                     raise ValueError(f"{device}: firmware does not support its saved Wi-Fi store.")
-                if "digest" in p and p["digest"] != digest:
+                if (mixed and expected_digest != digest) or (not mixed and "digest" in p and p["digest"] != digest):
                     raise ValueError("Release changed. Review the signed image again.")
                 if node["model"] == "UNO R4 WiFi" and inspect_shared_uno(image) and not shared:
                     raise ValueError("Common image requires the guarded shared rollout path.")

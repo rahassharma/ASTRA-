@@ -245,7 +245,7 @@ def render(report):
               PageBreak(), p('ASTRA  /  FLEET INTELLIGENCE   /   03', 'eyebrow'),
               p('Device details', 'title'), p('Reported status, check-ins, sensor snapshots and recorded errors.', 'muted')]
     for d in devices:
-        story.extend([p(str(d['device']), 'device'),
+        story.extend([p(str(d['device']) + (('  /  Target ' + str(d['target'])) if d.get('target') else ''), 'device'),
                       p(f"Farm: {d['farm']}  |  Account: {d['owner']}  |  District: {d['district']}", 'muted'),
                       p(f"Status: {d['status']}  |  Before: {d['before']['presence']} / {d['before']['firmware'] or 'unknown'}  |  After: {d['after']['presence']} / {d['after']['firmware'] or 'unknown'}", 'body'),
                       p(f"Last authenticated check-in: {timestamp(d['after']['seen'])}", 'muted')])

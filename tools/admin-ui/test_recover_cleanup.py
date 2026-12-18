@@ -51,5 +51,40 @@ class RecoverCleanupTest(unittest.TestCase):
             self.assertFalse(errors)
             browser.close()
 
+
+    def test_mixed_versions_review_and_queue_together(self):
+        with sync_playwright() as pw:
+            binary=os.environ['ASTRA_TEST_CHROMIUM']
+            browser=pw.chromium.launch(executable_path=None if binary=='auto' else binary,args=['--no-sandbox'])
+            page=browser.new_page();page.set_content('<dialog id="popup"></dialog>')
+            page.evaluate('''() => {
+              window.$=s=>document.querySelector(s);window.popup=$('#popup');popup.close=()=>popup.removeAttribute('open');
+              window.openPanel=(title,body)=>{popup.innerHTML='<h2>'+title+'</h2>'+body;popup.setAttribute('open','')};
+              window.preview=false;window.esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+              window.toast=()=>{};window.refresh=()=>{};window.calls=[];
+              window.api=async(url,p)=>{calls.push(p);if(p.action==='build_list')return {jobs:[
+                {job:'a'.repeat(32),device:'one',target:'4.1.0',digest:'1'.repeat(64),status:'staged'},
+                {job:'b'.repeat(32),device:'two',target:'4.1.1',digest:'2'.repeat(64),status:'staged'}]};
+                if(p.action==='update')return {batch:'test'};throw Error('Unexpected request')};
+              window.fixture={managed_builder_mode:'durable',managed_auto_stage:true,devices:[{id:'one',model:'UNO R4 WiFi'},{id:'two',model:'UNO R4 WiFi'}]};
+            }''')
+            page.add_script_tag(path=str(ROOT/'03_Core_OS_App/admin/fleet.js'))
+            page.evaluate('recoverDurableBuilds(fixture)')
+            page.wait_for_selector('.recover-staged-select')
+            page.locator('#recover-select-staged').click()
+            page.locator('#recover-review-staged').click()
+            review=page.locator('#shared-queue-form').inner_text()
+            self.assertIn('4.1.0',review); self.assertIn('4.1.1',review)
+            page.locator('#shared-queue-form input[name=confirm]').fill('INSTALL')
+            page.locator('#shared-queue-form [type=submit]').click()
+            page.get_by_text('1 batches queued',exact=False).wait_for()
+            updates=page.evaluate("calls.filter(c=>c.action==='update')")
+            self.assertEqual(len(updates),1)
+            self.assertEqual(updates[0]['entries'],[
+                {'device':'one','target':'4.1.0','digest':'1'*64},
+                {'device':'two','target':'4.1.1','digest':'2'*64}])
+            self.assertNotIn('target',updates[0])
+            browser.close()
+
 if __name__ == '__main__':
     unittest.main()

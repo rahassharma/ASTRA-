@@ -572,8 +572,8 @@ function prepareBulkOTA(fleet, devices) {
       } catch (error) { throw Error(`${error.message} ${staged} of ${devices.length} confirmed staged; the last upload may have an unknown outcome. Nothing was queued.`); }
     });
 }
-function reviewBulkOTA({devices, target}) {
-  return reviewBatchOTA({devices, target, shared:false});
+function reviewBulkOTA({devices, target, entries}) {
+  return reviewBatchOTA({devices, target, entries, shared:false});
 }
 
 // Test-only managed builds: secret-bearing BINs stay on the worker; the browser
@@ -879,7 +879,6 @@ async function recoverDurableBuilds(fleet,cursor=null) {
         const form=$('#fleet-form'),ids=[...form.querySelectorAll('.recover-select:checked')].map(box=>box.value);
         if(!ids.length)throw Error('Select at least one ready build.');
         const selected=ids.map(id=>result.jobs.find(j=>j.job===id));
-        if(new Set(selected.map(j=>j.target)).size!==1)throw Error('Select builds for one version at a time.');
         if(new Set(selected.map(j=>j.device)).size!==selected.length)throw Error('Select only one build per device.');
         if(fleet.managed_auto_stage) {
           if(params.confirm!=='SIGN')throw Error('Type SIGN to authorize digital signatures.');
@@ -897,13 +896,13 @@ async function recoverDurableBuilds(fleet,cursor=null) {
           if(!form.isConnected || !popup.open)return;
           $('#recover-state').textContent=`Signing ${job.device} · ${done}/${selected.length} staged`;
           const latest=await fleetCall('build_status',{job:job.job});
-          if(latest.status!=='ready' || latest.device!==job.device || latest.target!==job.target || !/^[a-f0-9]{64}$/.test(latest.digest || ''))throw Error(`${job.device}: build is no longer ready or does not match. ${done} already staged.`);
+          if(latest.status!=='ready' || latest.device!==job.device || latest.target!==job.target || latest.digest!==job.digest || !/^[a-f0-9]{64}$/.test(latest.digest || ''))throw Error(`${job.device}: build is no longer ready or does not match. ${done} already staged.`);
           const signed=await AstraOta.signDigest(key,job.device,'UNO R4 WiFi',job.target,latest.digest);
           const staged=await fleetCall('build_stage',{job:job.job,signature:AstraOta.hex(signed.signature)});
           if(staged.digest!==latest.digest)throw Error(`${job.device}: digest mismatch. ${done} already staged.`);
           done++;
         }
-        return {bulkStaged:true,devices:selected.map(j=>byId.get(j.device)),target:selected[0].target};
+        return {bulkStaged:true,devices:selected.map(j=>byId.get(j.device)),entries:selected.map(j=>({device:j.device,target:j.target,digest:j.digest}))};
       });
     const form=$('#fleet-form');
     form.closest('dialog')?.classList.add('bulk-update-popup');
@@ -914,10 +913,13 @@ async function recoverDurableBuilds(fleet,cursor=null) {
       const ids=[...form.querySelectorAll('.recover-staged-select:checked')].map(box=>box.value);
       const selected=ids.map(id=>result.jobs.find(j=>j.job===id));
       if(!selected.length){form.querySelector('.error').textContent='Select at least one staged build.';return;}
-      if(new Set(selected.map(j=>j.target)).size!==1 || new Set(selected.map(j=>j.device)).size!==selected.length){
-        form.querySelector('.error').textContent='Select one version and only one build per device.';return;
+      if(new Set(selected.map(j=>j.device)).size!==selected.length){
+        form.querySelector('.error').textContent='Select only one build per device.';return;
       }
-      popup.close();reviewBulkOTA({devices:selected.map(j=>byId.get(j.device)),target:selected[0].target});
+      if(selected.some(j=>!/^[a-f0-9]{64}$/.test(j.digest || ''))){
+        form.querySelector('.error').textContent='A staged build digest is missing. Refresh and review again.';return;
+      }
+      popup.close();reviewBulkOTA({devices:selected.map(j=>byId.get(j.device)),entries:selected.map(j=>({device:j.device,target:j.target,digest:j.digest}))});
     };
     form.querySelector('#recover-delete-selected').onclick=()=>{
       const ids=[...form.querySelectorAll('.recover-delete-select:checked')].map(box=>box.value);
@@ -1091,6 +1093,7 @@ async function showOtaReport(batch) {
       <p>Verified online: ${online("before")} before → ${online("after")} after, out of ${r.devices.length}. ${esc(Object.entries(counts).map(([s,n])=>`${s}: ${n}`).join(" · "))}</p>
       <p>Average preflight to download: ${esc(average(completeTransfers))} (${completeTransfers.length} complete transfer reports). Average queue to target-version check-in: ${esc(average(acknowledgements))} (${acknowledgements.length} applied records). Per-device timings are in the PDF.</p>
       <p>Download timing is device-reported and excludes verification, installation and reboot. Queue-to-check-in includes waiting and is not an installation timer.</p>
+      ${r.target === 'Multiple versions' ? `<details><summary>Versions by device</summary><ul>${r.devices.map(d=>`<li>${esc(d.device)} · ${esc(d.target || 'Not recorded')} · ${esc(d.status)}</li>`).join('')}</ul></details>` : ''}
       <p>Report history uses the configured fleet database. Separate queue chunks produce separate reports.</p>
       <button id="download-ota-report" type="button" class="button button--primary">Download PDF</button>
       <button id="notify-ota-report" type="button" class="button button--secondary">Retry affected-account notices</button>
@@ -1132,11 +1135,14 @@ async function showOtaReport(batch) {
 function reviewSharedOTA({devices,target,digest}) {
   return reviewBatchOTA({devices,target,digest,shared:true});
 }
-function reviewBatchOTA({devices,target,digest,shared}) {
+function reviewBatchOTA({devices,target,digest,shared,entries}) {
+  const mixed=Array.isArray(entries);
+  const units=mixed ? entries : devices;
   const chunks=[];
-  for(let i=0;i<devices.length;i+=500) chunks.push(devices.slice(i,i+500));
+  for(let i=0;i<units.length;i+=500) chunks.push(units.slice(i,i+500));
   openPanel(shared ? "Queue experimental common rollout?" : "Queue device-specific rollout?", `<form id="shared-queue-form">
-    <p>${devices.length} targets, ${chunks.length} separate batch transaction(s), version ${esc(target)}.</p>
+    <p>${units.length} targets, ${chunks.length} separate batch transaction(s)${mixed ? ', with the device-specific versions listed below' : `, version ${esc(target)}`}.</p>
+    ${mixed ? `<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Device</th><th>Version</th><th>Reviewed SHA-256</th></tr></thead><tbody>${entries.map(e=>`<tr><td>${esc(e.device)}</td><td>${esc(e.target)}</td><td><small>${esc(e.digest)}</small></td></tr>`).join('')}</tbody></table></div><p>Only one release per device is allowed. Each version and digest will be revalidated when queued.</p>` : ''}
     ${shared ? `<pre>SHA-256\n${esc(digest)}</pre>` : ""}
     <p>Each batch is atomic, but batches are not atomic together. A failure can leave earlier batches queued or the last batch outcome unknown. Inspect update history before retrying.</p>
     ${reportDeadlineField}${inputField("confirm","Type INSTALL to authorize",'pattern="INSTALL"')}
@@ -1152,7 +1158,7 @@ function reviewBatchOTA({devices,target,digest,shared}) {
       for(const chunk of chunks) {
         if(!form.isConnected || !popup.open) return;
         $("#shared-queue-state").textContent=`Queuing batch ${done+1}/${chunks.length}…`;
-        await fleetCall("update",{kind:"OTA",...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target,confirm:"INSTALL",report_after_seconds:Number(new FormData(form).get("report_after_seconds"))});
+        await fleetCall("update",{kind:"OTA",...(mixed ? {entries:chunk} : {...(shared ? {shared:true,digest} : {}),devices:chunk.map(d=>d.id),target}),confirm:"INSTALL",report_after_seconds:Number(new FormData(form).get("report_after_seconds"))});
         done++;
       }
       if(form.isConnected && popup.open) openPanel(shared ? "Common rollout queued" : "Rollout queued", `<p>${done} batches queued for ${devices.length} devices. Monitor individual results in Update history.</p>`);

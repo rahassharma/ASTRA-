@@ -41,7 +41,7 @@ def freeze_due(db, now, started_at=None):
         # state. Label the actual later commit snapshot instead of misdating it.
         at = now if crossed else min(now, batch['deadline'])
         reason = 'deadline-delayed' if crossed else ('deadline' if batch['deadline'] <= now else 'final')
-        rows = db.execute('''SELECT j.id,j.device,j.status,j.updated,n.before,n.farm,n.owner,n.district,
+        rows = db.execute('''SELECT j.id,j.device,j.target,j.status,j.updated,n.before,n.farm,n.owner,n.district,
                     d.seen,d.firmware,d.mode,d.vitals,e.code,e.source,e.native,t.bytes,t.size,t.phase,t.elapsed
                FROM jobs j JOIN ota_report_nodes n ON n.job=j.id JOIN devices d ON d.id=j.device
                LEFT JOIN ota_diagnostics e ON e.job=j.id LEFT JOIN ota_transfer t ON t.job=j.id
@@ -52,7 +52,7 @@ def freeze_due(db, now, started_at=None):
                        presence=presence(r['seen'],at), vitals=json.loads(r['vitals'] or '{}'))
             errors=[dict(event) for event in db.execute(
                 'SELECT ts,code,source,native FROM ota_diagnostic_events WHERE job=? ORDER BY seq', (r['id'],))]
-            devices.append(dict(device=r['device'],job=r['id'],farm=r['farm'],owner=r['owner'],
+            devices.append(dict(device=r['device'],target=r['target'],job=r['id'],farm=r['farm'],owner=r['owner'],
                                 district=r['district'],status=r['status'],updated=r['updated'],
                                 before=json.loads(r['before']),after=after,
                                 error=dict(code=r['code'],source=r['source'],native=r['native']) if r['code'] else None,
