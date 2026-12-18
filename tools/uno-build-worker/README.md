@@ -222,3 +222,7 @@ Old-image workers cannot claim jobs under the new bundle pin. This feature does
 not validate firmware behavior, prove BLE/OTA compatibility or provide new
 Arduino libraries. Use the separate INSTALL review and test on a compatible
 board before wider rollout.
+
+#### Diagnosing a deferred automatic stage
+
+The build is complete but is not staged or installed. The worker retains the encrypted image and retries previously authorized jobs; **Updates → Recover builds** identifies recognized failures without displaying secrets. For a Wi-Fi revision, host, certificate or approved profile change, review the current settings and rebuild rather than bypassing the safety check. For a version conflict, choose a new version after reviewing the existing release. For storage or signing failures, repair the worker's private storage, permissions or existing matching signing configuration; never generate a replacement signing key for already-deployed boards. An unexpected error remains generic to avoid exposing credentials. Deploy the updated `durable_build.py` to the **worker** and restart it before expecting detailed messages. This change does not itself stage or install an existing job.

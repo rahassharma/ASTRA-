@@ -63,11 +63,40 @@ class DurableProfileTests(unittest.TestCase):
                 key.public_key().verify(bytes.fromhex(signature),signed_message('node','UNO R4 WiFi','3.0.5','a'*64))
                 if self.fail:raise ValueError('private test secret')
                 self.staged.append((job,pins))
-            def defer_auto_stage(self,job):self.deferred.append(job)
+            def defer_auto_stage(self,job,error_code):self.deferred.append((job,error_code))
         q=AutoQueue();self.assertTrue(durable_build.auto_stage_one(q,object(),key,'source','ca'))
         self.assertEqual(q.staged,[('1'*32,('source','ca'))]);self.assertFalse(q.deferred)
         q=AutoQueue(True);self.assertTrue(durable_build.auto_stage_one(q,object(),key,'source','ca'))
-        self.assertEqual(q.deferred,['1'*32]);self.assertNotIn('secret',repr(q.deferred))
+        self.assertEqual(q.deferred,[('1'*32,'unknown')]);self.assertNotIn('secret',repr(q.deferred))
+
+    def test_safe_staging_error_classification(self):
+        import sqlite3
+        from releases import ReleaseVerificationError
+        samples = [
+            (ValueError('Wi-Fi settings changed during the build. Build again.'), 'settings_changed'),
+            (ValueError('Upload verified, but this version already contains different firmware. Build a newer version.'), 'version_occupied'),
+            (ValueError('Supabase Storage HTTP 403. Check the private OTA bucket, object and server permissions.'), 'storage_access'),
+            (ReleaseVerificationError('private signature'), 'signature'),
+            (sqlite3.OperationalError('private database password'), 'database'),
+            (ValueError('secret SSID and token'), 'unknown'),
+        ]
+        for error, expected in samples:
+            with self.subTest(expected=expected):
+                code = durable_build.staging_error_code(error)
+                self.assertEqual(code, expected)
+                text = durable_build.STAGING_ERRORS[code]
+                self.assertNotIn('secret SSID', text)
+                self.assertNotIn('private database password', text)
+
+    def test_auto_stage_records_specific_safe_failure(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        class Queue:
+            def auto_candidate(self, source, ca): return {'job':'1'*32,'device':'node','target':'4.1.0','digest':'a'*64}
+            def stage(self, *args): raise ValueError('Wi-Fi settings changed during the build. Build again.')
+            def defer_auto_stage(self, job, code): self.result = (job, code)
+        queue = Queue()
+        self.assertTrue(durable_build.auto_stage_one(queue, object(), Ed25519PrivateKey.generate(), 'source', 'ca'))
+        self.assertEqual(queue.result, ('1'*32, 'settings_changed'))
 
     def test_worker_checks_profile_before_compiling(self):
         image='sha256:'+'b'*64

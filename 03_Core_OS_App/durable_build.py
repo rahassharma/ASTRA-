@@ -34,6 +34,57 @@ BUILD_ERRORS = {
 }
 
 
+# Publish only fixed messages, never arbitrary worker exceptions or credentials.
+STAGING_ERRORS = {
+    'settings_changed': 'Automatic staging deferred: Wi-Fi settings changed after this build. Sync the board, then review and rebuild.',
+    'host_changed': 'Automatic staging deferred: device connection host changed after this build. Review and rebuild.',
+    'ca_changed': 'Automatic staging deferred: OTA certificate changed after this build. Review and rebuild.',
+    'profile_changed': 'Automatic staging deferred: approved worker profile or certificate changed. Review and rebuild.',
+    'image_decrypt': 'Automatic staging deferred: build image cannot be decrypted. Check the worker vault key and build storage.',
+    'image_integrity': 'Automatic staging deferred: build image integrity verification failed. Check storage and rebuild.',
+    'version_old': 'Automatic staging deferred: the device reports this version or newer. Review the device and build a newer version.',
+    'version_occupied': 'Automatic staging deferred: this version already contains different firmware. Build a newer version.',
+    'duplicate_image': 'Automatic staging deferred: identical firmware was recorded under another version. Set the firmware version and rebuild.',
+    'wifi_unsupported': 'Automatic staging deferred: firmware does not support the board’s saved Wi-Fi store. Use a compatible sketch and rebuild.',
+    'device_unavailable': 'Automatic staging deferred: the device is unavailable or de-enrolled. Review its enrollment.',
+    'signature': 'Automatic staging deferred: signature verification failed. Check that the worker signing key matches the OTA public key.',
+    'storage_config': 'Automatic staging deferred: private OTA storage or verification key is not configured on the worker.',
+    'storage_access': 'Automatic staging deferred: private OTA storage is unavailable or inaccessible. Check bucket privacy, connectivity and worker permissions.',
+    'database': 'Automatic staging deferred: database unavailable or commit unconfirmed. Refresh Recover builds before retrying.',
+    'unknown': 'Automatic staging deferred: unexpected worker error. Check worker configuration and storage; private error details are not displayed.',
+}
+_STAGE_KNOWN = {
+    'Wi-Fi settings changed during the build. Build again.': 'settings_changed',
+    'Device connection host changed during the build. Build again.': 'host_changed',
+    'OTA certificate changed during the build. Build again.': 'ca_changed',
+    'Approved build source, worker image or OTA certificate changed. Build again.': 'profile_changed',
+    'Build image cannot be decrypted.': 'image_decrypt',
+    'Build image integrity check failed.': 'image_integrity',
+    'Choose a newer major.minor.patch version.': 'version_old',
+    'Upload verified, but this version already contains different firmware. Build a newer version.': 'version_occupied',
+    'Identical firmware already exists for another version. Change ASTRA_FIRMWARE_VERSION, rebuild and sign again.': 'duplicate_image',
+    'Identical firmware is already bound to another version. Change ASTRA_FIRMWARE_VERSION, rebuild and sign again.': 'duplicate_image',
+    'This board requires firmware supporting its saved Wi-Fi store.': 'wifi_unsupported',
+    'Select an enrolled device.': 'device_unavailable',
+    'Configure private OTA storage and a verification key on the server.': 'storage_config',
+    'Cannot reach Supabase Storage. Retry shortly.': 'storage_access',
+    'Cannot verify Supabase bucket privacy.': 'storage_access',
+    'OTA requires a private Supabase bucket. Do not enable public access.': 'storage_access',
+}
+
+def staging_error_code(error):
+    from releases import ReleaseVerificationError
+    if isinstance(error, ReleaseVerificationError): return 'signature'
+    if isinstance(error, (sqlite3.Error, psycopg.Error)): return 'database'
+    if isinstance(error, OSError): return 'storage_access'
+    if isinstance(error, ValueError):
+        message = str(error)
+        if re.fullmatch(r'Supabase Storage HTTP [1-5][0-9][0-9]\. Check the private OTA bucket, object and server permissions\.', message): return 'storage_access'
+        if re.fullmatch(r'[A-Za-z0-9_-]{1,64}: identical firmware already recorded as [0-9A-Za-z.-]+\. Change ASTRA_FIRMWARE_VERSION, rebuild and sign the new image\.', message): return 'duplicate_image'
+        return _STAGE_KNOWN.get(message, 'unknown')
+    return 'unknown'
+
+
 def _queue_url():
     url = os.getenv('ASTRA_BUILD_DATABASE_URL')
     if not url:
@@ -265,11 +316,11 @@ class Queue:
                 AND updated_at < now()-interval '5 seconds' ORDER BY updated_at,id LIMIT 1""",(source,ca)).fetchone()
         return dict(zip(('job','device','target','digest'),row)) if row else None
 
-    def defer_auto_stage(self, job):
+    def defer_auto_stage(self, job, error_code='unknown'):
+        message = STAGING_ERRORS.get(error_code, STAGING_ERRORS['unknown'])
         with self.transaction() as db:
-            db.execute("""UPDATE astra_private.uno_build_jobs SET updated_at=now(),
-                error='Automatic staging deferred. Check worker configuration or use Recover builds.'
-                WHERE id=%s AND state='ready'""",(job,))
+            db.execute("""UPDATE astra_private.uno_build_jobs SET updated_at=now(), error=%s
+                WHERE id=%s AND state='ready'""",(message,job))
 
     def stage(self, fleet, job, signature, pins):
         if not isinstance(signature,str) or not re.fullmatch('[a-fA-F0-9]{128}',signature):
@@ -483,10 +534,9 @@ def auto_stage_one(queue,fleet,key,source,ca):
         from releases import signed_message
         signature=key.sign(signed_message(candidate['device'],'UNO R4 WiFi',candidate['target'],candidate['digest']))
         queue.stage(fleet,candidate['job'],signature.hex(),(source,ca))
-    except Exception:
-        # Persist no exception text: compiler, storage and credential errors may
-        # contain private values. Keep image encrypted for retry or recovery.
-        queue.defer_auto_stage(candidate['job'])
+    except Exception as error:
+        # Keep the encrypted image for retry; persist a fixed safe message only.
+        queue.defer_auto_stage(candidate['job'], staging_error_code(error))
     return True
 
 
