@@ -1306,7 +1306,7 @@
                     identify it easily.</p>
                 </div>
               </div>
-              <input id="deviceNameInput" placeholder="e.g. North Plot Sensor" />
+              <input id="deviceNameInput" placeholder="ASTRA-1" />
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.device.status.label">Connection status</h4>
@@ -1330,19 +1330,19 @@
                 </div>
               </div>
               <select id="analysisDaysSelect">
-                <option value="1">1 day</option>
-                <option value="2">2 days</option>
-                <option value="3">3 days</option>
-                <option value="4">4 days</option>
-                <option value="5" selected>5 days</option>
-                <option value="6">6 days</option>
-                <option value="7">7 days</option>
-                <option value="test">1 Reading (TESTING ONLY)</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5" selected>5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="test" data-i18n="badge.test_mode">TEST MODE</option>
               </select>
               <div class="list-item" id="singleReadingTestModeWarning" hidden style="margin-top:10px; border:1px solid #f59e0b; border-radius:8px; background:#fffbeb;">
                 <div>
                   <strong data-i18n="analysis.test_warning.title" style="color:#b45309;">!! Only For Testing Purposes ONLY !!</strong><br>
-                  <span style="font-size:12px; color:#92400e;">Single Reading Mode unlocks sowing recommendations after just ONE real sensor reading instead of a full multi-day profiling window. Uses real device data, but skips the averaging that makes recommendations reliable. Never use this for an actual farmer's field.</span>
+                  <span style="font-size:12px; color:#92400e;" data-i18n="ui.test_note">For testing only. One reading is not enough for reliable advice. Do not use it for a real field.</span>
                 </div>
               </div>
               <div class="list-item">
@@ -1352,7 +1352,7 @@
                     become more precise.</p>
                 </div>
               </div>
-              <input id="setupLandSizeInput" type="number" min="0" step="0.1" placeholder="e.g. 2.5 hectares" />
+              <input id="setupLandSizeInput" type="number" min="0" step="0.1" placeholder="2.5" />
               <div class="list-item">
                 <div>
                   <h4 data-i18n="setup.analysis.mode.label">Mode after analysis</h4>
@@ -1378,7 +1378,7 @@
                 </div>
                 <span class="badge blue" id="supabaseSyncBadge">Local</span>
               </div>
-              <button class="ghost-btn" id="syncSupabaseBtn">Sync Workflow Now</button>
+              <button class="ghost-btn" id="syncSupabaseBtn" data-i18n="ui.sync_now">Sync now</button>
               <button class="ghost-btn" id="logoutBtn" data-i18n="auth.btn.log_out">Log Out</button>
             </div>
           </div>
@@ -1552,7 +1552,7 @@
                 <button data-i18n="analysis.auto_stop" class="ghost-btn" id="analysisStopCollectionBtn">Stop Automatic Collection</button>
               </div>
               <p class="soft" id="autoSampleStatusText" style="text-align:center; margin-top:10px; font-size:13px;"></p>
-              <p class="soft" style="text-align:center; margin-top:4px; font-size:12px;">"Collect Today's Sample" adds one manual extra reading right now. Automatic sampling every 30 min (SAMPLE_INTERVAL_MS) runs on its own in the background once started.</p>
+              <p class="soft" style="text-align:center; margin-top:4px; font-size:12px;" data-i18n="ui.sample_note">This button adds one extra reading now. Automatic readings are taken every 30 minutes.</p>
             </div>
           </div>
 
@@ -1905,37 +1905,37 @@
                 <div>
                   <h4 data-i18n="help.q1">What does ASTRA do?</h4>
                   <p data-i18n="help.a1">ASTRA connects a soil sensor to your field, studies moisture, temperature, pH and salinity for a few days, then recommends the best crops to sow. Once you confirm a crop, it switches to a daily care dashboard for irrigation, growth and market tracking.</p>
-                </div><span class="badge ok">FAQ</span>
+                </div><span class="badge ok" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q2">When should I reset?</h4>
                   <p data-i18n="help.a2">Reset only when you want to start completely fresh -- a new field, a new crop cycle, or if the sensor pairing becomes unreliable. Resetting clears the on-device soil-analysis history and crop profile, so for day-to-day adjustments use Water Plan overrides instead.</p>
-                </div><span class="badge warn">FAQ</span>
+                </div><span class="badge warn" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q3">Why is crop selection after analysis?</h4>
                   <p data-i18n="help.a3">ASTRA needs a real baseline of your soil's moisture, temperature and salinity behaviour over several days before it can recommend a crop responsibly. Skipping this step would mean guessing instead of measuring.</p>
-                </div><span class="badge blue">FAQ</span>
+                </div><span class="badge blue" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q4">How does Water Plan work?</h4>
                   <p data-i18n="help.a4">Water Plan compares your crop's ideal moisture range against live sensor readings and today's weather to estimate how much and when to irrigate. It automatically holds back watering when rain is expected, and you can override its suggestion for a single day.</p>
-                </div><span class="badge blue">FAQ</span>
+                </div><span class="badge blue" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q5">What happens if my phone loses connection to the sensor?</h4>
                   <p data-i18n="help.a5">ASTRA keeps working without your phone. Your crop and irrigation settings are synced to the sensor once at setup and again once every day; the sensor uses that saved profile to keep making watering decisions on its own until the connection returns.</p>
-                </div><span class="badge ok">FAQ</span>
+                </div><span class="badge ok" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.q6">Can I use ASTRA in my own language?</h4>
                   <p data-i18n="help.a6">Yes. Open Settings and choose your language -- ASTRA supports English plus 22 Indian languages, and the whole interface updates immediately without losing any of your saved data.</p>
-                </div><span class="badge ok">FAQ</span>
+                </div><span class="badge ok" data-i18n="nav.help">Help</span>
               </div>
             </div>
           </div>
@@ -1947,19 +1947,19 @@
                 <div>
                   <h4 data-i18n="help.s1">Email support</h4>
                   <p><a href="mailto:support@astra.local">support@astra.local</a></p>
-                </div><span class="badge ok">Email</span>
+                </div><span class="badge ok" data-i18n="help.support">Support</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.s2">What to include</h4>
                   <p data-i18n="help.s2_desc">Share your ASTRA device name, the page you were on, and a short description of what went wrong -- this helps us reply faster.</p>
-                </div><span class="badge blue">Support</span>
+                </div><span class="badge blue" data-i18n="help.support">Support</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.s3">Response use</h4>
                   <p data-i18n="help.s3_desc">We reply by email, usually within 1-2 working days, only about the issue you raised.</p>
-                </div><span class="badge blue">Support</span>
+                </div><span class="badge blue" data-i18n="help.support">Support</span>
               </div>
             </div>
           </div>
@@ -2019,33 +2019,33 @@
                 <div>
                   <h4 data-i18n="help.m1">Step 1 — Setup</h4>
                   <p data-i18n="help.m1_desc">Connect the device and name the field sensor clearly.</p>
-                </div><span class="badge blue">Manual</span>
+                </div><span class="badge blue" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m2">Step 2 — Soil analysis</h4>
                   <p data-i18n="help.m2_desc">Let ASTRA run for a few days before sowing so the recommendation is based on actual soil
                     behaviour.</p>
-                </div><span class="badge blue">Manual</span>
+                </div><span class="badge blue" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m3">Step 3 — Confirm crop</h4>
                   <p data-i18n="help.m3_desc">Pick one crop from the recommendation list and confirm it to enter the main dashboard.</p>
-                </div><span class="badge blue">Manual</span>
+                </div><span class="badge blue" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m4">Step 4 — Daily use</h4>
                   <p data-i18n="help.m4_desc">Use Dashboard for status, Water Plan for irrigation estimate, and Help whenever you need
                     support.</p>
-                </div><span class="badge ok">Manual</span>
+                </div><span class="badge ok" data-i18n="nav.help">Help</span>
               </div>
               <div class="list-item">
                 <div>
                   <h4 data-i18n="help.m5">Step 5 — Offline &amp; language</h4>
                   <p data-i18n="help.m5_desc">ASTRA keeps irrigating from its last saved profile even without a phone connected, and you can switch between English and 21 other languages any time from Settings.</p>
-                </div><span class="badge ok">Manual</span>
+                </div><span class="badge ok" data-i18n="nav.help">Help</span>
               </div>
             </div>
           </div>
@@ -2365,16 +2365,46 @@ const crops = {
     // up advisory.<code>.title / advisory.<code>.text in the active lang/*.json file and
     // substitutes {param} tokens; falls back to the raw English fields for an item with no code
     // (e.g. an older backend response, or a client-side "Syncing Data..." placeholder).
+    // The server's one-word tags, shown with words that already exist in every language.
+    const ADVISORY_TAGS = {
+      Water: () => t('badge.water', 'Water'), Drain: () => t('badge.water', 'Water'),
+      Weather: () => t('insight.weather', 'Weather'), Heat: () => t('insight.weather', 'Weather'),
+      Stable: () => t('badge.fit', 'Fit'), Fit: () => t('badge.fit', 'Fit'), Clear: () => t('badge.fit', 'Fit'),
+      Salt: () => t('cd.f_salinity', 'Soil salinity (EC)'),
+      Nutrition: () => t('cd.f_npk', 'Soil nutrients (N, P, K)'), Pause: () => t('cd.f_npk', 'Soil nutrients (N, P, K)')
+    };
+    function fillAdvisory(text, params) {
+      Object.entries(params || {}).forEach(([p, value]) => {
+        const crop = p === 'crop' && cropFromKey(String(value).toLowerCase());
+        text = text.split('{' + p + '}').join(crop ? translatedCropName(crop) : value);
+      });
+      return text;
+    }
+    // Why the watering engine decided to water or wait. The server sends a code and its values.
+    const WATERING_REASONS = {
+      wet: () => t('watering.r_wet', 'Soil moisture is {m}%, at or above the {th}% limit.'),
+      dry_unknown: () => t('watering.r_dry_unknown', 'Soil moisture is {m}%, below the {th}% limit. No rain forecast is available, so only soil moisture was used.'),
+      dry_norain: () => t('watering.r_dry_norain', 'Soil moisture is {m}%, below the {th}% limit, and no rain is expected today.'),
+      rain_wait: () => t('watering.r_rain_wait', 'Rain is expected in about {h} hours. Until then soil moisture should stay near {p}%, above {f}%.'),
+      rain_dry: () => t('watering.r_rain_dry', 'Rain is expected in about {h} hours, but soil moisture may fall to {p}% first, below {f}%.'),
+      cooling: () => t('watering.r_cooling', 'The air has cooled by {d}°C. ASTRA will check again in 15 minutes before watering.'),
+      ask: () => t('watering.r_ask', 'It is not clear when rain will come. Water now? Watering starts in 10 minutes if there is no answer.'),
+      no_answer: () => t('watering.r_no_answer', 'No answer came in time, so watering starts now.'),
+      answered: () => t('watering.r_answered', 'You answered the watering question.'),
+      force: () => t('watering.r_force', 'Watering is set to always on.'),
+      prevent: () => t('watering.r_prevent', 'Automatic watering is turned off.'),
+      auto: () => t('watering.r_auto', 'Watering is automatic again.')
+    };
+    function wateringReason() {
+      const decision = wateringStatus?.last_decision;
+      const text = WATERING_REASONS[decision?.reason_code]?.();
+      return text ? fillAdvisory(text, decision.reason_params) : decision?.reason || '';
+    }
     function translatedAdvisoryItem(item) {
       if (!item || !item.code) return item;
-      const params = item.params || {};
-      let title = t('advisory.' + item.code + '.title', item.title);
-      let text = t('advisory.' + item.code + '.text', item.text);
-      Object.keys(params).forEach(p => {
-        title = title.split('{' + p + '}').join(params[p]);
-        text = text.split('{' + p + '}').join(params[p]);
-      });
-      return { ...item, title, text };
+      const title = fillAdvisory(t('advisory.' + item.code + '.title', item.title), item.params);
+      const text = fillAdvisory(t('advisory.' + item.code + '.text', item.text), item.params);
+      return { ...item, title, text, tag: ADVISORY_TAGS[item.tag]?.() || item.tag };
     }
 
     const defaultState = {
@@ -2696,6 +2726,7 @@ const crops = {
       });
       translate('[data-i18n]', 'i18n', n => n.textContent, (n, v) => { n.textContent = v; });
       translate('[data-i18n-ph]', 'i18nPh', n => n.placeholder, (n, v) => { n.placeholder = v; n.setAttribute('aria-label', v); });
+      document.querySelectorAll('#analysisDaysSelect option:not([data-i18n])').forEach(o => { o.textContent = `${o.value} ${t('analysis.days_suffix', 'days')}`; });
       const lang = languages.find(l => l.code === state.language);
       document.documentElement.lang = state.language || 'en';
       document.documentElement.dir = lang?.dir || 'ltr';
@@ -3837,17 +3868,13 @@ const crops = {
 
       const engineState = wateringStatus.state;
       let statusText;
-      // wateringStatus.last_decision.reason / engine "reason" text is backend-generated; a
-      // structured reason_code (Phase 2 of the i18n rollout, matching REJECTION_TEMPLATES) will
-      // route it through translatedScheduleReason()-style lookup. Frontend-authored copy below
-      // is translated now; the raw backend reason remains a fallback where no code is present.
       if (engineState === 'waiting_recheck' && wateringStatus.pending_deadline) {
         const mins = Math.max(0, Math.round((wateringStatus.pending_deadline - Date.now() / 1000) / 60));
         statusText = `${t('watering.rechecking_in', 'Rechecking in')} ${mins} ${t('unit.min_short', 'min')} -- ${t('watering.temp_dropped', 'temperature has dropped, holding off on watering for now.')}`;
       } else if (engineState === 'asking_farmer') {
-        statusText = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || t('watering.waiting_farmer_decision', 'Waiting on a farmer decision.');
+        statusText = wateringReason() || t('watering.waiting_farmer_decision', 'Waiting on a farmer decision.');
       } else if (wateringStatus.last_decision) {
-        statusText = wateringStatus.last_decision.reason;
+        statusText = wateringReason();
       } else {
         statusText = t('watering.no_decision_yet', 'No watering decision yet.');
       }
@@ -3855,7 +3882,7 @@ const crops = {
 
       if (engineState === 'asking_farmer' && wateringStatus.pending_deadline) {
         askWrap.hidden = false;
-        el('askFarmerReasonText').textContent = (wateringStatus.last_decision && wateringStatus.last_decision.reason) || t('watering.should_water_now', 'Should the field be watered now?');
+        el('askFarmerReasonText').textContent = wateringReason() || t('watering.should_water_now', 'Should the field be watered now?');
         const tick = () => {
           const remaining = wateringStatus.pending_deadline - Date.now() / 1000;
           el('askFarmerCountdownText').textContent = remaining > 0
@@ -4896,14 +4923,12 @@ const crops = {
           let actionTitle = pd.action_title || t('insight.engine_advisory', 'Engine Advisory');
           if (pd.action_title_code) {
             actionTitle = t('advisory.' + pd.action_title_code + '.title', pd.action_title || actionTitle);
-            const params = pd.action_title_params || {};
-            Object.keys(params).forEach(p => { actionTitle = actionTitle.split('{' + p + '}').join(params[p]); });
+            actionTitle = fillAdvisory(actionTitle, pd.action_title_params);
           }
           let traceText = pd.vernacular_trace || t('insight.engine_motive_fallback', 'Motive derived from backend computational engine.');
           if (pd.trace_code) {
             traceText = t('advisory.' + pd.trace_code + '.text', pd.vernacular_trace || traceText);
-            const tparams = pd.trace_params || {};
-            Object.keys(tparams).forEach(p => { traceText = traceText.split('{' + p + '}').join(tparams[p]); });
+            traceText = fillAdvisory(traceText, pd.trace_params);
           }
           items.push({
             title: actionTitle,

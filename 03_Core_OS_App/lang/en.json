@@ -813,5 +813,21 @@
   "crop.category.pulse": "Pulse",
   "crop.category.spice": "Spice",
   "crop.category.fruit": "Fruit",
-  "ui.months": "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec"
+  "ui.months": "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec",
+  "watering.r_wet": "Soil moisture is {m}%, at or above the {th}% limit.",
+  "watering.r_dry_unknown": "Soil moisture is {m}%, below the {th}% limit. No rain forecast is available, so only soil moisture was used.",
+  "watering.r_dry_norain": "Soil moisture is {m}%, below the {th}% limit, and no rain is expected today.",
+  "watering.r_rain_wait": "Rain is expected in about {h} hours. Until then soil moisture should stay near {p}%, above {f}%.",
+  "watering.r_rain_dry": "Rain is expected in about {h} hours, but soil moisture may fall to {p}% first, below {f}%.",
+  "watering.r_cooling": "The air has cooled by {d}°C. ASTRA will check again in 15 minutes before watering.",
+  "watering.r_ask": "It is not clear when rain will come. Water now? Watering starts in 10 minutes if there is no answer.",
+  "watering.r_no_answer": "No answer came in time, so watering starts now.",
+  "watering.r_answered": "You answered the watering question.",
+  "watering.r_force": "Watering is set to always on.",
+  "watering.r_prevent": "Automatic watering is turned off.",
+  "watering.r_auto": "Watering is automatic again.",
+  "ui.sync_now": "Sync now",
+  "ui.sample_note": "This button adds one extra reading now. Automatic readings are taken every 30 minutes.",
+  "ui.test_note": "For testing only. One reading is not enough for reliable advice. Do not use it for a real field.",
+  "nav.device": "Device Connection & Health"
 }

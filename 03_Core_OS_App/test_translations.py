@@ -21,6 +21,17 @@ class Translations(unittest.TestCase):
         for factor in crop_decision.WEIGHTS:
             self.assertRegex(page, r"\b%s: \(\) => t\('" % factor)
 
+    def test_every_watering_reason_has_a_translated_sentence(self):
+        page, server = check.read('Core_UI.html'), check.read('astra_backend.py')
+        calls = re.findall(r'self\._record_decision\(.*', server)
+        codes = [re.search(r', [\d.a-z]+, "(\w+)"(.*)\)$', c) for c in calls]
+        self.assertTrue(calls and all(codes), 'every watering decision needs a reason code')
+        english = check.read('lang', 'en.json')
+        for code, params in (c.groups() for c in codes):
+            self.assertIn(f"t('watering.r_{code}'", page)
+            sent = sorted('{%s}' % p for p in re.findall(r'(\w+)=', params))
+            self.assertEqual(check.placeholders(english[f'watering.r_{code}']), sent, code)
+
     def test_every_language_has_twelve_months(self):
         for code in check.languages(check.read('Core_UI.html')):
             months = check.read('lang', f'{code}.json')['ui.months'].split(',')

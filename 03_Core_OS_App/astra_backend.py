@@ -1935,11 +1935,14 @@ class WateringDecisionEngine:
         self._lock = threading.Lock()
         self.last_moisture_pct = None  # see _record_decision()'s Firebase push
 
-    def _record_decision(self, should_water, reason, confidence):
+    def _record_decision(self, should_water, reason, confidence, code, **params):
+        # The page translates `code` and `params`. `reason` stays in English for logs and history.
         entry = {
             "timestamp": time.time(),
             "should_water": should_water,
             "reason": reason,
+            "reason_code": code,
+            "reason_params": {k: round(v, 1) for k, v in params.items()},
             "state": self.state,
             "confidence": round(confidence, 2),
             "pending_deadline": self.pending_deadline,
@@ -1962,11 +1965,11 @@ class WateringDecisionEngine:
             self.pending_deadline = None  # any override change cancels pending WAIT_RECHECK/ASK_FARMER
             self.state = "idle" if mode == "auto" else "overridden"
             if mode == "force":
-                self._record_decision(True, "Override set to FORCE: watering will run regardless of the decision tree.", 1.0)
+                self._record_decision(True, "Override set to FORCE: watering will run regardless of the decision tree.", 1.0, "force")
             elif mode == "prevent":
-                self._record_decision(False, "Override set to PREVENT: auto-watering is disabled.", 1.0)
+                self._record_decision(False, "Override set to PREVENT: auto-watering is disabled.", 1.0, "prevent")
             else:
-                self._record_decision(False, "Override cleared back to AUTO.", 0.5)
+                self._record_decision(False, "Override cleared back to AUTO.", 0.5, "auto")
             return self.last_decision
 
     def set_moisture_threshold(self, value):
@@ -1985,7 +1988,7 @@ class WateringDecisionEngine:
         with self._lock:
             if self.state != "asking_farmer":
                 return None
-            entry = self._record_decision(bool(answer_bool), "Farmer answered the ASK_FARMER prompt directly.", 0.95)
+            entry = self._record_decision(bool(answer_bool), "Farmer answered the ASK_FARMER prompt directly.", 0.95, "answered")
             self.state = "idle"
             self.pending_deadline = None
             return entry
@@ -2022,13 +2025,13 @@ class WateringDecisionEngine:
                 self.state = "overridden"
                 self.pending_deadline = None
                 if not self.last_decision or not self.last_decision.get("should_water"):
-                    self._record_decision(True, "Override: FORCE watering mode is active.", 1.0)
+                    self._record_decision(True, "Override: FORCE watering mode is active.", 1.0, "force")
                 return self.last_decision
             if self.override_mode == "prevent":
                 self.state = "overridden"
                 self.pending_deadline = None
                 if not self.last_decision or self.last_decision.get("should_water"):
-                    self._record_decision(False, "Override: PREVENT auto-watering mode is active.", 1.0)
+                    self._record_decision(False, "Override: PREVENT auto-watering mode is active.", 1.0, "prevent")
                 return self.last_decision
 
             # Resolve elapsed pending deadlines.
@@ -2036,7 +2039,7 @@ class WateringDecisionEngine:
                 self.state = "idle"
                 self.pending_deadline = None
             if self.state == "asking_farmer" and self.pending_deadline and now >= self.pending_deadline:
-                self._record_decision(True, "ASK_FARMER deadline elapsed with no farmer response; fail-safe WATER NOW.", 0.5)
+                self._record_decision(True, "ASK_FARMER deadline elapsed with no farmer response; fail-safe WATER NOW.", 0.5, "no_answer")
                 self.state = "idle"
                 self.pending_deadline = None
                 return self.last_decision
@@ -2060,7 +2063,7 @@ class WateringDecisionEngine:
             if moisture_pct >= self.moisture_threshold:
                 self.state = "idle"
                 self.pending_deadline = None
-                self._record_decision(False, f"Soil moisture {moisture_pct:.1f}% is at/above the {self.moisture_threshold:.0f}% threshold.", 0.9)
+                self._record_decision(False, f"Soil moisture {moisture_pct:.1f}% is at/above the {self.moisture_threshold:.0f}% threshold.", 0.9, "wet", m=moisture_pct, th=self.moisture_threshold)
                 return self.last_decision
 
             rain_expected = bool(rain_prob_today is not None and rain_prob_today > 50)
@@ -2070,14 +2073,14 @@ class WateringDecisionEngine:
                 # Dry soil still needs water, but do not claim to know that it will stay dry.
                 self.state = "idle"
                 self.pending_deadline = None
-                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold. Rain forecast unavailable, so this uses soil moisture only.", 0.6)
+                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold. Rain forecast unavailable, so this uses soil moisture only.", 0.6, "dry_unknown", m=moisture_pct, th=self.moisture_threshold)
                 return self.last_decision
 
             if not rain_expected:
                 self.state = "idle"
                 self.pending_deadline = None
                 conf = max(0.3, min(0.95, 0.75 + live_conf_bonus))
-                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold and no rain is expected today.", conf)
+                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold and no rain is expected today.", conf, "dry_norain", m=moisture_pct, th=self.moisture_threshold)
                 return self.last_decision
 
             if hours_to_rain is not None and hours_to_rain <= 3.0:
@@ -2087,22 +2090,22 @@ class WateringDecisionEngine:
                 if projected >= self.SUSTAIN_FLOOR:
                     self.state = "waiting_for_rain"
                     self.pending_deadline = None
-                    self._record_decision(False, f"Rain expected within ~{hours_to_rain:.1f}h; projected moisture {projected:.1f}% stays above the {self.SUSTAIN_FLOOR:.0f}% sustain floor.", conf)
+                    self._record_decision(False, f"Rain expected within ~{hours_to_rain:.1f}h; projected moisture {projected:.1f}% stays above the {self.SUSTAIN_FLOOR:.0f}% sustain floor.", conf, "rain_wait", h=hours_to_rain, p=projected, f=self.SUSTAIN_FLOOR)
                 else:
                     self.state = "idle"
                     self.pending_deadline = None
-                    self._record_decision(True, f"Rain expected within ~{hours_to_rain:.1f}h but soil is projected to drop to {projected:.1f}% (below the {self.SUSTAIN_FLOOR:.0f}% sustain floor) first.", conf)
+                    self._record_decision(True, f"Rain expected within ~{hours_to_rain:.1f}h but soil is projected to drop to {projected:.1f}% (below the {self.SUSTAIN_FLOOR:.0f}% sustain floor) first.", conf, "rain_dry", h=hours_to_rain, p=projected, f=self.SUSTAIN_FLOOR)
                 return self.last_decision
 
             # Rain delayed beyond ~3h, or only a daily-bulletin rain call with unknown timing.
             if temp_drop >= self.TEMP_DROP_THRESHOLD_C:
                 self.state = "waiting_recheck"
                 self.pending_deadline = now + self.RECHECK_DELAY_SECONDS
-                self._record_decision(False, f"Temperature baseline dropped {temp_drop:.1f}°C (>= {self.TEMP_DROP_THRESHOLD_C:.0f}°C); re-checking in 15 min before watering.", 0.6)
+                self._record_decision(False, f"Temperature baseline dropped {temp_drop:.1f}°C (>= {self.TEMP_DROP_THRESHOLD_C:.0f}°C); re-checking in 15 min before watering.", 0.6, "cooling", d=temp_drop)
             else:
                 self.state = "asking_farmer"
                 self.pending_deadline = now + self.ASK_FARMER_DELAY_SECONDS
-                self._record_decision(False, "Rain timing is unclear and there is no cooling trend -- asking farmer; will auto-water in 10 min if there is no response.", 0.5)
+                self._record_decision(False, "Rain timing is unclear and there is no cooling trend -- asking farmer; will auto-water in 10 min if there is no response.", 0.5, "ask")
             return self.last_decision
 
     def get_status(self):
