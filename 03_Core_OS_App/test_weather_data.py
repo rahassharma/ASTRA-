@@ -116,7 +116,8 @@ class Offline(unittest.TestCase):
                        patch.object(urllib.request, 'getproxies', return_value={}),
                        patch.object(urllib.request, '_opener', None),
                        patch.object(api, '_push_engine_decision_to_firebase'),
-                       patch.dict(os.environ, {'ASTRA_MANAGED_ONLY': '0', 'IMD_EMAIL': '', 'IMD_PASSWORD': '', 'IMD_API_KEY': ''})]
+                       patch.object(api, '_imd_refresh_configured', return_value=False),
+                       patch.dict(os.environ, {'ASTRA_MANAGED_ONLY': '0'})]
         for p in cls.patches:
             p.start()
         cls.server = api.ReusableHTTPServer(('127.0.0.1', 0), api.MasterASTRABackendHandler)
@@ -174,12 +175,13 @@ class Offline(unittest.TestCase):
         self.assertEqual(r['primary_decision']['action_code'], 'RAIN_OVERRIDE')
 
     def test_status_reports_data_date_not_file_date(self):
-        with patch.object(api, '_refresh_imd_data_background') as refresh:
+        with patch.object(api, '_imd_refresh_configured', return_value=False), \
+                patch.object(api, '_refresh_imd_data_background') as refresh:
             _, r = self.request('GET', '/api/status')
             refresh.assert_not_called()  # no credentials, so nothing to try
-        self.assertEqual((r['imd_data_issued_on'], r['imd_data_status'], r['imd_refresh_configured']),
-                         ('2026-08-08', 'expired', False))
-        self.assertEqual(self.request('POST', '/api/force-refresh', {'region_state': 'x'})[1]['status'], 'unavailable')
+            self.assertEqual((r['imd_data_issued_on'], r['imd_data_status'], r['imd_refresh_configured']),
+                             ('2026-08-08', 'expired', False))
+            self.assertEqual(self.request('POST', '/api/force-refresh', {'region_state': 'x'})[1]['status'], 'unavailable')
 
     def test_slow_price_service_does_not_hold_up_the_page(self):
         release = threading.Event()
