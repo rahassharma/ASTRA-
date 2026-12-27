@@ -749,8 +749,17 @@ _imd_last_failed = False  # IMD only accepts approved IP addresses, so valid cre
 
 
 def _imd_refresh_configured():
-    """Live IMD access needs all three values in the server environment."""
-    return all(os.environ.get(name) for name in IMD_CREDENTIAL_VARS)
+    """Live IMD access needs all three values, from DATA/imd_credentials.py or the environment."""
+    if all(os.environ.get(name) for name in IMD_CREDENTIAL_VARS):
+        return True
+    sys.path.insert(0, IMD_CREDENTIALS_DIR)
+    try:
+        import imd_config
+        return bool(imd_config.IMD_EMAIL and imd_config.IMD_PASSWORD and imd_config.IMD_API_KEY)
+    except ImportError:
+        return False
+    finally:
+        sys.path.remove(IMD_CREDENTIALS_DIR)
 
 
 def _refresh_imd_data_background():
