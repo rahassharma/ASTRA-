@@ -27,7 +27,9 @@ import asyncio
 import hmac
 import secrets
 print("[ASTRA] Loading runtime dependencies...", flush=True)
+import crop_decision
 import ml_engine
+import sunlight
 import weather_data
 import sqlite3
 import hashlib
@@ -50,7 +52,7 @@ IMD_CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspa
 # REAL 30-MINUTE ANALYSIS WITH ARDUINO DATA INTEGRATION
 # ============================================================================
 from collections import deque
-from datetime import datetime
+from datetime import date, datetime
 
 # Buffer for 30-minute rolling analysis (6 readings @ 5-min intervals)
 READINGS_30MIN = deque(maxlen=6)
@@ -1304,7 +1306,8 @@ class PenmanMonteithEngine:
     def compute_full_penman_monteith(
         t_max: float, t_min: float, t_mean: float, rh_max: float, rh_min: float,
         wind_speed_m_s: float, elevation_m: float = 300.0, latitude_deg: float = 32.73,
-        julian_day: int = 210, sunshine_hours: float = 9.5
+        julian_day: int = 210, sunshine_hours: float = 9.5,
+        sky_clearness: Optional[float] = None
     ) -> Dict[str, float]:
         p_kpa = 101.3 * math.pow((293.0 - 0.0065 * elevation_m) / 293.0, 5.26)
         gamma = 0.000665 * p_kpa
@@ -1330,8 +1333,11 @@ class PenmanMonteithEngine:
 
         daylight_n = (24.0 / math.pi) * omega_s
 
-        r_s = (0.25 + 0.50 * (sunshine_hours / daylight_n)) * r_a
         r_so = (0.75 + 2e-5 * elevation_m) * r_a
+        if sky_clearness is not None:  # measured by the light sensor
+            r_s = sky_clearness * r_so
+        else:
+            r_s = (0.25 + 0.50 * min(1.0, sunshine_hours / daylight_n)) * r_a
 
         r_ns = (1.0 - 0.23) * r_s
         sigma = 4.903e-9
@@ -1355,7 +1361,8 @@ class PenmanMonteithEngine:
             "vapor_pressure_deficit_vpd_kpa": round(vpd, 2),
             "actual_vapor_pressure_ea_kpa": round(e_a, 2),
             "saturation_vapor_pressure_es_kpa": round(e_s, 2),
-            "psychrometric_constant_gamma": round(gamma, 4)
+            "psychrometric_constant_gamma": round(gamma, 4),
+            "clearness": round(r_s / max(0.1, r_so), 3)
         }
 
 # ==================================================================================================
@@ -1363,11 +1370,11 @@ class PenmanMonteithEngine:
 # ==================================================================================================
 
 def _evaporation_speed_multiplier(current_moisture: float, moisture_min: float, moisture_max: float,
-                                   humidity: float, soil_temp: float, air_temp: float,
-                                   light_lux: float) -> float:
+                                   humidity: float, soil_temp: float, air_temp: float) -> float:
     """Internal-only composite factor that scales the ET0-based water requirement to real,
     current field conditions instead of weather alone. Blends BOTH moisture readings (soil
-    moisture + air humidity), BOTH temperature readings (soil + air), and light intensity.
+    moisture + air humidity) and BOTH temperature readings (soil + air). Light is not here: it
+    enters earlier, as solar radiation in the ET0 calculation (see sunlight.py).
     Deliberately NOT attached to any API response field and NOT shown in the UI -- callers
     only ever see the final liters/gallons figure it produces, never this multiplier itself.
     """
@@ -1389,15 +1396,7 @@ def _evaporation_speed_multiplier(current_moisture: float, moisture_min: float, 
     avg_temp = (soil_temp + air_temp) / 2.0
     temp_factor = max(0.75, min(1.35, 1.0 + (avg_temp - 25.0) * 0.02))
 
-    # 4) Light intensity -- more direct sun drives faster evaporation. Treat 0/missing lux as
-    #    "no data" -> neutral (1.0), never as "zero sun", since the BH1750 sensor is currently
-    #    disabled on the firmware and always reports 0.
-    if light_lux and light_lux > 0:
-        light_factor = max(0.85, min(1.3, 0.85 + (light_lux / 100000.0) * 0.3))
-    else:
-        light_factor = 1.0
-
-    multiplier = moisture_adequacy * humidity_factor * temp_factor * light_factor
+    multiplier = moisture_adequacy * humidity_factor * temp_factor
     return max(0.2, min(2.0, multiplier))
 
 # ==================================================================================================
@@ -1462,87 +1461,45 @@ INDIAN_STATES_MANDI_INDEX = [
     "West Bengal"
 ]
 
-def _range_fitness(value, lo, hi):
-    """Continuous 0-1 closeness score to an optimal [lo, hi] range (Gaussian around the center)."""
-    if hi <= lo:
-        return 1.0
-    center = (lo + hi) / 2.0
-    half = (hi - lo) / 2.0
-    sigma = max(half * 0.75, 0.01)
-    z = (value - center) / sigma
-    return math.exp(-0.5 * z * z)
-
-def _ec_fitness(value, limit):
-    """Tolerance-decay 0-1 score: 1.0 at zero EC (salinity), decaying towards the crop's tolerance limit."""
-    if limit <= 0:
-        return 1.0
-    frac = max(0.0, min(1.0, value / limit))
-    return max(0.0, 1.0 - frac * 0.6)
-
-def _compute_soil_fitness(info, soil_ph, soil_ec, current_moisture, current_temp):
-    """Continuous 0-1 agronomic suitability score (not just pass/fail) blending moisture, temp,
-    pH and EC (salinity) closeness to the crop's optimal ranges."""
-    ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
-    ec_limit = info.get("ec_limit", 4000)
-    m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
-    t_min, t_max = info.get("temp_opt", [15.0, 35.0])
-
-    moisture_f = _range_fitness(current_moisture, m_min, m_max)
-    temp_f = _range_fitness(current_temp, t_min, t_max)
-    ph_f = _range_fitness(soil_ph, ph_min, ph_max)
-    ec_f = _ec_fitness(soil_ec, ec_limit)
-
-    fitness = (moisture_f + temp_f + ph_f + ec_f) / 4.0
-    return max(0.0, min(1.0, fitness))
-
 class CropPlanningSimplexSolver:
-    """Linear Programming Crop Optimization Solver maximizing Total Net Profit (₹)."""
+    """Ranks every crop in the database. The rules and weights live in crop_decision.py."""
     @staticmethod
     def optimize_farm_allocation(total_land_ha: float = 5.0, water_budget_m3: float = 25000.0,
                                   mandi_prices: Optional[Dict[str, Any]] = None,
-                                  soil_ph: float = 6.5, soil_ec: float = 1600,
-                                  soil_npk: List[float] = [80.0, 40.0, 40.0],
-                                  imd_forecast: List[Dict[str, Any]] = None,
-                                  current_moisture: float = 45.0, current_temp: float = 25.0,
-                                  current_soil_temp: Optional[float] = None) -> List[Dict[str, Any]]:
+                                  soil_ph: Optional[float] = None, soil_ec: Optional[float] = 1600,
+                                  soil_npk: Optional[List[float]] = None,
+                                  imd_forecast: Optional[List[Dict[str, Any]]] = None,
+                                  current_moisture: Optional[float] = 45.0, current_temp: Optional[float] = 25.0,
+                                  current_soil_temp: Optional[float] = None,
+                                  tested_npk: Optional[Dict[str, Any]] = None,
+                                  sowing_date: Optional[date] = None,
+                                  region_state: str = "") -> List[Dict[str, Any]]:
         """
-        4-Step Crop Recommendation Algorithm
-        1. Hard Filter (Agronomic Feasibility) -- soil moisture, soil temp, air temp, pH,
-           salinity are ALL checked against the crop's real viable ranges here FIRST. A crop
-           that fails is rejected outright (rejection_reason set, excluded from ranking) --
-           it never reaches price/Pareto ranking no matter how profitable it is.
-        2. Yield Prediction Scoring
-        3. Market Demand & Price Forecasting
-        4. Financial Optimization & Ranking (Pareto balance of soil fitness vs price, among
-           ONLY the crops that survived Step 1)
+        Returns one entry per crop, best first. entry["decision"] explains the result factor by
+        factor (see crop_decision.score).
 
-        current_temp is ambient AIR temperature; current_soil_temp is root-zone SOIL
-        temperature (falls back to current_temp if not supplied, e.g. the unused default-args
-        call site at the /api/v1/market/crop-optimization GET route).
+        None means "not measured": the factor is left out of the score, never filled in.
+        soil_npk feeds the yield model only (assumed fertiliser level); tested_npk is a lab
+        result ({"n", "p", "k"} in kg/ha) and is the only nutrient value that is scored.
         """
-        resolved_soil_temp = current_soil_temp if current_soil_temp is not None else current_temp
-        if imd_forecast is None:
-            imd_forecast = []
-        if mandi_prices is None:
-            mandi_prices = {}
-        
-        mandi_lower = {k.lower(): v for k, v in mandi_prices.items()}
-        results = []
-        
-        # Determine global weather risk for upcoming critical stage
+        # A missing soil temperature must not silently become the air temperature.
+        readings = crop_decision.clean_readings(dict(
+            tested_npk if isinstance(tested_npk, dict) else {},
+            moisture=current_moisture, soil_temp=current_soil_temp, air_temp=current_temp,
+            salinity=soil_ec, ph=soil_ph))
+        sowing_date = sowing_date or crop_decision.today_in_india()
+        soil_npk = soil_npk or [80.0, 40.0, 40.0]
+        imd_forecast = imd_forecast or []
+        mandi_prices = mandi_prices or {}
+
+        # Heat and heavy rain in the forecast. Shown as a warning: it is the same for every crop.
         weather_penalty = 0.0
         for day in imd_forecast:
-            if day.get('t_max_c', 0) > 38:
+            if (day.get('t_max_c') or 0) > 38:
                 weather_penalty += 0.08
-            if day.get('rain_volume_mm', 0) > 40:
+            if (day.get('rain_volume_mm') or 0) > 40:
                 weather_penalty += 0.05
-        weather_penalty = min(weather_penalty, 0.4) # Max 40% penalty
-        
-        # Fallback floor only for a crop missing an explicit ec_min (shouldn't happen for
-        # anything in CROP_AGMARKNET_DATABASE -- every crop now carries its own ec_min, since a
-        # single universal 400 uS/cm floor incorrectly rejected legumes/millets bred for
-        # low-fertility soils). See project research note on EC thresholds.
-        EC_MIN_USCM_FALLBACK = 200.0
+        weather_penalty = min(weather_penalty, 0.4)
 
         # Each planning run reads one coherent configuration snapshot; no executable model files are loaded.
         import model_controls
@@ -1550,147 +1507,15 @@ class CropPlanningSimplexSolver:
         if model_controls.native_enabled():
             with FLEET.connect(False) as control_db:
                 planning_controls = model_controls.read_all(control_db)
+        refs = crop_decision.references(CROP_AGMARKNET_DATABASE)
+
+        results = []
         for key, default_info in CROP_AGMARKNET_DATABASE.items():
             control = planning_controls.get(key, {})
             info = dict(default_info, **control.get('baseline', {}))
-            # ==========================================
-            # STEP 1: Hard Filter (Agronomic Feasibility)
-            # ==========================================
-            # Any crop that fails ANY of these checks is rejected outright and NEVER reaches
-            # price/Pareto ranking -- no amount of mandi price can buy its way past a field
-            # that physically cannot grow it (e.g. moisture=0%, or temp far out of range).
-            ph_min, ph_max = info.get("ph_range", [5.5, 7.5])
-            ec_limit = info.get("ec_limit", 4000)
-            ec_min = info.get("ec_min", EC_MIN_USCM_FALLBACK)
-            m_min, m_max = info.get("moisture_opt", [20.0, 60.0])
-            t_min, t_max = info.get("temp_opt", [15.0, 35.0])
+            season = {"months": crop_decision.sowing_months(key, region_state),
+                      "fit": crop_decision.season_fit(key, sowing_date, region_state)}
 
-            # Margins around the crop's "optimal" band that still count as agronomically
-            # viable (not ideal, but survivable) -- beyond this, the crop is hard-rejected.
-            MOISTURE_HARD_MARGIN_PCT = 15.0
-            SOIL_TEMP_HARD_MARGIN_C = 8.0
-            AIR_TEMP_HARD_MARGIN_C = 12.0  # ambient air swings more than root-zone soil temp
-
-            # rejection_code / rejection_params are a structured, language-neutral companion to
-            # rejection_reason: the frontend's translatedRejectionReason() (REJECTION_TEMPLATES /
-            # REJECTION_DEFAULTS in Core_UI.html) uses these to build a natural-language sentence
-            # in the farmer's own language, with rejection_reason kept only as an English fallback
-            # for any client that hasn't picked up the structured fields yet.
-            #
-            # Every check below is evaluated independently (not a short-circuiting elif chain)
-            # so we know exactly how MANY things are wrong with this crop, not just the first
-            # one. That count drives the "near miss" feature just below: when only 1-2 factors
-            # are blocking a crop, we tell the farmer precisely what to fix and project what
-            # fit/profit they'd get if they did -- instead of silently dropping a crop that's
-            # one correction away from viable.
-            failing_checks = []
-            if not (ph_min <= soil_ph <= ph_max):
-                failing_checks.append((
-                    "ph_out_of_range",
-                    f"Soil pH {soil_ph} outside viable range ({ph_min}-{ph_max})",
-                    {"ph": soil_ph, "min": ph_min, "max": ph_max, "crop": key},
-                ))
-            if soil_ec < ec_min:
-                failing_checks.append((
-                    "ec_below_minimum",
-                    f"Soil EC {soil_ec} uS/cm is below the minimum ({ec_min} uS/cm) needed to sustain {info['name']} -- check sensor contact or soil nutrient status",
-                    {"ec": soil_ec, "min": ec_min, "crop": key},
-                ))
-            elif soil_ec > ec_limit:
-                failing_checks.append((
-                    "salinity_exceeds_limit",
-                    f"Soil EC {soil_ec} uS/cm exceeds crop tolerance ({ec_limit} uS/cm)",
-                    {"ec": soil_ec, "limit": ec_limit, "crop": key},
-                ))
-            if not (m_min - MOISTURE_HARD_MARGIN_PCT <= current_moisture <= m_max + MOISTURE_HARD_MARGIN_PCT):
-                failing_checks.append((
-                    "moisture_out_of_range",
-                    f"Soil moisture {current_moisture}% outside viable range for {info['name']} ({m_min}-{m_max}% optimal)",
-                    {"value": current_moisture, "min": m_min, "max": m_max, "crop": key},
-                ))
-            if not (t_min - SOIL_TEMP_HARD_MARGIN_C <= resolved_soil_temp <= t_max + SOIL_TEMP_HARD_MARGIN_C):
-                failing_checks.append((
-                    "soil_temp_out_of_range",
-                    f"Soil temperature {resolved_soil_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)",
-                    {"value": resolved_soil_temp, "min": t_min, "max": t_max, "crop": key},
-                ))
-            if not (t_min - AIR_TEMP_HARD_MARGIN_C <= current_temp <= t_max + AIR_TEMP_HARD_MARGIN_C):
-                failing_checks.append((
-                    "air_temp_out_of_range",
-                    f"Air temperature {current_temp}°C outside viable range for {info['name']} ({t_min}-{t_max}°C optimal)",
-                    {"value": current_temp, "min": t_min, "max": t_max, "crop": key},
-                ))
-
-            if failing_checks:
-                rejection_code, rejection, rejection_params = failing_checks[0]
-
-                near_miss = None
-                if 1 <= len(failing_checks) <= 2:
-                    # "What if you fixed it?" projection: clamp ONLY the failing input(s) to the
-                    # nearest edge of the crop's viable band, recompute agronomic fitness with the
-                    # corrected values, and estimate profit from this crop's baseline yield/price
-                    # (not the live ARIMA/weather-adjusted figures used for viable crops -- this is
-                    # a directional "would it fit" estimate, not a live-market forecast).
-                    codes = {c for c, _, _ in failing_checks}
-                    corrected_ph = min(max(soil_ph, ph_min), ph_max) if "ph_out_of_range" in codes else soil_ph
-                    corrected_ec = soil_ec
-                    if "ec_below_minimum" in codes:
-                        corrected_ec = ec_min
-                    elif "salinity_exceeds_limit" in codes:
-                        corrected_ec = ec_limit
-                    corrected_moisture = min(max(current_moisture, m_min), m_max) if "moisture_out_of_range" in codes else current_moisture
-                    corrected_soil_temp = min(max(resolved_soil_temp, t_min), t_max) if "soil_temp_out_of_range" in codes else resolved_soil_temp
-
-                    projected_fitness = _compute_soil_fitness(info, corrected_ph, corrected_ec, corrected_moisture, corrected_soil_temp)
-                    baseline_cost_ha = info["seeds"] + info["fertilizer"] + info["elec"] + info["labor"]
-                    projected_profit_ha = (info["yield"] * info["mandi_price"]) - baseline_cost_ha
-
-                    near_miss = {
-                        "blocking_factors": [c for c, _, _ in failing_checks],
-                        "corrected_inputs": {
-                            "ph": round(corrected_ph, 2),
-                            "ec_uscm": round(corrected_ec, 0),
-                            "moisture_pct": round(corrected_moisture, 1),
-                            "soil_temp_c": round(corrected_soil_temp, 1),
-                        },
-                        "projected_soil_fitness": round(projected_fitness, 3),
-                        "projected_profit_rs_per_ha": round(projected_profit_ha, 0),
-                        "projected_yield_qtl_ha_baseline": info["yield"],
-                        "projected_mandi_price_rs_qtl_baseline": info["mandi_price"],
-                    }
-
-                results.append({
-                    "crop_key": key,
-                    "crop_name": info["name"],
-                    "mandi_price_rs_qtl": 0,
-                    "price_source": "N/A",
-                    "market_name": "-",
-                    "profit_rs_per_ha": 0,
-                    "allocable_ha": 0,
-                    "total_net_profit_rs": -999999,
-                    "water_req_m3_ha": 0,
-                    "predicted_yield_qtl_ha": 0,
-                    "risk_penalty_pct": 0,
-                    "soil_fitness": 0.0,
-                    "price_fitness": 0.0,
-                    "pareto_score": 0.0,
-                    "rejection_reason": rejection,
-                    "rejection_code": rejection_code,
-                    "rejection_params": rejection_params,
-                    "near_miss": near_miss
-                })
-                continue
-                
-            # Continuous 0-1 agronomic suitability (Pareto balance input) -- NOT just pass/fail.
-            # Uses real root-zone SOIL temperature (not ambient air) since that's what actually
-            # governs germination/growth fitness; a crop already had to clear the air-temp hard
-            # filter above, so ambient stress is accounted for separately.
-            soil_fitness = _compute_soil_fitness(info, soil_ph, soil_ec, current_moisture, resolved_soil_temp)
-
-            # ==========================================
-            # STEP 2: Yield Prediction Scoring
-            # ==========================================
-            # Predict yield using True ML Random Forest
             if control.get('yield_model'):
                 predicted_yield = model_controls.predict_yield(control['yield_model'], info, soil_npk, imd_forecast)
             else:
@@ -1700,106 +1525,87 @@ class CropPlanningSimplexSolver:
                 except Exception as e:
                     print(f"[Solver] ML Predictor failed: {e}. Falling back to baseline.")
                     predicted_yield = info["yield"]
-            
-            opt_n, opt_p, opt_k = info.get("npk_opt", [100, 50, 50])
-            cur_n, cur_p, cur_k = soil_npk
-            
-            # NPK Gap calculation
-            n_gap = max(0, opt_n - cur_n)
-            p_gap = max(0, opt_p - cur_p)
-            k_gap = max(0, opt_k - cur_k)
-            total_gap_kg = n_gap + p_gap + k_gap
-            
-            # Fertilizer cost to bridge the gap (Assume ₹30 per kg of active nutrient)
-            extra_fert_cost = total_gap_kg * 30.0
-            
-            # ==========================================
-            # STEP 3: Market Demand & Price Forecasting
-            # ==========================================
-            # True ARIMA Time Series forecasting
+
+            # Fertiliser needed to reach the crop's requirement, at about Rs 30 per kg of nutrient.
+            gap_kg = sum(max(0, need - have) for need, have in zip(info["npk_opt"], soil_npk))
+            cost_ha = info["seeds"] + info["fertilizer"] + info["elec"] + info["labor"] + gap_kg * 30.0
+
             mandi_commodity, price_info = find_mandi_price(key, mandi_prices)
+            if price_info and not crop_decision.price_is_believable(price_info.get('modal_price'), info['mandi_price']):
+                print(f"[Solver] Ignoring implausible mandi price for {key}: {price_info.get('modal_price')}")
+                mandi_commodity, price_info = None, None
             if control.get('price_model'):
                 future_price = control['price_model']['value']
+                market_name, price_source = 'Admin-defined model', 'ADMIN MODEL'
             elif price_info:
                 future_price = price_info['modal_price']
+                market_name, price_source = price_info.get('market', 'Live Mandi'), 'LIVE'
             else:
+                market_name, price_source = 'MSP Baseline', 'MSP + ARIMA'
                 try:
                     price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
                     future_price = price_forecaster.predict_price(key)
                 except Exception as e:
                     print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
                     future_price = info['mandi_price']
-                
-            if price_info:
-                market_name = price_info.get('market', 'Live Mandi')
-                price_source = 'LIVE'
-            else:
-                market_name = 'MSP Baseline'
-                price_source = 'MSP + ARIMA'
-            if control.get('price_model'):
-                market_name = 'Admin-defined model'
-                price_source = 'ADMIN MODEL'
-                
-            # Local Proximity Weighting (Transport penalty: assume ₹50 per quintal flat cost)
-            transport_cost_per_qtl = 50.0 
-            projected_price = max(future_price - transport_cost_per_qtl, 0)
-            
-            # Local Proximity Weighting (Transport penalty: assume ₹50 per quintal flat cost)
-            transport_cost_per_qtl = 50.0 
-            projected_price = max(future_price - transport_cost_per_qtl, 0)
-            
-            # ==========================================
-            # STEP 4: Financial Optimization & Ranking
-            # ==========================================
-            cost_ha = info["seeds"] + info["fertilizer"] + info["elec"] + info["labor"] + extra_fert_cost
-            
-            profit_ha = (predicted_yield * projected_price) - cost_ha
-            
+            projected_price = max(future_price - 50.0, 0)  # Rs 50 per quintal for transport
+
+            profit_ha = predicted_yield * projected_price - cost_ha
             water_m3_ha = info["kc"] * 4500.0
-            max_ha_water = water_budget_m3 / max(1.0, water_m3_ha)
-            allocable_ha = min(total_land_ha, max_ha_water)
-            
-            total_net_profit = allocable_ha * profit_ha
-            
+            allocable_ha = min(total_land_ha, water_budget_m3 / max(1.0, water_m3_ha))
+
+            decision = crop_decision.score(key, info, readings, season, profit_ha, price_source == 'LIVE', refs)
+            failures = decision["failures"]
+            first = failures[0] if failures else {}
+            soil_fitness = decision["soil_fitness"]
+            income = next(f for f in decision["factors"] if f["factor"] == "income")
+
+            # One or two correctable soil problems in a crop that can be sown now: say what fixing
+            # them would give. Season and missing readings cannot be corrected in the field.
+            near_miss = None
+            codes = [f["code"] for f in failures]
+            if 1 <= len(codes) <= 2 and not {"out_of_season", "insufficient_data"} & set(codes):
+                def corrected(name, band):
+                    return None if readings[name] is None else min(max(readings[name], band[0]), band[1])
+                fixed = dict(readings, ph=corrected("ph", info["ph_range"]),
+                             salinity=corrected("salinity", [info["ec_min"], info["ec_limit"] / 2]),
+                             moisture=corrected("moisture", info["moisture_opt"]),
+                             soil_temp=corrected("soil_temp", info["temp_opt"]))
+                after = crop_decision.score(key, info, fixed, season, profit_ha, price_source == 'LIVE', refs)
+                near_miss = {
+                    "blocking_factors": codes,
+                    "projected_soil_fitness": after["soil_fitness"],
+                    "projected_profit_rs_per_ha": round(profit_ha, 0),
+                }
+
             results.append({
                 "crop_key": key,
                 "crop_name": info["name"],
                 "planning_model_source": control.get("source") if control else "Default synthetic models",
+                "decision": decision,
                 "mandi_price_rs_qtl": round(projected_price, 0),
                 "price_source": price_source,
                 "market_name": market_name,
                 "mandi_commodity": mandi_commodity,
                 "profit_rs_per_ha": round(profit_ha, 0),
                 "allocable_ha": round(allocable_ha, 2),
-                "total_net_profit_rs": round(total_net_profit, 0),
+                "total_net_profit_rs": round(allocable_ha * profit_ha, 0),
                 "water_req_m3_ha": round(water_m3_ha, 0),
                 "predicted_yield_qtl_ha": round(predicted_yield, 2),
                 "risk_penalty_pct": round(weather_penalty * 100, 1),
-                "soil_fitness": round(soil_fitness, 3),
-                "price_fitness": 0.0,       # filled in below, needs max price across all viable crops
-                "pareto_score": 0.0,        # filled in below
-                "_raw_price_for_pareto": projected_price,
-                "rejection_reason": None,
-                "rejection_code": None,
-                "rejection_params": None
+                "soil_fitness": soil_fitness,
+                "price_fitness": income["fit"],
+                # Older clients (Android app) rank by this. Same score, on a 0-1 scale.
+                "pareto_score": 0.0 if failures else round(decision["score"] / 100.0, 3),
+                "rejection_reason": first.get("text"),
+                "rejection_code": first.get("code"),
+                "rejection_params": first.get("params"),
+                "near_miss": near_miss
             })
-            
-        # ==========================================
-        # STEP 5: Pareto Balance (soil suitability vs price) -- PRIMARY recommendation order.
-        # Existing financial fields (total_net_profit_rs, predicted_yield_qtl_ha, etc.) are kept
-        # untouched for display; pareto_score decides display ORDER, not what's shown.
-        # ==========================================
-        viable = [r for r in results if r["rejection_reason"] is None]
-        max_price = max((r["_raw_price_for_pareto"] for r in viable), default=0.0)
-        for r in viable:
-            price_fitness = (r["_raw_price_for_pareto"] / max_price) if max_price > 0 else 0.0
-            price_fitness = max(0.0, min(1.0, price_fitness))
-            pareto_score = math.sqrt(max(0.0, r["soil_fitness"]) * price_fitness)
-            r["price_fitness"] = round(price_fitness, 3)
-            r["pareto_score"] = round(pareto_score, 3)
-            del r["_raw_price_for_pareto"]
 
-        results.sort(key=lambda x: x["pareto_score"], reverse=True)
+        # A crop clearly in season always comes before one at the edge of its season.
+        order = {"recommended": 0, "caution": 1}
+        results.sort(key=lambda r: (order.get(r["decision"]["status"], 2), -r["decision"]["score"]))
         return results
 
 # ==================================================================================================
@@ -2661,18 +2467,19 @@ def admin_crop_status():
     air_temp = latest.get("air_temp_c", 25.0) or 25.0
     humidity = latest.get("humidity_pct", 50.0) or 50.0
     ec = latest.get("ec_uscm", 0.0) or 0.0
-    assumed_soil_ph = 6.5  # ASTRA has no pH sensor -- this is a fixed assumption, not a live reading
+    readings = crop_decision.clean_readings({
+        "moisture": latest.get("moisture_pct"), "soil_temp": latest.get("soil_temp_c"),
+        "air_temp": latest.get("air_temp_c"), "salinity": latest.get("ec_uscm")})
+    refs = crop_decision.references(CROP_AGMARKNET_DATABASE)
+    no_season = {"months": [], "fit": None}  # the admin table shows soil fit only
 
     crops = []
     for key, info in CROP_AGMARKNET_DATABASE.items():
-        try:
-            fitness = _compute_soil_fitness(info, assumed_soil_ph, ec, moisture, soil_temp)
-        except Exception:
-            fitness = None
+        fitness = crop_decision.score(key, info, readings, no_season, 0.0, False, refs)["soil_fitness"]
         crops.append({
             "key": key,
             "name": info.get("name", key),
-            "fitness_0_1": round(fitness, 3) if fitness is not None else None,
+            "fitness_0_1": fitness,
             "mandi_price": info.get("mandi_price"),
             "ec_limit": info.get("ec_limit"),
             "moisture_opt": info.get("moisture_opt"),
@@ -2690,7 +2497,7 @@ def admin_crop_status():
         "reading_timestamp": latest.get("timestamp"),
         "inputs": {
             "moisture_pct": moisture, "soil_temp_c": soil_temp, "air_temp_c": air_temp,
-            "humidity_pct": humidity, "ec_uscm": ec, "assumed_soil_ph": assumed_soil_ph,
+            "humidity_pct": humidity, "ec_uscm": ec,
         },
         "crops": crops,
         "disease_risks": disease_risks,
@@ -3741,12 +3548,13 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             # NOTE: the frontend has always sent 'soil_temp' in this payload, but it was never
             # parsed here -- it was silently dropped, so the crop recommendation engine never
             # saw real soil temperature at all. Fixed as part of the hard-filter rework below.
-            soil_temp = self._parse_bounded_float(payload, 'soil_temp', 21.0, -10.0, 55.0)
+            # An unplugged soil probe (-127 C) must not block the whole advisory; the water
+            # calculation then uses the air temperature, and crop ranking treats it as missing.
+            soil_temp = crop_decision.usable('soil_temp', payload.get('soil_temp'))
+            if soil_temp is None:
+                soil_temp = air_temp
             humidity = self._parse_bounded_float(payload, 'humidity', 64.0, 0.0, 100.0)
-            # light_lux: BH1750 is currently disabled on the firmware (always reports 0) --
-            # 0/missing is treated as "no light data" (neutral), never as "zero sun", by the
-            # evaporation-speed model below. Once the sensor is re-enabled this starts adjusting
-            # the water requirement automatically, no other code changes needed.
+            # 0 or missing means no light sensor, never darkness (see sunlight.py).
             light_lux = self._parse_bounded_float(payload, 'light_lux', 0.0, 0.0, 200000.0)
             land_size_ha = self._parse_bounded_float(payload, 'land_size_ha', 1.0, 0.01, 10000.0)
         except ValueError as e:
@@ -3798,10 +3606,27 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         }
 
         # 2. Penman-Monteith & Crop Optimizations
+        _today = crop_decision.today_in_india()
+        _lat, _lon = sunlight.state_location(
+            weather_data.load_rows(os.path.join(IMD_CAPTURES_DIR, 'cityforecast_mapping.json')),
+            payload.get('region_state', ''))
         pm_res = PenmanMonteithEngine.compute_full_penman_monteith(
             t_max=air_temp + 5.0, t_min=air_temp - 4.5, t_mean=air_temp,
-            rh_max=humidity + 10.0, rh_min=humidity - 15.0, wind_speed_m_s=2.1
+            rh_max=min(100.0, humidity + 10.0), rh_min=max(0.0, humidity - 15.0), wind_speed_m_s=2.1,
+            latitude_deg=_lat, julian_day=_today.timetuple().tm_yday
         )
+        # Sunlight: compare the light readings with a clear sky at the same place and time.
+        _usual_clearness = pm_res["clearness"]
+        _now = time.time()
+        _light_log = payload.get('light_log') or [{"t": _now, "lux": light_lux}]
+        light_input = sunlight.sky_clearness(_light_log, _now, _lat, _lon, _usual_clearness)
+        if light_input["used"]:
+            pm_res = PenmanMonteithEngine.compute_full_penman_monteith(
+                t_max=air_temp + 5.0, t_min=air_temp - 4.5, t_mean=air_temp,
+                rh_max=min(100.0, humidity + 10.0), rh_min=max(0.0, humidity - 15.0), wind_speed_m_s=2.1,
+                latitude_deg=_lat, julian_day=_today.timetuple().tm_yday,
+                sky_clearness=light_input["clearness"]
+            )
         disease_risks = MicroclimateDiseasePredictor.evaluate_all_disease_risks(air_temp, humidity, raw_moisture)
         imd_data = payload.get('imd_data')
         enam_data = payload.get('enam_data')
@@ -3824,14 +3649,14 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         # Profitability matrix moved below IMD calculation
 
         # Base water requirement from ET0, then scaled by a real-time evaporation-speed factor
-        # (soil moisture + air humidity + soil temp + air temp + light) so the figure actually
+        # (soil moisture + air humidity + soil temp + air temp) so the figure actually
         # drops when the field is already wet, instead of tracking weather/ET0 alone regardless
         # of current moisture. The multiplier itself is intentionally never exposed via the API
         # or shown in the UI -- only the resulting liters/gallons number is.
         _moisture_min_for_water, _moisture_max_for_water = crop_targets.get('moisture', [30, 60])
         _evap_speed_multiplier = _evaporation_speed_multiplier(
             raw_moisture, _moisture_min_for_water, _moisture_max_for_water,
-            humidity, soil_temp, air_temp, light_lux
+            humidity, soil_temp, air_temp
         )
         et0_base_liters = pm_res["et0_mm_day"] * 10000 * land_size_ha * 0.75
         req_liters = int(max(0.0, et0_base_liters * _evap_speed_multiplier))
@@ -3881,22 +3706,27 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._send_json_error(400, str(e))
             return
-        # No NPK sensor exists on this hardware (confirmed: astra_node_uno_r4_ble_PRODUCTION.ino
-        # exposes only moisture/soil_temp/EC/humidity characteristics -- no N/P/K characteristic).
-        # The crop optimizer needs SOME npk value to function, so a default estimate is used --
-        # but it is labeled honestly via npk_source below rather than presented as measured.
-        default_soil_npk_no_sensor = [80.0, 40.0, 40.0]
-        npk_source = "default_estimate_no_npk_sensor"
+        # Crop ranking uses the average of the soil analysis when the client sends it, otherwise the
+        # live values it actually sent. Defaults filled in above for the water plan are not used.
+        # The board has no pH or NPK sensor; those come only from the farmer's lab test.
+        profile = payload.get('soil_profile')
+        if not isinstance(profile, dict):
+            profile = {'moisture': payload.get('raw_moisture'), 'soil_temp': payload.get('soil_temp'),
+                       'salinity': payload.get('ec_uscm')}
+        soil_test = payload.get('soil_test')
+        soil_test = soil_test if isinstance(soil_test, dict) else {}
         profitability_matrix = CropPlanningSimplexSolver.optimize_farm_allocation(
             total_land_ha=land_size_ha,
             mandi_prices=mandi_prices,
-            soil_ph=6.5, # Assume 6.5 neutral for now
-            soil_ec=soil_ec,
-            soil_npk=default_soil_npk_no_sensor,
+            soil_ph=soil_test.get('ph'),
+            soil_ec=profile.get('salinity'),
+            tested_npk={k: soil_test.get(k) for k in ('n', 'p', 'k')},
             imd_forecast=planning_forecast,
-            current_moisture=raw_moisture,
-            current_temp=air_temp,
-            current_soil_temp=soil_temp
+            current_moisture=profile.get('moisture'),
+            current_temp=aws_obs.get('curr_temp') or profile.get('air_temp') or payload.get('air_temp'),
+            current_soil_temp=profile.get('soil_temp'),
+            sowing_date=_today,
+            region_state=region_state
         )
 
         rule_code = "NORMAL"
@@ -4013,7 +3843,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             "timestamp": time.time(),
             "telemetry": {"raw_moisture": raw_moisture, "air_temp": air_temp, "humidity": humidity},
             "5day_soil_analytics": soil_5day_analysis,
-            "npk_source": npk_source,
+            "npk_source": "soil_test" if crop_decision.clean_readings(soil_test)["npk"] else "not_measured",
+            "decision_model": {"version": crop_decision.MODEL_VERSION, "weights": crop_decision.WEIGHTS,
+                               "date": _today.isoformat()},
+            "light_input": light_input,
             "imd_5day_forecast": weather,
             "profitability_matrix": profitability_matrix,
             "fao56_penman_monteith": pm_res,
