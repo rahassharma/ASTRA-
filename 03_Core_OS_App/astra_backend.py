@@ -22,13 +22,13 @@ import threading
 import sys
 import os
 import re
-import difflib
 import struct
 import asyncio
 import hmac
 import secrets
 print("[ASTRA] Loading runtime dependencies...", flush=True)
 import ml_engine
+import weather_data
 import sqlite3
 import hashlib
 from fleet import Fleet
@@ -615,7 +615,44 @@ def _fetch_mandi_records(filters: Dict[str, str], limit: int) -> List[Dict[str, 
     return []
 
 
+MANDI_WAIT_SECONDS = 12
+MANDI_RETRY_SECONDS = 120
+_MANDI_PENDING: Dict[Tuple[str, str], threading.Thread] = {}
+_MANDI_FAILED_AT: Dict[Tuple[str, str], float] = {}
+_mandi_lock = threading.Lock()
+
+
 def get_all_district_mandi_prices(state: str, district: str) -> Dict[str, Any]:
+    """District prices without letting a dead connection hold up the page.
+
+    Waits a few seconds, then returns the last known prices (or none) while a slow request
+    finishes in the background for the next call. A failed district is not retried for a while.
+    """
+    key = (state, district)
+    if not DATAGOV_API_KEY or not state or not district:
+        return {}
+    cached = _MANDI_CACHE.get(key)
+    if cached and time.time() - cached[0] < MANDI_CACHE_SECONDS:
+        return cached[1]
+    with _mandi_lock:
+        worker = _MANDI_PENDING.get(key)
+        if worker is None and time.time() - _MANDI_FAILED_AT.get(key, 0) < MANDI_RETRY_SECONDS:
+            return cached[1] if cached else {}
+        if worker is None:
+            def run():
+                try:
+                    _load_district_mandi_prices(state, district)
+                finally:
+                    with _mandi_lock:
+                        _MANDI_PENDING.pop(key, None)
+            worker = _MANDI_PENDING[key] = threading.Thread(target=run, daemon=True)
+            worker.start()
+    worker.join(MANDI_WAIT_SECONDS)
+    latest = _MANDI_CACHE.get(key)
+    return latest[1] if latest else {}
+
+
+def _load_district_mandi_prices(state: str, district: str) -> Dict[str, Any]:
     """
     ALL commodity prices trading today in the district.
     Returns dict: { commodity_name -> {modal_price, min_price, max_price, market, arrival_date} }
@@ -656,156 +693,33 @@ def get_all_district_mandi_prices(state: str, district: str) -> Dict[str, Any]:
                 continue
         print(f"[Mandi] {len(result)} commodities fetched for {district}, {state}")
         _MANDI_CACHE[(state, district)] = (time.time(), result)
+        _MANDI_FAILED_AT.pop((state, district), None)
     except Exception as e:
-        print(f"[Mandi] API failed for {district}, {state}: {e}")
+        _MANDI_FAILED_AT[(state, district)] = time.time()
+        print(f"[Mandi] API failed for {district}, {state}: {type(e).__name__}")
         if cached:
             return cached[1]
     return result
 
 
-def get_aws_current_conditions(district: str) -> Dict[str, Any]:
-    """
-    Read real-time observed conditions from the IMD AWS sensor file for the district.
-    Returns dict with curr_temp, feel_like, rh, wind_speed, weather_message, time_of_obs.
-    """
-    aws_path = os.path.join(IMD_CAPTURES_DIR, 'aws_data.json')
-    if not os.path.exists(aws_path):
-        return {}
-    try:
-        with open(aws_path, 'r') as f:
-            aws_data = json.load(f)
-        target = district.upper().replace(' ', '_')
-        # Find best matching station in the district
-        candidates = [
-            x for x in aws_data
-            if target in x.get('DISTRICT', '').upper().replace(' ', '_')
-            or district.upper() in x.get('DISTRICT', '').upper()
-        ]
-        if not candidates:
-            return {}
-        # Prefer station named same as district, else take first with CURR_TEMP
-        best = None
-        for c in candidates:
-            if c.get('CURR_TEMP') and c.get('CURR_TEMP') != 'null':
-                if best is None:
-                    best = c
-                # Prefer station named after district exactly
-                if district.upper() in c.get('STATION', '').upper():
-                    best = c
-                    break
-        if not best:
-            return {}
-        def safe_float(v):
-            try: return float(v)
-            except: return None
-        return {
-            'curr_temp': safe_float(best.get('CURR_TEMP')),
-            'feel_like': safe_float(best.get('Feel Like')),
-            'rh': safe_float(best.get('RH')),
-            'wind_speed': safe_float(best.get('WIND_SPEED')),
-            'min_temp': safe_float(best.get('MIN_TEMP')),
-            'max_temp': safe_float(best.get('MAX_TEMP')),
-            'rainfall': safe_float(best.get('RAINFALL')) or 0.0,
-            'weather_message': best.get('WEATHER_MESSAGE', ''),
-            'station': best.get('STATION', ''),
-            'time_of_obs': best.get('TIME', ''),
-        }
-    except Exception as e:
-        print(f"[AWS] Failed to read aws_data.json: {e}")
-        return {}
+def get_aws_current_conditions(district: str, state: str = "") -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Observed conditions from the IMD AWS capture, and their freshness.
 
-# ----------------------------------------------------------------------------
-# State -> station resolution (cityforecast_mapping.json), with fuzzy fallback.
-# Lets district/station matching prefer stations that actually belong to the
-# farmer's selected state instead of blind substring matching across all of India.
-# ----------------------------------------------------------------------------
-_STATE_STATION_CACHE = None  # {state_lower: [station_name, ...]}
+    Conditions are {} when no station in the district has a recent reading: an old observation
+    must never replace the live air temperature coming from the ASTRA device.
+    """
+    rows = weather_data.load_rows(os.path.join(IMD_CAPTURES_DIR, 'aws_data.json'))
+    return weather_data.current_conditions(rows, district, state)
 
 def _load_state_station_mapping():
-    """Load & cache cityforecast_mapping.json as {state_lower: [station names]}."""
-    global _STATE_STATION_CACHE
-    if _STATE_STATION_CACHE is not None:
-        return _STATE_STATION_CACHE
-    mapping = {}
-    map_path = os.path.join(IMD_CAPTURES_DIR, 'cityforecast_mapping.json')
-    try:
-        if os.path.exists(map_path):
-            with open(map_path, 'r') as f:
-                raw = json.load(f)
-            rows = raw.get('data', raw) if isinstance(raw, dict) else raw
-            if isinstance(rows, list):
-                for row in rows:
-                    state = str(row.get('states', '')).strip().lower()
-                    station = str(row.get('Station_Name', '')).strip()
-                    if state and station:
-                        mapping.setdefault(state, []).append(station)
-    except Exception as e:
-        print(f"[IMD] Failed to load cityforecast_mapping.json: {e}")
-        mapping = {}
-    _STATE_STATION_CACHE = mapping
+    """cityforecast_mapping.json as {lowercase state: [station names]}."""
+    mapping: Dict[str, List[str]] = {}
+    for row in weather_data.load_rows(os.path.join(IMD_CAPTURES_DIR, 'cityforecast_mapping.json')):
+        state = str(row.get('states', '')).strip().lower()
+        station = str(row.get('Station_Name', '')).strip()
+        if state and station:
+            mapping.setdefault(state, []).append(station)
     return mapping
-
-def _resolve_target_state(region_state):
-    """Fuzzy-resolve a farmer-entered state name to a key in the state->station mapping."""
-    if not region_state:
-        return None
-    mapping = _load_state_station_mapping()
-    target = region_state.strip().lower()
-    if target in mapping:
-        return target
-    close = difflib.get_close_matches(target, list(mapping.keys()), n=1, cutoff=0.5)
-    return close[0] if close else None
-
-def resolve_station_match(target_district, region_state, all_station_names):
-    """Resolve target_district to one of all_station_names, preferring stations that belong
-    to region_state. Tries exact/-city match, then substring, then difflib fuzzy (cutoff 0.5).
-    Falls back to all-India station names only if the state itself cannot be resolved.
-    Returns (matched_station_name_or_None, is_live_bool).
-    """
-    target = (target_district or "").strip().lower()
-    if not target:
-        return None, False
-
-    resolved_state = _resolve_target_state(region_state)
-    scoped_names = None
-    if resolved_state:
-        state_stations = set(_load_state_station_mapping().get(resolved_state, []))
-        scoped_names = [n for n in all_station_names if n in state_stations] or None
-
-    search_pool = scoped_names if scoped_names else list(all_station_names)
-
-    # Pass 1: exact / "-city" match
-    for name in search_pool:
-        n_lower = name.lower()
-        if n_lower == target or n_lower == f"{target}-city":
-            return name, True
-
-    # Pass 2: substring match
-    for name in search_pool:
-        n_lower = name.lower()
-        if target in n_lower or n_lower in target:
-            return name, True
-
-    # Pass 3: fuzzy match (cutoff 0.5), scoped to state first
-    close = difflib.get_close_matches(target, [n.lower() for n in search_pool], n=1, cutoff=0.5)
-    if close:
-        for name in search_pool:
-            if name.lower() == close[0]:
-                return name, True
-
-    # If we were scoped to a state and found nothing, retry against all-India station names.
-    if scoped_names is not None:
-        for name in all_station_names:
-            n_lower = name.lower()
-            if n_lower == target or n_lower == f"{target}-city" or target in n_lower or n_lower in target:
-                return name, True
-        close = difflib.get_close_matches(target, [n.lower() for n in all_station_names], n=1, cutoff=0.5)
-        if close:
-            for name in all_station_names:
-                if name.lower() == close[0]:
-                    return name, True
-
-    return None, False
 
 # Try parent directory first (local setup), then current directory (Render root directory setup)
 _parent_captures = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
@@ -825,59 +739,83 @@ if os.path.exists(_current_data):
 else:
     IMD_CREDENTIALS_DIR = _parent_data
 
-_imd_refresh_lock_timestamp = 0
+IMD_CREDENTIAL_VARS = ('IMD_EMAIL', 'IMD_PASSWORD', 'IMD_API_KEY')
+IMD_REFRESH_RETRY_SECONDS = 300
+_imd_refresh_lock = threading.Lock()
+_imd_last_attempt = 0.0
+_imd_last_failed = False  # IMD only accepts approved IP addresses, so valid credentials can still be refused
+
+
+def _imd_refresh_configured():
+    """Live IMD access needs all three values in the server environment."""
+    return all(os.environ.get(name) for name in IMD_CREDENTIAL_VARS)
+
 
 def _refresh_imd_data_background():
+    """Fetch new IMD captures. Returns False, leaving the saved files alone, when it cannot."""
     import subprocess
     import sys
-    global _imd_refresh_lock_timestamp
+    global _imd_last_attempt, _imd_last_failed
+    if not _imd_refresh_configured():
+        print(f"[IMD] Refresh skipped: set {', '.join(IMD_CREDENTIAL_VARS)} to enable it.")
+        return False
+    if not _imd_refresh_lock.acquire(blocking=False):
+        return False  # a refresh is already running
     try:
-        print("[IMD] Token expired. Running automated token refresh...")
-        subprocess.run([sys.executable, os.path.join(IMD_CREDENTIALS_DIR, "imd_01_get_token.py")], check=True)
+        _imd_last_attempt = time.time()
+        print("[IMD] Requesting token...")
+        subprocess.run([sys.executable, os.path.join(IMD_CREDENTIALS_DIR, "imd_01_get_token.py")], check=True, timeout=60)
         print("[IMD] Token acquired. Fetching new IMD data...")
-        subprocess.run([sys.executable, os.path.join(IMD_CREDENTIALS_DIR, "imd_02_hit_all_endpoints.py")], check=True)
+        subprocess.run([sys.executable, os.path.join(IMD_CREDENTIALS_DIR, "imd_02_hit_all_endpoints.py")], check=True, timeout=300)
         print("[IMD] Automated data refresh complete.")
+        _imd_last_failed = False
+        return True
     except Exception as e:
-        print(f"[IMD] Automated refresh failed: {e}")
+        _imd_last_failed = True
+        print(f"[IMD] Refresh failed, keeping the saved data: {type(e).__name__}. "
+              "Check that IMD has approved this machine's public IP address.")
+        return False
     finally:
-        _imd_refresh_lock_timestamp = 0
+        _imd_refresh_lock.release()
+
 
 def _get_imd_status():
-    """Return IMD cache freshness and token validity info, and trigger automated refresh if needed."""
+    """IMD cache age and token validity. Starts a refresh when the data is not from today.
+
+    Age comes from the date inside the IMD records. File times only say when the file was
+    copied: after a fresh clone or deploy they look new however old the forecast is.
+    """
     token_path = os.path.join(IMD_CREDENTIALS_DIR, 'imd_token.json')
     city_path = os.path.join(IMD_CAPTURES_DIR, 'cityforecastloc.json')
-    token_ok = False
+    issued = weather_data.newest_date(weather_data.load_rows(city_path))
+    today = weather_data.now_ist().date()
     token_expires = 0
-    cache_ok = os.path.exists(city_path)
-    cache_size_mb = 0
-    cache_age = 0
-    if cache_ok:
-        cache_size_mb = round(os.path.getsize(city_path) / 1e6, 1)
-        cache_age = time.time() - os.path.getmtime(city_path)
-    if os.path.exists(token_path):
-        try:
-            with open(token_path, 'r') as f:
-                tok = json.load(f)
-            token_expires = tok.get('expires_at', 0)
-            token_ok = token_expires > time.time()
-        except Exception:
-            pass
-            
-    needs_refresh = not cache_ok or cache_age > 43200
-    
-    if needs_refresh:
-        global _imd_refresh_lock_timestamp
-        if time.time() - _imd_refresh_lock_timestamp > 300: # 5 min debounce
-            _imd_refresh_lock_timestamp = time.time()
-            threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
+    try:
+        with open(token_path, 'r') as f:
+            token_expires = json.load(f).get('expires_at', 0)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+    configured = _imd_refresh_configured()
+    try:
+        file_age, size_mb = time.time() - os.path.getmtime(city_path), round(os.path.getsize(city_path) / 1e6, 1)
+    except OSError:
+        file_age, size_mb = float('inf'), 0
+    needs_refresh = issued != today or file_age > 43200
+    if configured and needs_refresh and time.time() - _imd_last_attempt > IMD_REFRESH_RETRY_SECONDS:
+        threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
 
     return {
-        'token_valid': token_ok,
+        'token_valid': token_expires > time.time(),
         'token_expires_at': token_expires,
-        'cache_available': cache_ok,
-        'cache_size_mb': cache_size_mb,
+        'cache_available': issued is not None,
+        'cache_size_mb': size_mb,
+        'data_status': weather_data.age_status(issued, today) if issued else 'no_data',
+        'data_issued_on': issued.isoformat() if issued else None,
+        'data_age_days': (today - issued).days if issued else None,
+        'refresh_configured': configured,
+        'refresh_failed': _imd_last_failed,
     }
-
 
 def phrase_to_p_rain(phrase: str) -> float:
     if not phrase:
@@ -2100,88 +2038,31 @@ class VernacularTraceEngine:
 
 WATERING_MOISTURE_THRESHOLD_PCT = 35.0  # reused default "moisture below threshold" cutoff
 
-_NOWCAST_CACHE = {}  # {'district': [...], 'station': [...]} loaded once, refreshed by IMD refresh cycle
-
-def _load_nowcast_data():
-    """Load & cache districtnowcast.json / stationnowcast.json (IMD ~3-hour nowcast products)."""
-    global _NOWCAST_CACHE
-    if _NOWCAST_CACHE:
-        return _NOWCAST_CACHE
-    cache = {'district': [], 'station': []}
-    for key, fname in (('district', 'districtnowcast.json'), ('station', 'stationnowcast.json')):
-        try:
-            path = os.path.join(IMD_CAPTURES_DIR, fname)
-            if os.path.exists(path):
-                with open(path, 'r') as f:
-                    raw = json.load(f)
-                rows = raw.get('data', raw) if isinstance(raw, dict) else raw
-                if isinstance(rows, list):
-                    cache[key] = rows
-        except Exception as e:
-            print(f"[Nowcast] Failed to load {fname}: {e}")
-    _NOWCAST_CACHE = cache
-    return cache
-
 def _estimate_hours_to_rain(region_state, region_district):
-    """Use districtnowcast.json/stationnowcast.json (~3h IMD nowcast) to estimate hours-to-rain.
-    Returns a float number of hours if an active severe-weather nowcast is found for the resolved
-    district/state, else None (meaning: no nowcast hit -- daily-bulletin-only rain, timing unknown,
-    treated conservatively by the caller as 'not within 3 hours')."""
-    try:
-        nowcast = _load_nowcast_data()
-        target_district = (region_district or "").strip().upper()
-        target_state = (region_state or "").strip().upper()
-        now_struct = time.localtime()
-        now_minutes = now_struct.tm_hour * 60 + now_struct.tm_min
+    """Hours left in an IMD severe-weather nowcast that is in force now for this district.
+    None means no such nowcast (including one from an earlier day), so rain timing is unknown
+    and the caller treats it conservatively as "not within 3 hours"."""
+    target = (region_district or "").strip().upper()
+    if not target:
+        return None
 
-        def _row_active(row):
-            color = str(row.get('color', '1'))
-            if color == '1':
-                return False
-            for i in range(1, 20):
-                if str(row.get(f'cat{i}', '0')) not in ('0', ''):
-                    return True
-            return False
+    def active(row):
+        return str(row.get('color', '1')) != '1' and any(
+            str(row.get(f'cat{i}', '0')) not in ('0', '', 'None') for i in range(1, 20))
 
-        def _hours_from_vupto(row):
-            vupto = str(row.get('vupto', '')).strip()
-            if len(vupto) < 3:
-                return None
-            vupto = vupto.zfill(4)
-            try:
-                v_hour, v_min = int(vupto[:2]), int(vupto[2:])
-            except ValueError:
-                return None
-            v_minutes = v_hour * 60 + v_min
-            delta = v_minutes - now_minutes
-            if delta < 0:
-                delta += 24 * 60  # window rolls into tomorrow
-            return max(0.1, delta / 60.0)
-
-        # District-level nowcast first.
-        for row in nowcast.get('district', []):
-            sd = str(row.get('State_District', '')).strip().upper()
-            if target_district and target_district in sd and _row_active(row):
-                hrs = _hours_from_vupto(row)
-                if hrs is not None:
-                    return hrs
-
-        # Station-level nowcast fallback.
-        for row in nowcast.get('station', []):
-            st = str(row.get('Station', '')).strip().upper()
-            if target_district and (target_district in st or st in target_district) and _row_active(row):
-                hrs = _hours_from_vupto(row)
-                if hrs is not None:
-                    return hrs
-    except Exception as e:
-        print(f"[Nowcast] hours-to-rain estimation failed: {e}")
-    return None  # unknown timing -> treated as "not within 3 hours" by the caller
+    for fname, column in (('districtnowcast.json', 'State_District'), ('stationnowcast.json', 'Station')):
+        for row in weather_data.load_rows(os.path.join(IMD_CAPTURES_DIR, fname)):
+            if target in str(row.get(column, '')).strip().upper() and active(row):
+                hours = weather_data.hours_left_in_nowcast(row)
+                if hours is not None:
+                    return hours
+    return None
 
 
 # Most recent forecast snapshot from the last /api/compute-full-advisory call, so the watering
 # engine's own endpoints can reuse it without re-parsing IMD files on every poll.
 LATEST_IMD_SNAPSHOT = {
-    "rain_prob_today": 0.0,
+    "rain_prob_today": None,  # None = unknown, never "no rain"
     "imd_data_is_live": False,
     "region_state": "",
     "region_district": "",
@@ -2262,7 +2143,9 @@ class WateringDecisionEngine:
             self.history = self.history[-self.HISTORY_LIMIT:]
         self.last_decision = entry
         if not hasattr(self, "scoped_readings"):
-            _push_engine_decision_to_firebase(should_water, reason, self.last_moisture_pct, self.moisture_threshold)
+            # Off-thread: without internet this can block for seconds, and the engine lock is held here.
+            threading.Thread(target=_push_engine_decision_to_firebase, daemon=True,
+                             args=(should_water, reason, self.last_moisture_pct, self.moisture_threshold)).start()
         return entry
 
     def set_override(self, mode):
@@ -2375,7 +2258,14 @@ class WateringDecisionEngine:
                 return self.last_decision
 
             rain_expected = bool(rain_prob_today is not None and rain_prob_today > 50)
-            live_conf_bonus = 0.15 if imd_data_is_live else -0.15  # be more conservative on the synthetic fallback
+            live_conf_bonus = 0.15 if imd_data_is_live else -0.15  # be more conservative on a saved forecast
+
+            if rain_prob_today is None:
+                # Dry soil still needs water, but do not claim to know that it will stay dry.
+                self.state = "idle"
+                self.pending_deadline = None
+                self._record_decision(True, f"Moisture {moisture_pct:.1f}% is below the {self.moisture_threshold:.0f}% threshold. Rain forecast unavailable, so this uses soil moisture only.", 0.6)
+                return self.last_decision
 
             if not rain_expected:
                 self.state = "idle"
@@ -3200,6 +3090,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 "imd_token_expires_at": imd_info['token_expires_at'],
                 "imd_cache_available": imd_info['cache_available'],
                 "imd_cache_size_mb": imd_info['cache_size_mb'],
+                "imd_data_status": imd_info.get('data_status'),
+                "imd_data_issued_on": imd_info.get('data_issued_on'),
+                "imd_data_age_days": imd_info.get('data_age_days'),
+                "imd_refresh_configured": imd_info.get('refresh_configured', False),
             }
         elif path in ['/api/v1/market/mandi-prices', '/api/market/crop-profitability']:
             res = {"mandi_database": CROP_AGMARKNET_DATABASE, "states": INDIAN_STATES_MANDI_INDEX}
@@ -3590,12 +3484,17 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed_path == '/api/admin/force-refresh-imd':
-                threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
-                self.send_response(200)
+                configured = _imd_refresh_configured()
+                if configured:
+                    threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
+                    result = {"ok": True, "message": "IMD refresh started in background"}
+                else:
+                    result = {"ok": False, "error": f"IMD access is not configured. Set {', '.join(IMD_CREDENTIAL_VARS)} on the server."}
+                self.send_response(200 if configured else 503)
                 self.send_header('Content-Type', 'application/json')
                 self._set_cors_headers()
                 self.end_headers()
-                self.wfile.write(json.dumps({"ok": True, "message": "IMD refresh started in background"}).encode('utf-8'))
+                self.wfile.write(json.dumps(result).encode('utf-8'))
                 return
 
             if parsed_path == '/api/admin/crop-status':
@@ -3656,12 +3555,17 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             region_state    = payload.get('region_state', '')
             region_district = payload.get('region_district', '')
             print(f"[API] Force-refresh requested for {region_state} / {region_district}")
-            threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
+            configured = _imd_refresh_configured()
+            if configured:
+                threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self._set_cors_headers()
             self.end_headers()
-            self.wfile.write(json.dumps({"status": "ok", "message": "Refresh started in background"}).encode('utf-8'))
+            self.wfile.write(json.dumps({
+                "status": "ok" if configured else "unavailable",
+                "message": "Refresh started in background" if configured else "IMD access is not configured; using saved data.",
+            }).encode('utf-8'))
             return
         
         # ── Route: /api/device/connect ────────────────────────────────────────
@@ -3771,9 +3675,10 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 elif READINGS_30MIN:
                     air_temp_c = READINGS_30MIN[-1]['air_temp_c']
 
-            rain_prob_today = payload.get('rain_prob_today', LATEST_IMD_SNAPSHOT.get('rain_prob_today'))
-            imd_data_is_live = payload.get('imd_data_is_live', LATEST_IMD_SNAPSHOT.get('imd_data_is_live'))
-            hours_to_rain = payload.get('hours_to_rain', LATEST_IMD_SNAPSHOT.get('hours_to_rain'))
+            snapshot = LATEST_IMD_SNAPSHOT if time.time() - LATEST_IMD_SNAPSHOT.get('updated_at', 0) < 3600 else {}
+            rain_prob_today = payload.get('rain_prob_today', snapshot.get('rain_prob_today'))
+            imd_data_is_live = payload.get('imd_data_is_live', snapshot.get('imd_data_is_live'))
+            hours_to_rain = payload.get('hours_to_rain', snapshot.get('hours_to_rain'))
 
             if payload.get('moisture_threshold_pct') is not None:
                 WATERING_ENGINE.set_moisture_threshold(payload.get('moisture_threshold_pct'))
@@ -3908,7 +3813,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         mandi_prices = get_all_district_mandi_prices(region_state, region_district)
 
         # AWS real-time observed conditions for the district
-        aws_obs = get_aws_current_conditions(region_district)
+        aws_obs, aws_status = get_aws_current_conditions(region_district, region_state)
         if aws_obs.get('curr_temp'):
             print(f"[AWS] Using live sensor: {aws_obs['station']} @ {aws_obs['time_of_obs']} — {aws_obs['curr_temp']}°C, RH {aws_obs['rh']}%")
             # Override air_temp and humidity with real observed values
@@ -3933,97 +3838,18 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         req_gallons = int(req_liters * 0.264172)
         
         # 3. IMD Weather & Actionable Insights
-        imd_forecast_days = []
-        rain_prob_today = 0
-        
-        # Read from ASTRA/DATA/imd_captures/cityforecastloc.json
-        city_path = os.path.join(IMD_CAPTURES_DIR, 'cityforecastloc.json')
-        target_station = payload.get('region_district', '').lower()
-        matched_record = None
-        imd_data_is_live = False  # True only for a genuine matched IMD station; False = synthetic fallback
-
-        if os.path.exists(city_path):
-            try:
-                with open(city_path, 'r') as f:
-                    loc_data = json.load(f)
-                    if isinstance(loc_data, dict) and "data" in loc_data:
-                        loc_data = loc_data["data"]
-                    if isinstance(loc_data, list):
-                        by_name = {row.get("Station_Name", ""): row for row in loc_data if row.get("Station_Name")}
-                        # State-aware resolution: prefer stations in the farmer's selected state,
-                        # exact/-city match first, then substring, then difflib fuzzy (cutoff 0.5).
-                        matched_name, matched_live = resolve_station_match(
-                            target_station, region_state, list(by_name.keys())
-                        )
-                        if matched_name:
-                            matched_record = by_name[matched_name]
-                            imd_data_is_live = matched_live
-            except Exception as e:
-                print(f"[IMD] Failed to read IMD cityforecastloc.json: {e}")
-
-        if matched_record:
-            today_phrase = matched_record.get("Todays_Forecast", "") or ""
-            rain_prob_today = phrase_to_p_rain(today_phrase) * 100.0
-
-            # Use OBSERVED temperature (actual recorded today) not forecast
-            # Today_Max_temp = actual measured max so far today
-            # Todays_Forecast_Max_Temp = what IMD predicted (may differ from real)
-            try:
-                obs_max = matched_record.get("Today_Max_temp")
-                t_max = float(obs_max) if obs_max and obs_max != "NA" else float(matched_record.get("Todays_Forecast_Max_Temp", air_temp))
-            except:
-                t_max = air_temp
-
-            try:
-                obs_min = matched_record.get("Today_Min_temp")
-                t_min = float(obs_min) if obs_min and obs_min != "NA" else float(matched_record.get("Todays_Forecast_Min_temp", air_temp - 10))
-            except:
-                t_min = air_temp - 10
-
-            try:
-                r_sum = float(matched_record.get("Past_24_hrs_Rainfall", 0.0))
-            except:
-                r_sum = 0.0
-
-            # Use observed humidity if available
-            try:
-                obs_rh = matched_record.get("Relative_Humidity_at_1730") or matched_record.get("Relative_Humidity_at_0830")
-                if obs_rh and obs_rh != "NA":
-                    humidity = float(obs_rh)
-            except:
-                pass
-
-            for i in range(5):
-                day_idx = i + 1
-                if day_idx == 1:
-                    d_max = t_max
-                    d_min = t_min
-                    d_rain_prob = rain_prob_today
-                else:
-                    try:
-                        d_max = float(matched_record.get(f"Day_{day_idx}_Max_Temp", t_max))
-                    except:
-                        d_max = t_max
-                    try:
-                        d_min = float(matched_record.get(f"Day_{day_idx}_Min_temp", t_min))
-                    except:
-                        d_min = t_min
-                    phrase = matched_record.get(f"Day_{day_idx}_Forecast", "") or ""
-                    d_rain_prob = phrase_to_p_rain(phrase) * 100.0 if phrase else max(0, rain_prob_today - 10*i)
-
-                imd_forecast_days.append({
-                    "day_name": f"Day {day_idx}",
-                    "t_max_c": round(d_max, 1),
-                    "t_min_c": round(d_min, 1),
-                    "rain_prob_percent": d_rain_prob,
-                    "rain_volume_mm": r_sum if i == 0 else 0,
-                    "net_water_deficit_mm": round(pm_res["et0_mm_day"] - (r_sum if i == 0 else 0), 1)
-                })
-        else:
-            # IMD Data not found in cache. The user STRICTLY forbids Open-Meteo fallback.
-            # Using only local device sensor averages.
-            rain_prob_today = min(100, int((humidity / 100.0) * 100))
-            imd_forecast_days = [{"day_name": "Day 1", "t_max_c": air_temp, "t_min_c": air_temp-10, "rain_prob_percent": rain_prob_today, "rain_volume_mm": 0, "net_water_deficit_mm": 5.0}]
+        # rain_prob_today is None when IMD has no usable forecast for this district. It is never
+        # filled in from another sensor (air humidity is not a chance of rain).
+        weather = weather_data.forecast_for(
+            weather_data.load_rows(os.path.join(IMD_CAPTURES_DIR, 'cityforecastloc.json')),
+            region_district, region_state, _load_state_station_mapping(),
+            pm_res["et0_mm_day"], phrase_to_p_rain,
+        )
+        imd_forecast_days = weather['forecast_days']
+        imd_data_is_live = weather['imd_data_is_live']
+        rain_prob_today = imd_forecast_days[0]['rain_prob_percent'] if imd_forecast_days else None
+        # Crop planning still needs today's temperature: use the measured one if there is no forecast.
+        planning_forecast = imd_forecast_days or [{"t_max_c": air_temp, "rain_volume_mm": 0}]
 
         # Feed the watering decision engine's endpoints the latest IMD read (rain probability,
         # whether it's a genuine matched station vs synthetic fallback, and an IMD-nowcast-derived
@@ -4067,7 +3893,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             soil_ph=6.5, # Assume 6.5 neutral for now
             soil_ec=soil_ec,
             soil_npk=default_soil_npk_no_sensor,
-            imd_forecast=imd_forecast_days,
+            imd_forecast=planning_forecast,
             current_moisture=raw_moisture,
             current_temp=air_temp,
             current_soil_temp=soil_temp
@@ -4083,7 +3909,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         status_class = "ok"
 
         # IMD Rain Override Logic
-        if rain_prob_today > 60:
+        if rain_prob_today is not None and rain_prob_today > 60:
             rule_code = "RAIN_OVERRIDE"
             action_title = "Watering Disabled: Rain Expected"
             action_title_code = "watering_disabled_rain"
@@ -4138,6 +3964,9 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
         else:
             advisories["decisions"].append({"title": "Moisture stable", "text": f"Current moisture matches ET0 consumption rate.", "cls": "blue", "tag": "Stable", "code": "moisture_stable", "params": {}})
 
+        if rain_prob_today is None:
+            advisories["decisions"].append({"title": "Rain chance unavailable", "text": "There is no current rain forecast for this district. Check local conditions before watering.", "cls": "warn", "tag": "Weather", "code": "rain_unknown", "params": {}})
+
         if soil_ec > ec_max:
             advisories["risks"].append({"title": "Salinity stress", "text": "High salt blocking nutrient uptake.", "cls": "warn", "tag": "Salt", "code": "salinity_stress", "params": {}})
             advisories["nutrients"].append({"title": "Fertilizer pause", "text": "Do not add soluble fertilizer.", "cls": "bad", "tag": "Pause", "code": "fertilizer_pause", "params": {}})
@@ -4185,7 +4014,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
             "telemetry": {"raw_moisture": raw_moisture, "air_temp": air_temp, "humidity": humidity},
             "5day_soil_analytics": soil_5day_analysis,
             "npk_source": npk_source,
-            "imd_5day_forecast": {"forecast_days": imd_forecast_days, "imd_data_is_live": imd_data_is_live},
+            "imd_5day_forecast": weather,
             "profitability_matrix": profitability_matrix,
             "fao56_penman_monteith": pm_res,
             "disease_risks": disease_risks,
@@ -4230,6 +4059,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 ]
             },
             "aws_current_conditions": aws_obs,
+            "aws_status": aws_status,
             "vernacular_trace": trace,
             "language": lang
         }

@@ -859,7 +859,9 @@ function health(data) {
     [
       "cloud-sun",
       "IMD weather cache",
-      data.market_weather_cache?.cache_available ? "Available" : null,
+      data.market_weather_cache?.cache_available
+        ? data.market_weather_cache.data_status === "expired" ? "Out of date" : "Available"
+        : null,
     ],
     ["users", "Admin sessions", auth.active_admin_sessions],
     ["database", "Fleet registry", data.registry],
@@ -1006,7 +1008,7 @@ function renderFromOverview(which, data) {
     $("#tab-market").innerHTML =
       `<div class="card"><div class="line"><h2>IMD weather cache</h2><button class="button button--secondary" id="force-refresh-btn">${icon("refresh-cw")}Refresh IMD data</button></div>
  <div class="grid-2">${metric("Weather cache", m.cache_available ? pill("success", "Available") : pill("warning", "Unavailable"))}
- ${metric("Cache size", esc(m.cache_size_mb) + " MB")}${metric("IMD token", m.token_valid ? pill("success", "Valid") : pill("warning", "Invalid or missing"))}
+ ${metric("Forecast issued", m.data_issued_on ? `${esc(m.data_issued_on)} ${m.data_status === "current" ? pill("success", "Today") : pill("warning", `${esc(m.data_age_days)} days old`)}` : "—")}${metric("Automatic refresh", m.refresh_failed ? pill("danger", "Failed: check IMD access and approved IP") : m.refresh_configured ? pill("success", "On") : pill("warning", "Off: IMD access not set"))}${metric("Cache size", esc(m.cache_size_mb) + " MB")}${metric("IMD token", m.token_valid ? pill("success", "Valid") : pill("warning", "Invalid or missing"))}
  ${metric("Token expires", m.token_expires_at ? fmtDate(iso(m.token_expires_at)) : "—")}</div>${diagnostics(m)}</div>
  <div class="card line"><h2>Mandi reference prices</h2><button class="link" data-tab="crops">View crop status ${icon("arrow-right")}</button></div>`;
     const btn = $("#force-refresh-btn");

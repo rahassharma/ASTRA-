@@ -708,5 +708,18 @@
   "label.projected_fit_short": "If fixed: Soil Fit",
   "label.soil_fit_short": "Soil Fit",
   "modal.near_miss_confirm.body": "{reason} Sowing now, before that is corrected, risks poor growth or yield loss. Do you want to proceed anyway?",
-  "modal.near_miss_confirm.title": "This crop does not fully fit yet"
+  "modal.near_miss_confirm.title": "This crop does not fully fit yet",
+  "wx.current": "IMD forecast issued today ({date}).",
+  "wx.recent": "Saved IMD forecast from {date}. Age in days: {n}.",
+  "wx.expired": "The saved IMD forecast is from {date}. Age in days: {n}. It is too old to use.",
+  "wx.no_station": "No IMD station matches this district.",
+  "wx.no_data": "No IMD forecast is saved on this server.",
+  "wx.rain_na": "Rain chance unavailable",
+  "wx.saved": "Saved forecast",
+  "wx.old": "Out of date",
+  "wx.refresh_off": "Automatic refresh is off because IMD access is not set up.",
+  "wx.offline_btn": "Use offline on this computer",
+  "wx.offline_note": "Offline on this computer. Cloud sync and support are off.",
+  "advisory.rain_unknown.title": "Rain chance unavailable",
+  "advisory.rain_unknown.text": "There is no current rain forecast for this district. Check local conditions before watering."
 }
