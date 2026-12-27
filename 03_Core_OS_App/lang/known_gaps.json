@@ -1,0 +1,178 @@
+{
+ "no_key": [
+  "\"Collect Today's Sample\" adds one manual extra reading right now. Automatic sampling every 30 min (SAMPLE_INTERVAL_MS) runs on its own in the background once started.",
+  ".title / advisory.",
+  "1 Reading (TESTING ONLY)",
+  "1 day",
+  "1. Setup",
+  "2 days",
+  "2. Analyse",
+  "3 days",
+  "3. Grow",
+  "4 days",
+  "5 days",
+  "6 days",
+  "7 days",
+  "Above splash zone",
+  "Avoid bund edge",
+  "Cancel",
+  "Choose",
+  "Collect soil",
+  "Confirm",
+  "Connect",
+  "Crop: --",
+  "Currently on startup. No crop selected yet.",
+  "Device not connected yet.",
+  "Device offline",
+  "ESP32 Unit",
+  "Email",
+  "FAQ",
+  "Local",
+  "Manual",
+  "Moisture probe",
+  "Native Active",
+  "Native backend integration active. Live IMD forecasts automatically drive water and ET0 predictions.",
+  "Native backend integration active. Live data.gov.in prices are automatically fed into the economic models.",
+  "No cloud sync yet.",
+  "Offline",
+  "Open",
+  "Pick representative soil",
+  "Place probe",
+  "Root-zone depth",
+  "Single Reading Mode unlocks sowing recommendations after just ONE real sensor reading instead of a full multi-day profiling window. Uses real device data, but skips the averaging that makes recommendations reliable. Never use this for an actual farmer's field.",
+  "Support",
+  "Sync Workflow Now",
+  "Use Help, Water Plan and Dashboard from the sidebar",
+  "Use dashboard",
+  "Waiting for watering engine status...",
+  "after onboarding is complete.",
+  "care",
+  "correctly",
+  "crop",
+  "days",
+  "device",
+  "recommendations"
+ ],
+ "not_translated": {
+  "as": [
+   "modal.supabase_missing.body"
+  ],
+  "bn": [
+   "modal.supabase_missing.body"
+  ],
+  "brx": [
+   "help.a1",
+   "help.a2",
+   "help.a3",
+   "help.a4",
+   "help.a5",
+   "help.a6",
+   "help.m1_desc",
+   "help.m2_desc",
+   "help.m3_desc",
+   "help.m4_desc",
+   "help.m5",
+   "help.m5_desc",
+   "help.q5",
+   "help.q6",
+   "help.s2_desc",
+   "help.s3_desc",
+   "modal.supabase_missing.body"
+  ],
+  "doi": [
+   "modal.supabase_missing.body",
+   "status.backend_not_running",
+   "status.mandi_live_feed"
+  ],
+  "gom": [
+   "badge.field_intel",
+   "badge.soil_health",
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "gu": [
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "hi": [
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "kn": [
+   "modal.supabase_missing.body"
+  ],
+  "mai": [
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "ml": [
+   "modal.supabase_missing.body"
+  ],
+  "mni": [
+   "footer.imd",
+   "footer.ogd",
+   "help.a1",
+   "help.a2",
+   "help.a3",
+   "help.a4",
+   "help.a5",
+   "help.a6",
+   "help.m1_desc",
+   "help.m2_desc",
+   "help.m3_desc",
+   "help.m4_desc",
+   "help.m5",
+   "help.m5_desc",
+   "help.q5",
+   "help.q6",
+   "help.s2_desc",
+   "help.s3_desc",
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "mr": [
+   "badge.field_intel",
+   "badge.price_intelligence",
+   "modal.supabase_missing.body",
+   "setup.analysis.config",
+   "status.backend_not_running"
+  ],
+  "or": [
+   "modal.supabase_missing.body"
+  ],
+  "pa": [
+   "modal.supabase_missing.body"
+  ],
+  "sat": [
+   "footer.imd",
+   "footer.ogd",
+   "help.a1",
+   "help.a2",
+   "help.a3",
+   "help.a4",
+   "help.a5",
+   "help.a6",
+   "help.m1_desc",
+   "help.m2_desc",
+   "help.m3_desc",
+   "help.m4_desc",
+   "help.m5",
+   "help.m5_desc",
+   "help.q5",
+   "help.q6",
+   "help.s2_desc",
+   "help.s3_desc",
+   "modal.supabase_missing.body",
+   "status.backend_not_running"
+  ],
+  "ta": [
+   "modal.supabase_missing.body"
+  ],
+  "te": [
+   "modal.supabase_missing.body"
+  ],
+  "ur": [
+   "dashboard.advanced"
+  ]
+ }
+}
