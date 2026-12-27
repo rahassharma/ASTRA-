@@ -1145,6 +1145,7 @@
         <button class="btn" id="authSignInBtn" data-i18n="auth.btn.sign_in">Sign In</button>
         <button class="ghost-btn" id="forgotPassword" data-i18n="x.p_forgot">Forgot password?</button>
         <button class="ghost-btn" id="authSignUpBtn" data-i18n="auth.btn.sign_up">Create Account</button>
+        <button class="ghost-btn" id="offlineDemoBtn" data-i18n="wx.offline_btn" hidden>Use offline on this computer</button>
       </div>
     </div>
   </div>
@@ -2089,7 +2090,7 @@
     const FIREBASE_BASE = "https://jk-astrasoil-pd-01kv-default-rtdb.asia-southeast1.firebasedatabase.app";
 
     async function fetchWithFallback(path, options = {}) {
-      if (state.loggedIn && /^\/api\/(sensor-reading|analysis-start|analysis-status|watering\/(decision|override|farmer-response)|compute-full-advisory)$/.test(path)) {
+      if (state.loggedIn && !state.offlineDemo && /^\/api\/(sensor-reading|analysis-start|analysis-status|watering\/(decision|override|farmer-response)|compute-full-advisory)$/.test(path)) {
         const auth = state.integrations;
         const token = await coreToken();
         const res = await fetch(path, { ...options, headers: {...options.headers, Authorization: `Bearer ${token}`} });
@@ -2336,6 +2337,7 @@ const crops = {
     const defaultState = {
       version: 1,
       loggedIn: false,
+      offlineDemo: false, // opened on the laptop that runs the backend, without an account or internet
       theme: 'system', // 'system' | 'light' | 'dark' -- explicit choice always wins over prefers-color-scheme
       page: 'startup',
       onboardingComplete: false,
@@ -2858,6 +2860,17 @@ const crops = {
       }
     }
 
+    // Only on the computer that runs the backend. It uses the backend's shared local session,
+    // so no account, account data or cloud service is involved.
+    const servedLocally = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    function startOfflineDemo() {
+      if (!servedLocally) return;
+      state = {...structuredClone(defaultState), language: state.language, theme: state.theme, offlineDemo: true, loggedIn: true};
+      setAuthStatus('');
+      saveState();
+      render();
+    }
+
     async function handleSignUp() {
       const email = (el('authEmailInput').value || '').trim();
       const password = el('authPasswordInput').value || '';
@@ -2920,7 +2933,9 @@ const crops = {
       const emailText = el('accountEmailText');
       const email = state.integrations.supabaseUserEmail || '';
       if (btn) btn.textContent = email ? email.trim()[0].toUpperCase() : '?';
-      if (emailText) emailText.textContent = email || t('auth.not_signed_in', 'Not signed in');
+      if (emailText) emailText.textContent = state.offlineDemo
+        ? t('wx.offline_note', 'Offline on this computer. Cloud sync and support are off.')
+        : email || t('auth.not_signed_in', 'Not signed in');
     }
 
     async function loadWorkflowFromSupabase() {
@@ -3207,7 +3222,7 @@ const crops = {
       // just report connected:false. Only fall back to asking the backend when this tab
       // itself has no active BLE connection.
       if (webBle.connected) return;
-      if(state.loggedIn){applyTelemetryLive(null);return;}
+      if(state.loggedIn && !state.offlineDemo){applyTelemetryLive(null);return;}
       try {
         const res = await fetchWithFallback('/api/telemetry/live');
         if (res.ok) {
@@ -4106,6 +4121,35 @@ const crops = {
     }
     window.selectCrop = selectCrop;
 
+    // ---- Weather provenance: every weather figure on screen says how old it is ----
+    function todaysForecast() {
+      return state.backendData?.imd_5day_forecast?.forecast_days?.[0] || null;
+    }
+    function shortDate(iso) {
+      const d = new Date(iso);
+      return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+    }
+    function fillWeatherText(key, fallback, issuedOn, ageDays) {
+      return t(key, fallback).replace('{date}', shortDate(issuedOn)).replace('{n}', nf(ageDays));
+    }
+    function forecastAgeText(status, issuedOn, ageDays) {
+      if (status === 'current') return fillWeatherText('wx.current', 'IMD forecast issued today ({date}).', issuedOn, ageDays);
+      if (status === 'recent') return fillWeatherText('wx.recent', 'Saved IMD forecast from {date}. Age in days: {n}.', issuedOn, ageDays);
+      if (status === 'expired') return fillWeatherText('wx.expired', 'The saved IMD forecast is from {date}. Age in days: {n}. It is too old to use.', issuedOn, ageDays);
+      if (status === 'no_station') return t('wx.no_station', 'No IMD station matches this district.');
+      return t('wx.no_data', 'No IMD forecast is saved on this server.');
+    }
+    function forecastProvenance() {
+      const f = state.backendData?.imd_5day_forecast;
+      if (!f) return '';
+      return forecastAgeText(f.status, f.issued_on, f.age_days) + (f.forecast_days.length && f.station ? ` ${f.station}.` : '');
+    }
+    function rainText(day) {
+      return day?.rain_prob_percent == null
+        ? t('wx.rain_na', 'Rain chance unavailable')
+        : `${nf(day.rain_prob_percent)}% ${t('label.rain_prob', 'rain prob')}`;
+    }
+
     function populateRecommendations() {
       const ranked = rankedCrops();
       const allNotViable = ranked.length > 0 && ranked.every(c => c.notViable);
@@ -4132,7 +4176,7 @@ const crops = {
           <div class="card" style="margin-bottom:16px; border-left:4px solid #10b981; background:linear-gradient(135deg,#064e3b11,#06b6d411);">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
               <div>
-                <h4 style="margin:0 0 6px 0; color:#10b981;">Live AWS Sensor — ${aws.station || state.region?.district || ''}</h4>
+                <h4 style="margin:0 0 6px 0; color:#10b981;">IMD weather station — ${aws.station || state.region?.district || ''}</h4>
                 <div style="display:flex; gap:20px; flex-wrap:wrap; font-size:14px;">
                   <span><strong>${aws.curr_temp}°C</strong> current</span>
                   ${aws.feel_like ? `<span>Feels ${aws.feel_like}°C</span>` : ''}
@@ -4143,7 +4187,7 @@ const crops = {
                 </div>
                 ${aws.weather_message ? `<p style="margin:6px 0 0 0; font-size:12px; color:#64748b;">${aws.weather_message} · Observed ${aws.time_of_obs || ''}</p>` : ''}
               </div>
-              <span class="badge ok">Live Now</span>
+              <span class="badge ok">${aws.time_of_obs || ''}</span>
             </div>
             ${forecast && forecast.length > 0 ? `
             <div style="margin-top:12px; display:flex; gap:8px; overflow-x:auto; padding-bottom:4px;">
@@ -4152,11 +4196,11 @@ const crops = {
                   <div style="font-weight:600; margin-bottom:4px;">${d.day_name}</div>
                   <div>Max: ${d.t_max_c}°C</div>
                   <div>Min: ${d.t_min_c}°C</div>
-                  <div style="color:${d.rain_prob_percent > 60 ? '#60a5fa' : '#94a3b8'};">Rain: ${Math.round(d.rain_prob_percent)}%</div>
-                  ${d.rain_volume_mm > 0 ? `<div style="color:#60a5fa;">${d.rain_volume_mm}mm</div>` : ''}
+                  <div style="color:${d.rain_prob_percent > 60 ? '#60a5fa' : '#94a3b8'};">${rainText(d)}</div>
                 </div>
               `).join('')}
             </div>` : ''}
+            <p style="margin:10px 0 0 0; font-size:12px; color:#64748b;">${forecastProvenance()}</p>
           </div>
         `;
       } else if (forecast && forecast.length > 0) {
@@ -4164,7 +4208,15 @@ const crops = {
         imdBanner += `
           <div class="card" style="margin-bottom:16px; border-left:4px solid #3b82f6;">
             <h4 style="margin:0 0 4px 0;">IMD Forecast — ${state.region?.district || t('label.farm_location', 'Farm Location')}</h4>
-            <p style="margin:0; font-size:13px; color:#64748b;">Today: ${today.t_max_c}°C max / ${today.t_min_c}°C min · ${Math.round(today.rain_prob_percent)}% rain · ${today.rain_volume_mm}mm expected.</p>
+            <p style="margin:0; font-size:13px; color:#64748b;">${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C · ${rainText(today)}</p>
+            <p style="margin:4px 0 0 0; font-size:12px; color:#64748b;">${forecastProvenance()}</p>
+          </div>
+        `;
+      } else if (state.backendData) {
+        imdBanner += `
+          <div class="card" style="margin-bottom:16px; border-left:4px solid #f59e0b;">
+            <h4 style="margin:0 0 4px 0;">${t('wx.rain_na', 'Rain chance unavailable')}</h4>
+            <p style="margin:0; font-size:13px; color:#64748b;">${forecastProvenance()}</p>
           </div>
         `;
       }
@@ -4402,18 +4454,16 @@ const crops = {
           : t('status.mandi_no_key', 'Mandi API key not configured. Using estimated prices from internal database.');
 
         const imdCacheOk = info.imd_cache_available;
-        const imdTokenOk = info.imd_token_valid;
-        const imdSize = info.imd_cache_size_mb || 0;
-        let imdMsg, imdBadge, imdClass;
-        if (imdCacheOk && imdTokenOk) {
-          imdMsg = `${t('status.imd_cache_loaded', 'IMD cache loaded')} (${imdSize} MB). ${t('status.token_valid', 'Token valid. Live ET0 forecasts driving water models.')}`;
+        const imdStatus = info.imd_data_status;
+        let imdMsg = forecastAgeText(imdStatus, info.imd_data_issued_on, info.imd_data_age_days);
+        if (!info.imd_refresh_configured) imdMsg += ' ' + t('wx.refresh_off', 'Automatic refresh is off because IMD access is not set up.');
+        let imdBadge = t('status.no_cache', 'No Cache'), imdClass = 'warn';
+        if (imdCacheOk && imdStatus === 'current') {
           imdBadge = t('status.native_active', 'Native Active'); imdClass = 'ok';
-        } else if (imdCacheOk && !imdTokenOk) {
-          imdMsg = `${t('status.imd_cache_available', 'IMD cache available')} (${imdSize} MB) ${t('status.token_expired', 'but token expired. Automated background refresh triggered...')}`;
-          imdBadge = t('status.syncing', 'Syncing...'); imdClass = 'blue';
-        } else {
-          imdMsg = t('status.imd_not_available', 'IMD data not available. Automated background task is attempting to fetch forecasts...');
-          imdBadge = t('status.no_cache', 'No Cache'); imdClass = 'warn';
+        } else if (imdCacheOk && imdStatus === 'recent') {
+          imdBadge = t('wx.saved', 'Saved forecast'); imdClass = 'blue';
+        } else if (imdCacheOk) {
+          imdBadge = t('wx.old', 'Out of date');
         }
         el('imdStatusBadge').textContent = imdBadge;
         el('imdStatusBadge').className = `badge ${imdClass}`;
@@ -4760,14 +4810,14 @@ const crops = {
           maxTemp: today.t_max_c,
           rainfall: today.rain_volume_mm,
           humidity: state.data.humidity,
-          advisory: `${t('label.rain_prob', 'Rain prob')}: ${today.rain_prob_percent}%`
+          advisory: `${rainText(today)}. ${forecastProvenance()}`
         };
       }
 
       return [
         { title: t('insight.trend_summary', 'Trend summary'), text: trend, cls: 'blue', tag: t('insight.trend', 'Trend') },
         { title: t('insight.short_forecast', 'Short forecast'), text: state.data.airTemp > 34 || state.data.light > 20000 ? t('insight.water_demand_up', 'Water demand may increase over the next cycle.') : t('insight.water_demand_moderate', 'Water demand looks moderate over the next cycle.'), cls: 'ok', tag: t('insight.forecast', 'Forecast') },
-        { title: t('insight.imd_weather_impact', 'IMD weather impact'), text: weather ? `${t('insight.forecast_max', 'Forecast max')} ${nf(weather.maxTemp, 1)}°C, ${t('insight.rainfall', 'rainfall')} ${nf(weather.rainfall, 1)} mm, ${t('label.humidity', 'Humidity').toLowerCase()} ${nf(weather.humidity, 1)}%. ${weather.advisory || ''}` : t('insight.no_imd_data', 'No IMD weather data connected yet.'), cls: weather ? 'blue' : 'warn', tag: t('insight.weather', 'Weather') },
+        { title: t('insight.imd_weather_impact', 'IMD weather impact'), text: weather ? `${t('insight.forecast_max', 'Forecast max')} ${nf(weather.maxTemp, 1)}°C, ${t('insight.rainfall', 'rainfall')} ${nf(weather.rainfall, 1)} mm, ${t('label.humidity', 'Humidity').toLowerCase()} ${nf(weather.humidity, 1)}%. ${weather.advisory || ''}` : (forecastProvenance() || t('insight.no_imd_data', 'No IMD weather data connected yet.')), cls: weather ? 'blue' : 'warn', tag: t('insight.weather', 'Weather') },
         { title: t('insight.automation_note', 'Automation note'), text: state.data.moisture < crop.moisture[0] ? t('insight.trigger_split_cycle', 'If valves are connected, trigger a split irrigation cycle.') : t('insight.no_trigger_needed', 'No irrigation trigger is needed right now.'), cls: 'blue', tag: t('insight.auto', 'Auto') }
       ];
     }
@@ -4928,13 +4978,15 @@ const crops = {
       el('priceList').innerHTML = priceListHtml;
 
       let weatherHtml = `<div class="list-item"><div><h4>${t('dashboard.no_weather.title', 'No Live Weather')}</h4><p>${t('dashboard.no_weather.body', 'IMD data is not currently connected.')}</p></div><span class="badge warn">${t('badge.offline', 'Offline')}</span></div>`;
-      if (state.backendData && state.backendData.imd_5day_forecast && state.backendData.imd_5day_forecast.forecast_days && state.backendData.imd_5day_forecast.forecast_days.length > 0) {
-        const today = state.backendData.imd_5day_forecast.forecast_days[0];
+      const today = todaysForecast();
+      if (today) {
         const isLiveImd = !!state.backendData.imd_5day_forecast.imd_data_is_live;
         weatherHtml = `
-          <div class="list-item"><div><h4>${t('dashboard.today_imd.title', "Today's IMD Forecast")}</h4><p>${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C, ${nf(today.rain_prob_percent)}% ${t('label.rain_prob', 'rain prob')}, ${nf(today.rain_volume_mm, 1)}mm.</p></div><span class="badge ${isLiveImd ? 'ok' : 'warn'}">${isLiveImd ? t('label.live_imd_data', 'Live IMD data') : t('label.estimated_no_imd', 'Estimated -- no IMD station match')}</span></div>
+          <div class="list-item"><div><h4>${t('dashboard.today_imd.title', "Today's IMD Forecast")}</h4><p>${nf(today.t_max_c, 1)}°C / ${nf(today.t_min_c, 1)}°C, ${rainText(today)}.</p><p>${forecastProvenance()}</p></div><span class="badge ${isLiveImd ? 'ok' : 'warn'}">${isLiveImd ? t('label.live_imd_data', 'Live IMD data') : t('wx.saved', 'Saved forecast')}</span></div>
           <div class="list-item"><div><h4>${t('dashboard.soil_demand.title', 'Soil Demand Impact')}</h4><p>${t('label.net_moisture_deficit', 'Net moisture deficit:')} ${nf(today.net_water_deficit_mm, 1)}mm/day</p></div><span class="badge ${today.net_water_deficit_mm > 0 ? 'warn' : 'ok'}">${t('badge.impact', 'Impact')}</span></div>
         `;
+      } else if (state.backendData?.imd_5day_forecast) {
+        weatherHtml = `<div class="list-item"><div><h4>${t('wx.rain_na', 'Rain chance unavailable')}</h4><p>${forecastProvenance()}</p><p>${t('advisory.rain_unknown.text', 'There is no current rain forecast for this district. Check local conditions before watering.')}</p></div><span class="badge warn">${t('badge.na', 'N/A')}</span></div>`;
       }
       el('weatherList').innerHTML = weatherHtml;
 
@@ -5442,6 +5494,8 @@ const crops = {
     el('logoutBtn').addEventListener('click', logout);
     el('authSignInBtn').addEventListener('click', handleSignIn);
     el('authSignUpBtn').addEventListener('click', handleSignUp);
+    el('offlineDemoBtn').hidden = !servedLocally;
+    el('offlineDemoBtn').addEventListener('click', startOfflineDemo);
     el('accountCircleBtn').addEventListener('click', e => { e.stopPropagation(); toggleAccountMenu(); });
     el('accountLogoutBtn').addEventListener('click', () => { closeAccountMenu(); logout(); });
     document.addEventListener('click', e => { if (!e.target.closest('#accountMenuWrap')) closeAccountMenu(); });

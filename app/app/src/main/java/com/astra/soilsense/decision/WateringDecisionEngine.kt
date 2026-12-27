@@ -143,7 +143,9 @@ class WateringDecisionEngine {
             state = State.IDLE
             pendingDeadlineMs = null
             val conf = (0.75 + liveConfBonus).coerceIn(0.3, 0.95)
-            record(true, "Moisture %.1f%% is below threshold and no rain is expected today.".format(moisturePct), conf)
+            val rainNote = if (rainProbToday == null) "Rain forecast unavailable, so this uses soil moisture only."
+                else "No rain is expected today."
+            record(true, "Moisture %.1f%% is below threshold. ".format(moisturePct) + rainNote, conf)
             return lastDecision
         }
 
