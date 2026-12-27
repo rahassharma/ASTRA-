@@ -2,13 +2,15 @@
 % ASTRA: Main NCSC Project Report (Robust Edition)
 % National Children's Science Congress (NCSC) 2026-27  |  Senior / Upper Group
 % Grounded in the real ASTRA prototype: live soil sensing + IMD + OGD mandi APIs,
-% on-device Kalman filtering, a 5-factor crop optimiser and rain-aware irrigation.
+% on-device Kalman filtering, a filter-then-rank crop engine and rain-aware irrigation.
+% Recompute the quoted numbers with: python Miscellanaeous/verify_report_numbers.py
 % =============================================================================
 \documentclass[12pt,a4paper]{article}
 \usepackage[a4paper,margin=2.5cm]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amssymb}
+\usepackage{textcomp}
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{float}
@@ -31,10 +33,11 @@
 \titleformat{\subsection}{\normalfont\large\bfseries\color{astragreen}}{\thesubsection}{0.5em}{}
 
 \pagestyle{fancy}\fancyhf{}
-\fancyhead[L]{\small\textcolor{gray}{ASTRA --- NCSC Project Report (2026--27)}}
+\fancyhead[L]{\small\textcolor{gray}{ASTRA --- NCSC 2026--27}}
 \fancyhead[R]{\small\textcolor{gray}{Rahas Sharma $\mid$ Senior Group $\mid$ KV No.~1 Akhnoor}}
 \fancyfoot[C]{\small\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14pt}
 
 \newsavebox{\rbox}
 \newenvironment{infobox}{\vspace{4pt}\noindent\begin{lrbox}{\rbox}\begin{minipage}{\dimexpr\linewidth-16pt\relax}\small}{\end{minipage}\end{lrbox}\fcolorbox{astragreen}{mutedbg}{\usebox{\rbox}}\vspace{6pt}}
@@ -79,8 +82,8 @@
 \section*{Abstract}
 \addcontentsline{toc}{section}{Abstract}
 \begin{infobox}
-\textbf{(Upper Age Group standard --- approx.\ 295 words)}\\[3pt]
-In India, agriculture supports about 42.3\% of the population and contributes 18.2\% of GDP, yet nearly 86\% of farmers are small and marginal and around half of the net sown area is rainfed. For such a farmer, the most consequential decision of the season --- \emph{which crop to sow, and when to water it} --- is usually taken by intuition, because live soil, weather and market information is neither affordable nor available in the local language. Although the Government has issued more than 25 crore Soil Health Cards, these are one-time laboratory snapshots that go stale within a season. This project presents \textbf{ASTRA}, a low-cost decision-support node that closes this gap. It continuously senses soil moisture, soil and air temperature, humidity and salinity; cleans the noisy capacitive-sensor stream on-device using a Kalman filter; and \emph{fuses} this data with two official Government sources --- the India Meteorological Department (IMD) weather API and the Open Government Data (OGD)/Agmarknet mandi-price API --- inside a transparent five-factor optimiser that ranks the most suitable and profitable crops with a plain-language reason for each. ASTRA additionally performs rain-aware irrigation: when soil moisture falls but the IMD forecast predicts rain within two hours, watering is withheld to conserve water. A 24-hour recording from the prototype produced stable, interpretable multi-sensor data, and the Kalman filter reduced sample-to-sample variance by 58.2\% (steady-state gain $K=0.336$). The complete interface is delivered in the 22 scheduled Indian languages, and the node senses over Bluetooth without requiring the farmer's smartphone. ASTRA demonstrates that precision, data-driven crop and irrigation advice can be made affordable, explainable and inclusive for exactly the farmers who are currently excluded from it by cost, connectivity and language.
+\textbf{(Upper Age Group standard --- approx.\ 275 words)}\\[3pt]
+In India, agriculture supports about 42.3\% of the population and contributes 18.2\% of GDP, yet nearly 86\% of farmers are small and marginal and around half of the net sown area is rainfed. For such a farmer, the most consequential decision of the season --- \emph{which crop to sow, and when to water it} --- is usually taken without live soil, weather and market information. This project presents \textbf{ASTRA}, a prototype decision-support node. It senses soil moisture, soil and air temperature, humidity and electrical conductivity (EC), smooths the moisture signal on the node with a Kalman filter, and combines the readings with India Meteorological Department (IMD) weather data and Open Government Data (OGD)/Agmarknet mandi prices. A two-step engine first rejects crops whose limits the field does not meet, then ranks the rest by the geometric mean of soil fit and price. A rain-aware rule holds back watering when IMD data indicates rain within about three hours and the soil can wait. In a 24.5-hour recording, an offline Kalman filter ($R=0.059$) cut sample-to-sample variance by about 58\%; the firmware uses a stronger setting ($R=0.85$) that has not been measured on the device. With the recording's average readings and built-in prices, the engine ranked cotton first and wheat seventh of eleven suitable crops. The node has no pH or NPK sensor, so those inputs are fixed assumptions, and the yield and price models are trained on synthetic data. The interface offers the 22 scheduled Indian languages, nine of them partly translated. ASTRA is a working prototype; its advice has not yet been tested against real harvests or measured water use.
 \end{infobox}
 
 \newpage
@@ -99,22 +102,25 @@ For a smallholder, two recurring decisions govern the season: \emph{what to grow
 A second, compounding problem is water. Groundwater across North-West India is being extracted far faster than it recharges; satellite gravimetry estimated a loss of the order of $17.7 \pm 4.5\ \mathrm{km^3}$ of groundwater per year over the region between 2002 and 2008 \cite{rodell}. Risk-averse smallholders, facing erratic power supply, tend to over-irrigate ``while the power is on,'' regardless of whether the crop or the forecast actually calls for water. The result is wasted water, wasted electricity, and nitrate leaching from dissolved fertiliser moving below the root zone into the water table \cite{nitrate}.
 
 \subsection{Why Existing Digital Advisories Fail the Smallholder}
-Several mobile advisories exist, yet adoption at the smallholder level remains poor for three structural reasons. \textbf{(i) Cloud dependency:} most apps are thin clients needing continuous mobile data, and rural field coverage is patchy, so the tool fails at the exact moment a decision is needed. \textbf{(ii) Black-box outputs:} systems that issue a bare command (``apply 45 mm today'') without a reason conflict with a farmer's own experience of the land and are distrusted; the literature shows transparent, explainable advice materially raises the trust and uptake of agricultural AI \cite{xaiagri,frontiers}. \textbf{(iii) Language:} advice emitted only in English or formal Hindi does not reach speakers of regional languages. ASTRA is architected specifically against these three failures --- it is affordable, works at the edge, explains itself, and speaks the farmer's language.
+Several mobile advisories exist, yet adoption at the smallholder level remains poor for three structural reasons. \textbf{(i) Cloud dependency:} most apps are thin clients needing continuous mobile data, and rural field coverage is patchy, so the tool fails at the exact moment a decision is needed. \textbf{(ii) Black-box outputs:} systems that issue a bare command (``apply 45 mm today'') without a reason conflict with a farmer's own experience of the land and are distrusted; the literature shows transparent, explainable advice materially raises the trust and uptake of agricultural AI \cite{xaiagri,frontiers}. \textbf{(iii) Language:} advice emitted only in English or formal Hindi does not reach speakers of regional languages. ASTRA is designed with these three failures in mind: sensing, filtering and a basic watering rule run on the node itself, the scores behind each recommendation are shown, and the interface is offered in 22 languages. Crop ranking still needs the hub, and fresh weather and prices still need the internet.
 
 % ---------------- 2 HYPOTHESIS & OBJECTIVES ----------------
+\newpage
 \section{Hypothesis and Objectives}
 \subsection{Hypothesis}
 \begin{infobox}
 A low-cost sensor node that continuously measures soil parameters and fuses them with official IMD weather forecasts and OGD/Agmarknet mandi prices can recommend a more suitable and profitable crop --- and irrigate more efficiently --- than decisions taken from intuition or from one-time soil reports alone.
+
+\textbf{Status:} this report tests whether the system can sense, filter, rank and apply the watering rule. Whether its advice gives better harvests or saves water needs a field trial and is \emph{not} tested here.
 \end{infobox}
 
 \subsection{Objectives}
 \begin{enumerate}[leftmargin=1.5em,label=\textbf{O\arabic*.}]
-\item To design and assemble a low-cost IoT node that senses soil moisture, soil/air temperature, humidity and salinity in real time.
-\item To clean the noisy capacitive-sensor signal on-device using a Kalman filter, so the data is reliable enough for automated decisions.
+\item To design and assemble a low-cost IoT node that senses soil moisture, soil/air temperature, humidity and electrical conductivity (a salinity indicator) in real time.
+\item To clean the noisy capacitive-sensor signal on-device using a Kalman filter, and to measure how much smoothing a filter gives on recorded data.
 \item To integrate official Government data --- IMD weather forecasts and OGD/Agmarknet mandi prices --- with the sensed soil data.
-\item To build a transparent five-factor optimiser that ranks suitable, profitable crops and explains each recommendation in the farmer's own language.
-\item To implement rain-aware automatic irrigation that consults the forecast before watering, so water is conserved.
+\item To build a transparent crop engine that rejects unsuitable crops, ranks the rest by soil fit and price, and shows the scores and rejection reasons in the farmer's own language.
+\item To implement rain-aware automatic irrigation that consults the forecast before watering, with the aim of conserving water.
 \end{enumerate}
 
 % ---------------- 3 LITERATURE ----------------
@@ -123,13 +129,13 @@ A focused review was carried out across edge-IoT agriculture, evapotranspiration
 
 \textbf{Edge IoT for irrigation.} Low-cost microcontrollers such as the ESP32/Arduino family are now widely used for soil-moisture-driven irrigation \cite{esp32}. These works confirm the feasibility of the hardware but typically stop at ``moisture low $\rightarrow$ pump on,'' without weather fusion, market context or explainability.
 
-\textbf{Evapotranspiration modelling.} The FAO-56 framework is the international standard for estimating crop water demand \cite{fao56}. Its full Penman--Monteith form needs wind and solar-radiation sensors that raise node cost; the temperature-based Hargreaves method \cite{hargreaves} is an accepted, low-cost alternative that needs only temperature, making it suitable for an inexpensive node.
+\textbf{Evapotranspiration modelling.} The FAO-56 framework is the international standard for estimating crop water demand \cite{fao56}. Its full Penman--Monteith form needs wind and solar-radiation sensors that raise node cost; the temperature-based Hargreaves method \cite{hargreaves} is an accepted, low-cost alternative that needs only temperature, making it suitable for an inexpensive node. ASTRA's backend currently uses the Penman--Monteith form with fixed assumptions for the inputs it does not measure (wind 2.1~m/s, sunshine 9.5~h), so its water-need figure is an estimate.
 
 \textbf{Signal processing.} Low-cost capacitive soil probes are known to be noisy, and recursive state estimation of the Kalman type \cite{kalman} is the standard tool for extracting a stable underlying value from such a signal --- the approach ASTRA adopts on-device.
 
 \textbf{Explainable AI in agriculture.} Recent reviews stress that transparency, not just accuracy, decides whether farmers adopt an advisory, and that explanations must reach the user in their own language \cite{xaiagri,frontiers}.
 
-\textbf{Research gap.} No low-cost system reviewed simultaneously (i) senses the soil live, (ii) fuses official IMD weather \emph{and} OGD mandi prices, (iii) explains every recommendation, and (iv) delivers it in 22 Indian languages while running at the edge. ASTRA is designed to fill precisely this gap.
+\textbf{Research gap.} None of the works cited here simultaneously (i) senses the soil live, (ii) fuses official IMD weather \emph{and} OGD mandi prices, (iii) shows the reasons behind a recommendation, and (iv) offers it in 22 Indian languages. ASTRA is designed to address this gap.
 
 % ---------------- 4 METHODOLOGY ----------------
 \section{Methodology and System Design}
@@ -138,16 +144,18 @@ ASTRA is an experimentation and system-development study. Its architecture has f
 \subsection{Materials (Hardware and Software)}
 \begin{itemize}[leftmargin=1.4em]
 \item \textbf{Controller:} Arduino UNO R4 WiFi (with Bluetooth Low Energy).
-\item \textbf{Soil moisture:} capacitive probe (\% volumetric water content, VWC).
+\item \textbf{Soil moisture:} capacitive probe, converted to a 0--100\% scale between a dry-air and a fully-wet reading. It is labelled \% VWC in the figures but has not been calibrated against laboratory volumetric water content.
 \item \textbf{Temperature:} DS18B20 waterproof probe (soil) and DHT22 (air temperature + humidity).
-\item \textbf{Salinity:} analog TDS/EC probe (dissolved-salt indicator, ppm).
-\item \textbf{Computation:} a Python hub (Flask + \texttt{bleak} for BLE) running the Kalman filter and optimiser.
+\item \textbf{Salinity:} analog EC probe (dissolved-salt indicator, \textmu S/cm).
+\item \textbf{Light:} BH1750 ambient-light sensor (lux).
+\item \textbf{Not fitted:} there is no pH sensor and no NPK sensor (see Section~\ref{sec:inputs}).
+\item \textbf{Computation:} a Python hub (standard-library HTTP server, with \texttt{bleak} for BLE) running the crop engine and watering logic. The Kalman filter runs in the node's firmware.
 \item \textbf{Government data:} IMD weather API (\texttt{api.imd.gov.in}) \cite{imd} and OGD/Agmarknet daily mandi-price API (\texttt{data.gov.in}) \cite{ogd}.
-\item \textbf{Interface:} a responsive HTML/CSS app with a 22-language i18n system.
+\item \textbf{Interface:} a responsive HTML/CSS app with a 22-language text system.
 \end{itemize}
 
 \subsection{Treatment and Control}
-Two controlled comparisons underpin the study. For \emph{signal quality}, the control is the raw capacitive output and the treatment is the same signal after the Kalman filter, so the noise removed can be measured objectively. For \emph{decision quality}, the treatment is the crop ranking produced when live IMD and mandi data are fused, compared against a soil-only ranking.
+Two comparisons are made. For \emph{signal quality}, the control is the raw capacitive output and the treatment is the same recording after a Kalman filter applied offline. For \emph{decision quality}, the crop ranking that includes price is compared with a ranking by soil fit alone. Built-in prices were used here, not live mandi prices, and neither ranking has been checked against a real harvest.
 
 \subsection{On-Device Kalman Filter}
 The true soil-moisture state is estimated from the noisy measurement with a one-dimensional Kalman filter. With state $x_k$, measurement $z_k$, process-noise covariance $Q$ and measurement-noise covariance $R$:
@@ -156,90 +164,153 @@ The true soil-moisture state is estimated from the noisy measurement with a one-
 \text{Gain:}\quad & K_k=\frac{P_{k|k-1}}{P_{k|k-1}+R} \\
 \text{Update:}\quad & \hat{x}_{k}=\hat{x}_{k|k-1}+K_k\big(z_k-\hat{x}_{k|k-1}\big),\qquad P_k=(1-K_k)P_{k|k-1}
 \end{align}
-On our recorded data the filter used $Q=0.01$, $R=0.059$ and converged to a steady-state gain $K=0.336$.
-
-\subsection{The Five-Factor Crop Optimiser}
-Every candidate crop is scored 0--1 on five weighted factors chosen to reflect what actually decides success on a farm:
+Two settings must be kept apart:
 \begin{center}
-\begin{tabular}{@{}lcl@{}}
+\begin{tabular}{@{}lccl@{}}
 \toprule
-\textbf{Factor} & \textbf{Weight} & \textbf{Data source} \\
+\textbf{Filter} & $Q$ & $R$ & \textbf{Steady-state gain} $K$ \\
 \midrule
-Soil fitness (pH, salinity, moisture stability) & 25\% & On-node sensors \\
-Agronomic fitness (NPK balance, expected yield) & 20\% & Crop model \\
-Market fitness (price level, trend, forecast) & 20\% & OGD / Agmarknet API \\
-Water fitness (availability vs.\ requirement) & 20\% & Sensors + IMD \\
-Weather fitness (heat, rainfall risk) & 15\% & IMD API \\
+Offline analysis of the recording (Figure~\ref{fig:kf}) & 0.01 & 0.059 & 0.336 \\
+Node firmware & 0.01 & 0.85 & 0.103 \\
 \bottomrule
 \end{tabular}
 \end{center}
-The composite score and a confidence value are returned with a plain-language reason, so the farmer understands \emph{why} a crop is suggested.
+A larger $R$ trusts each new measurement less, so the firmware filter is smoother but slower to follow real changes. The firmware also updates about every 1.5~s while streaming, whereas the recording has one sample every 5~minutes. The offline result is therefore not a measurement of the on-device filter.
+
+\subsection{The Crop Engine: Filter, Then Rank}
+The engine holds agronomic limits and baseline costs, yields and prices for 17 crops and works in two steps.
+
+\textbf{Step 1 --- reject unsuitable crops.} A crop is rejected, whatever its price, if any check fails:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Check} & \textbf{Rejected when} & \textbf{Input source} \\
+\midrule
+Soil pH & outside the crop's range & \emph{Assumed}, 6.5 \\
+Soil EC & below minimum or above limit & EC probe (1600 \textmu S/cm if absent) \\
+Soil moisture & over 15 points outside optimum & Node \\
+Soil temperature & over 8\,\textdegree C outside optimum & Node \\
+Air temperature & over 12\,\textdegree C outside optimum & IMD station if available, else node \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Step 2 --- rank the rest by soil fit and price.} Soil fit $S$ is the plain average of four 0--1 scores: moisture, soil temperature, pH and EC. Price fit $M$ is the crop's price divided by the highest price among the surviving crops. The final score is their geometric mean:
+\begin{equation}
+\text{score}=\sqrt{S\times M}
+\end{equation}
+A crop must therefore do reasonably well on both. There are no percentage weights. Forecast weather, water need, predicted yield and profit are calculated and shown for information, but they do not change this order. The app shows the soil and price scores, gives a reason for each rejected crop, and moves crops that are outside their usual sowing months below those in season.
+
+\subsection{Inputs That Are Assumed, Not Measured}
+\label{sec:inputs}
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{pH} is fixed at 6.5 for every field, so the pH check cannot detect a truly acidic or alkaline soil.
+\item \textbf{NPK} is fixed at a default of 80/40/40. It affects only the yield and profit estimates, not the ranking.
+\item \textbf{Yield and price models} (random forest and ARIMA) are trained on \emph{synthetic} data generated around baseline figures, not on real harvest or price records. A live mandi price replaces the price model whenever one is available for the crop.
+\item \textbf{EC limits} are adapted from published crop salt-tolerance values and have not been calibrated for this probe.
+\end{itemize}
 
 \subsection{Rain-Aware Irrigation Logic}
-When measured soil moisture drops below a crop-specific threshold, ASTRA does not water immediately. It first checks the IMD forecast: if rain is likely within the next two hours, watering is withheld to conserve water; only if no rain is expected does it irrigate. Low moisture alone is deliberately not sufficient to trigger watering --- the forecast decides.
+When soil moisture falls below the selected crop's threshold (35\% if no crop is selected), the hub decides as follows:
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{Rain not expected} (today's IMD-based rain probability is 50\% or less): water.
+\item \textbf{Rain expected within about three hours} (IMD nowcast): hold back, provided the soil is projected to stay at or above 20\% until then; otherwise water.
+\item \textbf{Rain expected but timing unknown:} re-check after 15 minutes if the air has cooled by at least 4\,\textdegree C; otherwise ask the farmer, and water after 10 minutes without a reply.
+\end{itemize}
+The farmer can always force or prevent watering. The forecast is used only when the hub is involved: a node working without a phone connection follows a simple rule --- on at the crop's low threshold, off at its high threshold --- and does \emph{not} check for rain. A software cutoff stops the pump after 30 minutes of continuous running.
 
 % ---------------- 5 OBSERVATIONS ----------------
 \section{Observations and Data Collection}
-The prototype was run continuously for \textbf{24 hours} and all sensor channels were logged. Figure~\ref{fig:multi} shows the recorded soil moisture, soil-versus-air temperature and relative humidity across a full day--night cycle.
+The prototype was run for \textbf{24.5 hours}, logging soil moisture, soil and air temperature and humidity every 5 minutes (295 samples). One sample was removed because the soil-temperature probe returned its disconnected value ($-127$\,\textdegree C), leaving 294. EC was not recorded in this run. Figure~\ref{fig:multi} shows the recorded soil moisture, soil-versus-air temperature and relative humidity over the run.
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.66\linewidth]{graph_multi.png}
-\caption{24-hour continuous recording from the ASTRA node: soil moisture (\% VWC), soil temperature (DS18B20) versus air temperature (DHT22), and relative humidity. Clear day--night patterns are visible.}
+\caption{24.5-hour recording from the ASTRA node: soil moisture (uncalibrated \% scale), soil temperature (DS18B20) versus air temperature (DHT22), and relative humidity.}
 \label{fig:multi}
 \end{figure}
 
-Key observations: soil moisture responded smoothly to wetting and drying (about 53--65\% VWC); soil temperature (29.6--31.3\,\textdegree C) stayed below air temperature (31--33\,\textdegree C), confirming the soil buffers daily heat; humidity followed a strong daily cycle (about 51\% at night, 70\% by day); and the raw moisture signal was visibly noisy, motivating on-device filtering before the data is used for decisions.
+Key observations: the moisture reading fell from 70\% to 53\% in the first hour, then rose slowly to about 65\%; the cause was not logged, so it cannot be attributed to watering or drying. Soil temperature (29.6--31.3\,\textdegree C) stayed below air temperature (31.1--33.2\,\textdegree C) throughout. Humidity ranged from 51\% to 71\%. One day of data is too short to establish a daily pattern.
+
+The moisture percentages were converted with calibration points different from those in the current firmware (about 11288 dry and 4064 wet in the recording, against 16288 and 7680 now). They are suitable for studying noise and as example inputs, but should not be read as true water content.
 
 % ---------------- 6 ANALYSIS ----------------
 \section{Data Analysis and Interpretation}
-The raw data was analysed to test whether on-device filtering genuinely improves signal quality. The Kalman filter ($Q=0.01$, $R=0.059$) was applied to the raw capacitive stream; Figure~\ref{fig:kf} compares the two.
+A Kalman filter ($Q=0.01$, $R=0.059$) was applied offline to the 294 recorded moisture samples to see how much it smooths the signal; Figure~\ref{fig:kf} compares the two.
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.74\linewidth]{graph_kf.png}
-\caption{Kalman-filter denoising of the soil-moisture signal. The filtered output tracks the true trend while removing high-frequency noise; sample-to-sample variance fell by \textbf{58.2\%} at a steady-state gain $K=0.336$.}
+\caption{Offline Kalman filtering of the recorded soil-moisture signal ($R=0.059$, not the firmware's 0.85). Sample-to-sample variance fell by about \textbf{58\%} at a steady-state gain $K=0.336$. Recomputing from the saved data gives 58.3\%; the plot is labelled 58.2\%.}
 \label{fig:kf}
 \end{figure}
 
-\noindent\textbf{Interpretation.} The filter reduced sample-difference variance by \textbf{58.2\%} while preserving the real rise and fall of moisture, and settled to a stable gain $K=0.336$. This means the optimiser receives a clean, trustworthy value rather than a jittery one, directly improving the reliability of every downstream recommendation and preventing false ``dry-soil'' irrigation triggers.
+\noindent\textbf{Interpretation.} The offline filter reduced sample-difference variance by about \textbf{58\%} while following the slow rise and fall of the reading. During the fast fall in the first hour it lagged the raw signal by up to 3.4 percentage points.
+
+Replaying the same recording with the firmware's setting ($R=0.85$) gives a 79\% reduction but a lag of up to 7.1 points. This is a calculation on 5-minute data, not a test of the node. Less variance also does not by itself mean more accuracy, because no reference moisture measurement was taken.
 
 % ---------------- 7 RESULTS ----------------
 \section{Results}
 \begin{enumerate}[leftmargin=1.5em,label=(\alph*)]
-\item \textbf{Reliable sensing:} 24 hours of stable, interpretable multi-sensor data (Figure~\ref{fig:multi}).
-\item \textbf{Effective denoising:} the Kalman filter cut sample-to-sample noise by \textbf{58.2\%} (Figure~\ref{fig:kf}), yielding decision-grade data.
-\item \textbf{Working recommendations:} for the recorded soil profile the optimiser produced a ranked crop list. A representative top result:
+\item \textbf{Sensing:} 24.5 hours of multi-sensor data with one faulty sample in 295 (Figure~\ref{fig:multi}).
+\item \textbf{Smoothing:} an offline Kalman filter cut sample-to-sample variance by about \textbf{58\%} (Figure~\ref{fig:kf}). The on-device filter's performance has not been measured.
+\item \textbf{Crop ranking:} the engine was run with the recording's averages (moisture 61.3\%, soil 30.2\,\textdegree C, air 31.9\,\textdegree C), the assumed pH 6.5 and NPK 80/40/40, the default EC of 1600~\textmu S/cm, and built-in model prices rather than live ones. Six of the 17 crops were rejected. The other eleven ranked:
 \begin{center}
-\begin{tabular}{@{}lccccc@{}}
+\begin{tabular}{@{}clccc@{}}
 \toprule
-\textbf{Crop} & \textbf{Score} & \textbf{Soil} & \textbf{Market} & \textbf{Weather} & \textbf{Confidence} \\
+\textbf{Rank} & \textbf{Crop} & \textbf{Soil fit} & \textbf{Price fit} & \textbf{Score} \\
 \midrule
-Wheat & 0.782 & 0.88 & 0.75 & 0.80 & 85\% \\
+1 & Cotton & 0.780 & 0.976 & 0.873 \\
+2 & Sunflower & 0.565 & 1.000 & 0.752 \\
+3 & Soybean & 0.700 & 0.689 & 0.694 \\
+4 & Groundnut & 0.485 & 0.945 & 0.677 \\
+5 & Garlic & 0.506 & 0.590 & 0.547 \\
+6 & Rice & 0.895 & 0.321 & 0.536 \\
+7 & Wheat & 0.459 & 0.333 & 0.391 \\
+8 & Maize & 0.490 & 0.305 & 0.387 \\
+9 & Tomato & 0.657 & 0.201 & 0.364 \\
+10 & Potato & 0.369 & 0.173 & 0.253 \\
+11 & Sugarcane & 0.698 & 0.044 & 0.176 \\
 \bottomrule
 \end{tabular}
 \end{center}
-with the reason: \emph{``Soil pH suitable, moisture stable near 62\% VWC, mandi price trending up, water sufficient for the season.''}
-\item \textbf{Water saving:} in the irrigation logic, a ``low-moisture but rain-expected'' condition correctly withheld watering, demonstrating forecast-driven conservation.
-\item \textbf{Inclusivity:} the interface rendered correctly across the 22 scheduled Indian languages and the node sensed over Bluetooth without a paired smartphone.
+Mustard, gram, bajra and jowar were rejected because the soil was too wet for them; onion and chilli because the default EC is above their limits. By soil fit alone, rice would come first and cotton second, so price clearly changes the advice. This order is before the app's sowing-season check, and it is an example of how the engine behaves, not a proven recommendation for this field.
+\item \textbf{Watering rule:} in a software test at 30\% moisture (threshold 35\%), the logic held back watering when rain was two hours away and watered when no rain was forecast. At 21\% it watered despite the coming rain, because the soil was projected to fall below 20\% first. No water saving has been measured.
+\item \textbf{Languages:} the interface offers all 22 scheduled Indian languages. Thirteen have all 710 text strings; Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Sanskrit, Santali and Sindhi have 586, with the remainder shown in English.
+\item \textbf{Phone-free logging:} the hub can read the node directly over Bluetooth, and the node can send snapshots over Wi-Fi, so logging does not require the farmer's smartphone.
 \end{enumerate}
 
 % ---------------- 8 DISCUSSION ----------------
 \section{Discussion}
-The results support the hypothesis. Cleaning the signal on-device is what makes the rest trustworthy: without the Kalman stage, air-gap spikes in a cheap capacitive probe would repeatedly fire false irrigation commands, whereas the filtered signal is stable enough to drive automated decisions. Fusing that clean soil value with \emph{official} IMD weather and OGD mandi prices is what turns a bare sensor reading into an actionable, profit-aware recommendation --- and doing it with free Government data keeps the system affordable. Finally, attaching a plain-language reason in the farmer's own tongue addresses the trust barrier that the literature identifies as the real reason advisories are abandoned \cite{xaiagri,frontiers}. The improvement is therefore \emph{architectural}: the same low-cost hardware becomes far more useful once cleaning, government data and local-language explanation are added.
+The results show that the main parts work: the node records, a Kalman filter smooths the signal, the engine turns readings and prices into an ordered list with visible scores, and the watering rule responds to rain. They do not yet prove the hypothesis, because no crop was grown on ASTRA's advice and no water use was compared.
 
-\textbf{Limitations.} Capacitive probes drift over months and need periodic recalibration; the current forecast reasoning depends on IMD data availability and connectivity at the hub; and the field results reported here are from a single-node prototype over a 24-hour window, not yet a multi-season trial.
+The ranking test was still useful. Wheat placed only seventh, because the recorded soil was warmer and wetter than wheat's preferred range and its price per quintal is low compared with cotton. It also exposed a weakness: the engine compares \emph{price per quintal}, which favours high-priced, low-yield crops. Profit per hectare is calculated but does not affect the order. Showing the soil and price scores separately lets a farmer or teacher see and question such results, which is the kind of transparency the literature calls for \cite{xaiagri,frontiers}.
+
+\textbf{Limitations.}
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{Missing sensors:} pH and NPK are assumed, not measured. A soil test should be used before acting on a recommendation.
+\item \textbf{Calibration:} the moisture and EC probes have not been calibrated against laboratory samples, and capacitive probes can drift over time.
+\item \textbf{Filter:} the measured result is for an offline filter, not the firmware's settings.
+\item \textbf{Models:} yield, profit and fallback prices come from models trained on synthetic data.
+\item \textbf{Connectivity:} IMD data is refreshed about every 12 hours and mandi prices need the internet. The IMD service accepts requests only from a registered IP address (as reported by the project owner), so a hub on a different network may be unable to refresh the data. If no IMD station matches, rain probability is estimated from humidity alone, which is unreliable.
+\item \textbf{Rain check:} the node's stand-alone watering rule does not use the forecast.
+\item \textbf{Scale:} one prototype, one 24.5-hour run, no farmer trial, and no costed parts list to support a price comparison.
+\end{itemize}
 
 % ---------------- 9 CONCLUSION / SOLUTION ----------------
 \section{Conclusion and Solution to the Problem}
-ASTRA shows that precision crop and irrigation advice need not be expensive, cloud-locked or English-only. By sensing the soil live, cleaning its own data, fusing official IMD and OGD data, and explaining every decision in 22 languages, it offers a practical solution to the twin smallholder problems of crop selection and water waste: affordable and locally repairable hardware; live, cleaned soil data instead of a stale one-time report; free official weather and price data instead of paid services; clear advice in the farmer's language; and rain-aware irrigation that conserves water in a rainfed, water-scarce region.
+ASTRA is a working prototype of an explainable crop and irrigation adviser. It senses the soil, smooths the moisture signal on the node, combines the readings with official IMD and OGD data, and shows the scores behind its crop ranking in an interface offered in 22 languages. Its watering rule can hold back irrigation when rain is close.
+
+As a solution to crop selection and water waste it is promising but unproven. It uses commonly available parts and free Government data instead of paid services, but its advice depends on assumed pH and NPK values and has not been validated in a field. The next step is therefore calibration and a supervised trial, not wider use.
 
 % ---------------- 10 FUTURE SCOPE ----------------
 \section{Future Scope of the Work}
 \begin{itemize}[leftmargin=1.4em]
+\item Measuring the on-device filter by logging raw and filtered values together at the firmware's own settings.
 \item Field calibration of the sensors against certified laboratory soil samples across different soil types.
 \item A supervised multi-season trial with real farmers, validating recommendations against actual yields and measured water use.
-\item Adding an NPK sensor and pest/disease advisories to widen the decision base.
+\item Adding pH and NPK sensing, or entry of Soil Health Card values, to replace the fixed assumptions.
+\item Training the yield and price models on real records, and testing whether ranking by expected profit is better than ranking by price.
 \item Solar power and long-range (LoRa) links for larger, remoter fields.
 \item Linking with e-NAM so a recommended crop can be tracked from sowing to sale.
 \end{itemize}
@@ -252,7 +323,9 @@ I sincerely thank my guide, \fillin{4cm}, for continuous guidance and encouragem
 % ---------------- REFERENCES ----------------
 \section*{References / Bibliography}
 \addcontentsline{toc}{section}{References / Bibliography}
+\small
 \begin{thebibliography}{99}
+\setlength{\itemsep}{2pt}
 \bibitem{ecosurvey} Ministry of Finance, Government of India, \emph{Economic Survey 2023--24} --- agriculture GVA and share of livelihood.
 \bibitem{agcensus} Ministry of Agriculture \& Farmers Welfare, \emph{Agriculture Census 2015--16} --- small and marginal holdings.
 \bibitem{rainfed} Ministry of Agriculture \& Farmers Welfare, Rainfed Farming Division --- rainfed area statistics. \url{https://agriwelfare.gov.in}
