@@ -1605,18 +1605,6 @@
             <p class="muted" data-i18n="cd.model_body">Crops outside their limits or their sowing season are set aside first. The others get a score out of 100 with these weights. A factor that was not measured is left out, never guessed.</p>
             <div id="decisionWeights"></div>
           </details>
-          <details class="why">
-            <summary data-i18n="cd.test_title">Add a lab soil test (optional)</summary>
-            <p class="muted" data-i18n="cd.test_body">ASTRA has no pH or nutrient sensor. Enter pH, and N, P and K in kg/ha, from your Soil Health Card.</p>
-            <form class="soil-test" id="soilTestForm" novalidate>
-              <label>pH<input class="input" id="soilTest_ph" inputmode="decimal" autocomplete="off"></label>
-              <label>N<input class="input" id="soilTest_n" inputmode="decimal" autocomplete="off"></label>
-              <label>P<input class="input" id="soilTest_p" inputmode="decimal" autocomplete="off"></label>
-              <label>K<input class="input" id="soilTest_k" inputmode="decimal" autocomplete="off"></label>
-              <button class="btn" type="submit" data-i18n="cd.test_save">Update ranking</button>
-            </form>
-            <p id="soilTestStatus" role="status"></p>
-          </details>
         </div>
         <div class="crop-grid" id="recommendationGrid"></div>
         <div class="card" style="margin-top:18px;">
@@ -2074,11 +2062,7 @@
                 <span data-i18n="device.signal.label">Signal Strength:</span>
                 <span class="muted" data-i18n="cd.e_missing">not measured</span>
               </div>
-              <div style="display:flex; justify-content:space-between; margin-bottom:24px;">
-                <span data-i18n="device.battery.label">Battery Health:</span>
-                <span class="muted" data-i18n="cd.e_missing">not measured</span>
-              </div>
-              <div style="display:flex; gap:12px;">
+              <div style="display:flex; gap:12px; margin-top:12px;">
                 <button class="btn primary" id="btnReconnectDevice" data-i18n="device.btn.reconnect" style="flex:1;">Reconnect Device</button>
                 <button class="btn" id="btnCheckSignal" data-i18n="device.btn.check" style="flex:1;">Check Signal</button>
               </div>
@@ -2428,7 +2412,6 @@ const crops = {
       deviceBattery: 100,
       cropStartDate: '',
       cropDecision: null, // why the confirmed crop was chosen, kept as codes so it follows the language
-      soilTest: {}, // farmer's lab values: ph, n, p, k
       lightLog: [], // [{t: seconds, lux}] over the last day, for the water calculation
       lastProfileSyncAt: null, // ms epoch of the last UP1/UP2 crop-profile push to the board
       fieldAreaHa: 2.5,
@@ -2521,7 +2504,6 @@ const crops = {
         manualDayOffset: state.manualDayOffset,
         cropStartDate: state.cropStartDate,
         cropDecision: state.cropDecision,
-        soilTest: state.soilTest,
         fieldAreaHa: state.fieldAreaHa,
         data: state.data,
         lastMarketRefresh: state.lastMarketRefresh,
@@ -4191,8 +4173,6 @@ const crops = {
       el('decisionWeights').innerHTML = weights
         ? `<table><tbody>${Object.entries(weights).map(([k, w]) => `<tr><td>${FACTOR_LABELS[k]?.() || k}</td><td>${w} / 100</td></tr>`).join('')}</tbody></table>` : '';
       el('decisionModel').hidden = !weights;
-      const form = el('soilTestForm');
-      if (!form.contains(document.activeElement)) ['ph', 'n', 'p', 'k'].forEach(k => { el('soilTest_' + k).value = state.soilTest?.[k] ?? ''; });
 
       const picker = el('cropPicker');
       picker.setAttribute('aria-label', t('btn.select_crop', 'Select Crop'));
@@ -4211,33 +4191,6 @@ const crops = {
         <button class="btn" type="button" onclick="confirmSelectedCrop()">${t('cd.grow', 'Grow this crop')}</button>`);
     }
     el('cropPicker').addEventListener('change', e => selectCrop(e.target.value));
-    el('soilTestForm').addEventListener('submit', async e => {
-      e.preventDefault();
-      const limits = { ph: [3, 11], n: [0, 2000], p: [0, 500], k: [0, 3000] }; // same as crop_decision.PLAUSIBLE
-      const test = {};
-      for (const [k, [lo, hi]] of Object.entries(limits)) {
-        const text = el('soilTest_' + k).value.trim().replace(',', '.');
-        if (!text) continue;
-        if (!(Number(text) >= lo && Number(text) <= hi)) {
-          el('soilTestStatus').textContent = t('cd.test_bad', 'Check the value of {field}. It must be between {min} and {max}.')
-            .replace('{field}', k === 'ph' ? 'pH' : k.toUpperCase()).replace('{min}', lo).replace('{max}', nf(hi));
-          return;
-        }
-        test[k] = Number(text);
-      }
-      const npk = ['n', 'p', 'k'].filter(k => k in test).length;
-      if (npk && npk < 3) {
-        el('soilTestStatus').textContent = t('cd.test_all', 'Enter all three of N, P and K.');
-        return;
-      }
-      el('soilTestStatus').textContent = t('btn.loading_live_data', 'Loading live data...');
-      state.soilTest = test;
-      saveState();
-      await fetchBackendData();
-      el('soilTestStatus').textContent = '';
-      document.activeElement?.blur();
-      render();
-    });
 
     function selectCrop(name) {
       state.selectedCrop = name;
@@ -4565,7 +4518,6 @@ const crops = {
             // While choosing a crop, rank on the average of the soil analysis. Once the crop is
             // growing, the live values above are what matters.
             ...(state.onboardingComplete ? {} : { soil_profile: { moisture: profile.moisture, soil_temp: profile.soilTemp, air_temp: profile.airTemp, salinity: profile.ec } }),
-            soil_test: state.soilTest || {},
             language: state.language || 'en',
             crop_type: state.selectedCrop ? backendKey(state.selectedCrop) : 'wheat',
             land_size_ha: state.fieldAreaHa || 1.0,
