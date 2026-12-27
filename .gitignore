@@ -58,5 +58,3 @@ firebase-debug*.log
 macos-app/node_modules/
 macos-app/dist/
 
-# IMD API credentials: local only, never committed (use IMD_EMAIL/IMD_PASSWORD/IMD_API_KEY env vars on Render)
-DATA/imd_credentials.py
