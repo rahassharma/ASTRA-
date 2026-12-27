@@ -1752,7 +1752,7 @@ class CropPlanningSimplexSolver:
             # ==========================================
             # STEP 2: Yield Prediction Scoring
             # ==========================================
-            # Predict yield using True ML Random Forest
+            # Illustrative Random Forest: trained on generated data, not harvest records
             if control.get('yield_model'):
                 predicted_yield = model_controls.predict_yield(control['yield_model'], info, soil_npk, imd_forecast)
             else:
@@ -1778,8 +1778,9 @@ class CropPlanningSimplexSolver:
             # ==========================================
             # STEP 3: Market Demand & Price Forecasting
             # ==========================================
-            # True ARIMA Time Series forecasting
+            # Live price if there is one, else the forecast from recorded mandi prices
             mandi_commodity, price_info = find_mandi_price(key, mandi_prices)
+            history = None
             if control.get('price_model'):
                 future_price = control['price_model']['value']
             elif price_info:
@@ -1788,16 +1789,17 @@ class CropPlanningSimplexSolver:
                 try:
                     price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
                     future_price = price_forecaster.predict_price(key)
+                    history = price_forecaster.details(key)
                 except Exception as e:
-                    print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
+                    print(f"[Solver] Price forecaster failed: {e}. Falling back.")
                     future_price = info['mandi_price']
                 
             if price_info:
                 market_name = price_info.get('market', 'Live Mandi')
                 price_source = 'LIVE'
             else:
-                market_name = 'MSP Baseline'
-                price_source = 'MSP + ARIMA'
+                market_name = f"Mandi price history to {history['as_of']}" if history else 'MSP Baseline'
+                price_source = 'MANDI HISTORY' if history else 'MSP'
             if control.get('price_model'):
                 market_name = 'Admin-defined model'
                 price_source = 'ADMIN MODEL'
@@ -1826,7 +1828,8 @@ class CropPlanningSimplexSolver:
             results.append({
                 "crop_key": key,
                 "crop_name": info["name"],
-                "planning_model_source": control.get("source") if control else "Default synthetic models",
+                "planning_model_source": control.get("source") if control else "Default models",
+                "yield_model_status": "admin-supplied" if control.get('yield_model') else ml_engine.YieldPredictor.STATUS,
                 "mandi_price_rs_qtl": round(projected_price, 0),
                 "price_source": price_source,
                 "market_name": market_name,
@@ -2927,9 +2930,9 @@ def admin_data_overview():
         overview["ml_models"] = {
             "crops_in_database": list(CROP_AGMARKNET_DATABASE.keys()),
             "cached_model_files": cached_models,
-            "note": "Yield (RandomForest) and price (ARIMA) models are trained on "
-                    "synthetic series generated around each crop's AGMARKNET baseline "
-                    "figures, not on real recorded yield/price history.",
+            "note": "The yield model (RandomForest) is illustrative: it is trained on generated "
+                    "data, not on harvest records. Price forecasts are fitted on recorded "
+                    "mandi prices; see MODEL_DATA.md for the source and the measured error.",
         }
     except Exception as e:
         overview["ml_models"] = {"error": str(e)}

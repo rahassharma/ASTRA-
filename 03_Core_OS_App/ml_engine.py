@@ -3,13 +3,15 @@ import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split, GridSearchCV
 from sklearn.metrics import mean_squared_error, r2_score
-from statsmodels.tsa.arima.model import ARIMA
 import warnings
 import math
 import os
 import joblib
 import argparse
 import threading
+import json
+
+import price_model
 
 warnings.filterwarnings("ignore")
 
@@ -17,6 +19,14 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 MODELS_DIR = os.path.join(os.path.dirname(__file__), "models")
 
 class YieldPredictor:
+    """ILLUSTRATIVE ONLY: a Random Forest fitted to generated numbers, not harvest records.
+
+    No public Indian dataset pairs plot-level soil N, P, K gaps and weather with the
+    yield that followed, which is what this model takes as input. Its R2 measures how
+    well it recovers our own formula and says nothing about real-world accuracy.
+    """
+    STATUS = 'illustrative'
+
     def __init__(self, crops_db, force_train=False):
         self.crops_db = crops_db
         self.models = {}
@@ -67,7 +77,7 @@ class YieldPredictor:
         return df
 
     def _train_all(self):
-        print("\n[ML Pipeline] Starting Yield Predictor Pipeline...")
+        print("\n[ML Pipeline] Starting Yield Predictor Pipeline (illustrative: generated data)...")
         for crop_key, info in self.crops_db.items():
             print(f"  -> Processing {crop_key}...")
             
@@ -145,99 +155,31 @@ class YieldPredictor:
         return max(0, float(pred_yield))
 
 class PriceForecaster:
-    def __init__(self, crops_db, live_mandi_prices, force_train=False):
+    """Serves four-week-ahead forecasts fitted on recorded mandi prices by price_model.py."""
+    def __init__(self, crops_db, live_mandi_prices=None, force_train=False):
         self.crops_db = crops_db
-        self.live_mandi_prices = live_mandi_prices
-        self.mandi_lower = {k.lower(): v for k, v in (live_mandi_prices or {}).items()}
-        self.forecasts = {}
-        
-        os.makedirs(DATA_DIR, exist_ok=True)
-        os.makedirs(MODELS_DIR, exist_ok=True)
-        
         if force_train:
             self._train_all()
-        else:
-            self._load_or_train()
-
-    def _generate_synthetic_data(self, crop_key, base_price, days=1500):
-        t = np.arange(days)
-        seasonality = np.sin(2 * np.pi * t / 365) * (base_price * 0.1)
-        trend = t * (base_price * 0.0001)
-        noise = np.random.normal(0, base_price * 0.02, days)
-        
-        series = base_price + seasonality + trend + noise
-        series = np.clip(series, 100, None)
-        
-        dates = pd.date_range(end=pd.Timestamp.today(), periods=days)
-        df = pd.DataFrame({'date': dates, 'price': series})
-        
-        csv_path = os.path.join(DATA_DIR, f"{crop_key}_price_data.csv")
-        df.to_csv(csv_path, index=False)
-        return series
+        path = os.path.join(MODELS_DIR, price_model.FORECAST_FILE)
+        try:
+            with open(path, encoding='utf-8') as f:
+                self.forecasts = json.load(f)['crops']
+        except FileNotFoundError:
+            print("[ML Pipeline] No price forecasts on disk; using baseline prices. Run: python price_model.py --train")
+            self.forecasts = {}
 
     def _train_all(self):
-        print("\n[ML Pipeline] Starting ARIMA Price Forecaster Pipeline...")
-        for crop_key, info in self.crops_db.items():
-            print(f"  -> Processing {crop_key}...")
-            price_info = None
-            for alias in [crop_key, info['name'].split('(')[0].strip(), crop_key.title()]:
-                price_info = self.mandi_lower.get(alias.lower())
-                if price_info: break
-                
-            base_price = price_info['modal_price'] if price_info else info['mandi_price']
-            series = self._generate_synthetic_data(crop_key, base_price)
-            
-            try:
-                # Train ARIMA model
-                model = ARIMA(series[-200:], order=(1,1,1))
-                fit_model = model.fit()
-                
-                # Forecast 30 days into the future
-                forecast = fit_model.forecast(steps=30)
-                if hasattr(forecast, 'iloc'):
-                    forecast = forecast.iloc[-1]
-                elif hasattr(forecast, '__getitem__'):
-                    forecast = forecast[-1]
-                    
-                # Save the trained model
-                model_path = os.path.join(MODELS_DIR, f"{crop_key}_price_arima.pkl")
-                joblib.dump(fit_model, model_path)
-                
-                self.forecasts[crop_key] = max(float(forecast), 100.0)
-                print(f"     [Metrics] Base Price: {base_price:.2f}, 30-Day Forecast: {self.forecasts[crop_key]:.2f}")
-            except Exception as e:
-                print(f"     [ML Warning] ARIMA failed for {crop_key}: {e}")
-                self.forecasts[crop_key] = base_price * 1.05
-                
-        print("[ML Pipeline] Price Forecasters trained and saved successfully.\n")
+        report = price_model.evaluate(self.crops_db)
+        price_model._write(price_model.REPORT_FILE, report)
+        price_model._write(price_model.FORECAST_FILE, price_model.train(report))
 
-    def _load_or_train(self):
-        # Time series models often need to be refitted with the latest data,
-        # but for this offline cache we will just load the model and forecast from its last state,
-        # unless forced to retrain.
-        all_loaded = True
-        for crop_key, info in self.crops_db.items():
-            model_path = os.path.join(MODELS_DIR, f"{crop_key}_price_arima.pkl")
-            if os.path.exists(model_path):
-                fit_model = joblib.load(model_path)
-                forecast = fit_model.forecast(steps=30)
-                if hasattr(forecast, 'iloc'):
-                    forecast = forecast.iloc[-1]
-                elif hasattr(forecast, '__getitem__'):
-                    forecast = forecast[-1]
-                self.forecasts[crop_key] = max(float(forecast), 100.0)
-            else:
-                all_loaded = False
-                break
-                
-        if not all_loaded:
-            print("[ML Pipeline] ARIMA Models missing on disk. Forcing retrain...")
-            self._train_all()
-        else:
-            print("[ML Pipeline] Loaded existing ARIMA Forecasters from disk.")
+    def details(self, crop_key):
+        """{forecast, method, last_price, as_of}, or None for a crop without recorded history."""
+        return self.forecasts.get(crop_key)
 
     def predict_price(self, crop_key):
-        return self.forecasts.get(crop_key, float(self.crops_db.get(crop_key, {}).get("mandi_price", 0)))
+        found = self.details(crop_key)
+        return found['forecast'] if found else float(self.crops_db.get(crop_key, {}).get("mandi_price", 0))
 
 _YIELD_PREDICTOR = None
 _PRICE_FORECASTER = None
@@ -260,7 +202,7 @@ def get_price_forecaster(crops_db, live_mandi_prices, force_train=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ASTRA Machine Learning Engine")
-    parser.add_argument("--train", action="store_true", help="Force retrain all models and regenerate synthetic data.")
+    parser.add_argument("--train", action="store_true", help="Retrain the illustrative yield model on generated data and the price model on recorded mandi prices.")
     args = parser.parse_args()
 
     if args.train:

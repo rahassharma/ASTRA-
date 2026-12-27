@@ -4234,13 +4234,13 @@ const crops = {
         if (isLive && activePrice > 0) {
           priceTags = `<span class="badge ok">Live: ₹${nf(activePrice)}/qtl · ${profData.market_name}</span>`;
         } else if (activePrice > 0) {
-          priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">MSP Baseline ₹${nf(activePrice)}/qtl</span>`;
+          priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">${profData?.price_source === 'MANDI HISTORY' ? profData.market_name : 'MSP Baseline'} ₹${nf(activePrice)}/qtl</span>`;
         } else {
           priceTags = `<span class="badge" style="background:#e2e8f0;color:#475569;">No Price Data</span>`;
         }
 
         // Add total gross estimate tag
-        const grossTag = activePrice > 0 ? `<span class="badge blue">Est. Gross ₹${Math.round(totalGross).toLocaleString('en-IN')}</span>` : '';
+        const grossTag = activePrice > 0 ? `<span class="badge blue">Est. Gross ₹${Math.round(totalGross).toLocaleString('en-IN')}${profData?.yield_model_status === 'illustrative' ? ' (illustrative yield)' : ''}</span>` : '';
 
         let riskTag = '';
         if (profData && profData.risk_penalty_pct > 0) {

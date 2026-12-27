@@ -1057,7 +1057,7 @@ if (!preview)
 // Crop planning controls are deliberately declarative; arbitrary pickle uploads are never loaded.
 function mountPlanningControls(panel, crops, signal) {
   panel.insertAdjacentHTML('beforeend', `<section class="card" id="planning-controls"><div class="label">MODEL CONTROL / CROP PLANNING</div><h2>Crop settings &amp; model replacement</h2>
-  <p>Changes affect Core crop-planning recommendations after Apply. They do not update device firmware, watering thresholds, or other crop databases. Existing synthetic models remain in use unless a replacement is specified; editing a baseline does not retrain them. Validate agronomic inputs and models before relying on results.</p>
+  <p>Changes affect Core crop-planning recommendations after Apply. They do not update device firmware, watering thresholds, or other crop databases. The existing models (the yield one is illustrative, trained on generated data) remain in use unless a replacement is specified; editing a baseline does not retrain them. Validate agronomic inputs and models before relying on results.</p>
   <div class="notice notice--warning">Use a persistent fleet database in production. Firebase device backups do not back up these settings. Existing native PostgreSQL deployments require the crop-planning schema migration before use.</div>
   <label>Crop <select data-pc-crop>${crops.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label><div data-pc-body>Loading settings…</div></section>`);
   const card=panel.querySelector('#planning-controls'), crop=card.querySelector('[data-pc-crop]'), body=card.querySelector('[data-pc-body]');
@@ -1074,7 +1074,7 @@ function mountPlanningControls(panel, crops, signal) {
       body.innerHTML=`<p>Revision ${data.revision} · storage: ${esc(data.storage || 'local fleet database; persistence not verified')}</p><form data-pc-form><div class="grid-2">${fields}</div>
         <p>Ranges use JSON arrays, for example <code>[20, 50]</code>. Values are validated on the server. Predictions may be unsafe without domain review.</p>
         <label>Yield replacement JSON (optional; blank uses current RandomForest)<textarea data-pc-yield rows="7" placeholder="${esc(exampleYield)}">${esc(config.yield_model?JSON.stringify(config.yield_model,null,2):'')}</textarea></label>
-        <label>Price replacement JSON (optional; blank uses current ARIMA)<textarea data-pc-price rows="4" placeholder='{"type":"constant_v1","value":2500}'>${esc(config.price_model?JSON.stringify(config.price_model,null,2):'')}</textarea></label>
+        <label>Price replacement JSON (optional; blank uses the mandi-history forecast)<textarea data-pc-price rows="4" placeholder='{"type":"constant_v1","value":2500}'>${esc(config.price_model?JSON.stringify(config.price_model,null,2):'')}</textarea></label>
         <label>Load a declarative JSON configuration <input type="file" accept=".json,application/json" data-pc-file></label>
         <p>Only <code>linear_v1</code> yield coefficients (n_gap, p_gap, k_gap, max_temp, rain_vol) and <code>constant_v1</code> price are accepted. JSON is data, not executable code; pickle uploads are not supported. Set both model boxes blank to restore default models. Blank baseline fields are not allowed.</p>
         <label>Source / validation provenance <input data-pc-source maxlength="500" required value="${esc(config.source || '')}" placeholder="Training data, method and validation"></label>

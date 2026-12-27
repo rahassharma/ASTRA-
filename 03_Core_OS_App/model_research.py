@@ -1,8 +1,11 @@
-"""Read-only summary of generated synthetic model training data, never model deserialization."""
+"""Read-only summary of model training data, never model deserialization."""
 import csv
 import hashlib
 import math
 from pathlib import Path
+
+
+SOURCES = {'yield': 'synthetic training data', 'price': 'recorded mandi prices (data.gov.in)'}
 
 
 def summarize(directory, crops, crop, kind):
@@ -13,12 +16,12 @@ def summarize(directory, crops, crop, kind):
         return {'available': False, 'crop': crop, 'kind': kind}
     raw = path.read_bytes()
     if len(raw) > 2_000_000:
-        raise ValueError('Synthetic dataset exceeds the analysis limit.')
+        raise ValueError('Dataset exceeds the analysis limit.')
     try:
         import io
         rows = list(csv.DictReader(io.StringIO(raw.decode('utf-8'))))
     except (UnicodeError, csv.Error):
-        raise ValueError('Synthetic dataset could not be read.') from None
+        raise ValueError('Dataset could not be read.') from None
     key = kind
     values = []
     for row in rows:
@@ -30,7 +33,7 @@ def summarize(directory, crops, crop, kind):
     values.sort()
     count = len(values)
     median = ((values[(count-1)//2] + values[count//2]) / 2) if count else None
-    return {'available': True, 'crop': crop, 'kind': kind, 'source': 'synthetic training data',
+    return {'available': True, 'crop': crop, 'kind': kind, 'source': SOURCES[kind],
             'sha256': hashlib.sha256(raw).hexdigest(), 'rows': len(rows), 'valid': count,
             'missing': len(rows)-count, 'mean': sum(values)/count if count else None,
             'median': median, 'min': values[0] if count else None, 'max': values[-1] if count else None,
