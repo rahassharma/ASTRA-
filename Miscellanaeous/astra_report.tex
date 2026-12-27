@@ -292,7 +292,7 @@ The ranking test was still useful. Wheat placed only seventh, because the record
 \item \textbf{Calibration:} the moisture and EC probes have not been calibrated against laboratory samples, and capacitive probes can drift over time.
 \item \textbf{Filter:} the measured result is for an offline filter, not the firmware's settings.
 \item \textbf{Models:} yield, profit and fallback prices come from models trained on synthetic data.
-\item \textbf{Connectivity:} IMD data is refreshed about every 12 hours and mandi prices need the internet. If no IMD station matches, rain probability is estimated from humidity alone, which is unreliable.
+\item \textbf{Connectivity:} IMD data is refreshed about every 12 hours and mandi prices need the internet. The IMD service accepts requests only from a registered IP address (as reported by the project owner), so a hub on a different network may be unable to refresh the data. If no IMD station matches, rain probability is estimated from humidity alone, which is unreliable.
 \item \textbf{Rain check:} the node's stand-alone watering rule does not use the forecast.
 \item \textbf{Scale:} one prototype, one 24.5-hour run, no farmer trial, and no costed parts list to support a price comparison.
 \end{itemize}
