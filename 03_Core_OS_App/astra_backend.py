@@ -43,7 +43,7 @@ from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
 import os
 
-DATAGOV_API_KEY = os.environ.get("DATAGOV_API_KEY") or "579b464db66ec23bdd00000158589532e595473266699abd77989d70"
+DATAGOV_API_KEY = "579b464db66ec23bdd00000158589532e595473266699abd77989d70"
 MANDI_API_URL = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
 IMD_CAPTURES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
 IMD_CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA")

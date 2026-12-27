@@ -57,3 +57,4 @@ firebase-debug*.log
 # macOS desktop app dependencies and release artifacts
 macos-app/node_modules/
 macos-app/dist/
+
