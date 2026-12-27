@@ -741,7 +741,6 @@ if os.path.exists(_current_data):
 else:
     IMD_CREDENTIALS_DIR = _parent_data
 
-IMD_CREDENTIAL_VARS = ('IMD_EMAIL', 'IMD_PASSWORD', 'IMD_API_KEY')
 IMD_REFRESH_RETRY_SECONDS = 300
 _imd_refresh_lock = threading.Lock()
 _imd_last_attempt = 0.0
@@ -749,8 +748,15 @@ _imd_last_failed = False  # IMD only accepts approved IP addresses, so valid cre
 
 
 def _imd_refresh_configured():
-    """Live IMD access needs all three values in the server environment."""
-    return all(os.environ.get(name) for name in IMD_CREDENTIAL_VARS)
+    """Live IMD access needs all three values in DATA/imd_credentials.py."""
+    sys.path.insert(0, IMD_CREDENTIALS_DIR)
+    try:
+        import imd_credentials
+        return bool(imd_credentials.IMD_EMAIL and imd_credentials.IMD_PASSWORD and imd_credentials.IMD_API_KEY)
+    except ImportError:
+        return False
+    finally:
+        sys.path.remove(IMD_CREDENTIALS_DIR)
 
 
 def _refresh_imd_data_background():
@@ -759,7 +765,7 @@ def _refresh_imd_data_background():
     import sys
     global _imd_last_attempt, _imd_last_failed
     if not _imd_refresh_configured():
-        print(f"[IMD] Refresh skipped: set {', '.join(IMD_CREDENTIAL_VARS)} to enable it.")
+        print("[IMD] Refresh skipped: fill in DATA/imd_credentials.py to enable it.")
         return False
     if not _imd_refresh_lock.acquire(blocking=False):
         return False  # a refresh is already running
@@ -3299,7 +3305,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                     threading.Thread(target=_refresh_imd_data_background, daemon=True).start()
                     result = {"ok": True, "message": "IMD refresh started in background"}
                 else:
-                    result = {"ok": False, "error": f"IMD access is not configured. Set {', '.join(IMD_CREDENTIAL_VARS)} on the server."}
+                    result = {"ok": False, "error": "IMD access is not configured. Fill in DATA/imd_credentials.py."}
                 self.send_response(200 if configured else 503)
                 self.send_header('Content-Type', 'application/json')
                 self._set_cors_headers()

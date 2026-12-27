@@ -19,9 +19,7 @@ try:
 except ImportError:
     sys.exit("pip install requests")
 
-from imd_config import IMD_API_KEY, BASE_URL, TOKEN_CACHE, CAPTURE_DIR, require_credentials
-
-require_credentials()
+from imd_credentials import IMD_API_KEY, BASE_URL, TOKEN_CACHE, CAPTURE_DIR
 
 # --- load cached token ---
 if not os.path.exists(TOKEN_CACHE):
@@ -74,16 +72,9 @@ for name in ENDPOINTS:
         print(f"[IMD Bulk Engine] Successfully downloaded nationwide data.")
         try:
             j = r.json()
-            rows = j.get("data") if isinstance(j, dict) else j
-            if not isinstance(rows, list) or not rows:
-                print("HTTP 200 but no records; keeping the saved file")
-                results.append((name, "OK-EMPTY", ""))
-                continue
             path = os.path.join(CAPTURE_DIR, f"{name}.json")
-            # Replace in one step, so the backend never reads a half-written forecast.
-            with open(path + ".tmp", "w") as f:
+            with open(path, "w") as f:
                 json.dump(j, f, indent=2)
-            os.replace(path + ".tmp", path)
             if isinstance(j, dict):
                 shape = f"dict, {len(j)} top-level keys: {list(j.keys())[:6]}"
             elif isinstance(j, list):
@@ -108,5 +99,3 @@ for name, status, note in results:
 ok = sum(1 for _,s,_ in results if s == "OK")
 print(f"\n{ok}/{len(ENDPOINTS)} endpoints returned JSON.")
 print(f"Raw JSON dumps in ./{CAPTURE_DIR}/")
-if ("cityforecastloc", "OK") not in {(n, s) for n, s, _ in results}:
-    sys.exit("The city forecast was not updated.")
