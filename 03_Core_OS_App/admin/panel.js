@@ -888,8 +888,8 @@ async function loadCropStatus() {
     return;
   }
   const risks = data.disease_risks || [];
-  panel.innerHTML = `<div class="card"><h2>Scoring inputs</h2><div class="stats">${allSensors.map(([key, label, unit]) => metric(label, value(data.inputs[key], unit))).join("")}</div><p class="sub">Soil pH is assumed to be ${esc(data.inputs.assumed_soil_ph)}, not measured.</p></div>
- <div class="grid-2"><article class="tile"><h2>Crop suitability</h2><p class="sub">Match to optimal moisture, temperature, pH and conductivity.</p>${rankings(data, Infinity)}</article>
+  panel.innerHTML = `<div class="card"><h2>Scoring inputs</h2><div class="stats">${allSensors.map(([key, label, unit]) => metric(label, value(data.inputs[key], unit))).join("")}</div><p class="sub">ASTRA has no pH or nutrient sensor, so they are left out of this fit.</p></div>
+ <div class="grid-2"><article class="tile"><h2>Crop suitability</h2><p class="sub">Match to optimal moisture, soil temperature and conductivity.</p>${rankings(data, Infinity)}</article>
  <article class="tile"><h2>Mandi reference prices</h2><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Crop</th><th>Price (₹)</th><th>EC limit</th></tr></thead><tbody>${data.crops.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.mandi_price)}</td><td>${esc(c.ec_limit)}</td></tr>`).join("")}</tbody></table></div></article></div>
  <div class="card"><h2>Disease risk alerts</h2>${risks.map((r) => `<div class="notice notice--warning"><strong>${esc(r.pathogen)} · ${esc(r.risk_level)} · Severity ${esc(r.severity_index)}</strong><p>${esc(r.action)}</p></div>`).join("") || "<p>No active risk triggers under current conditions.</p>"}</div>`;
 }
