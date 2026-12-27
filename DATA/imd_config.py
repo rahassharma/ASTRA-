@@ -1,18 +1,27 @@
-"""IMD API settings. Credentials come only from environment variables, never from a file.
+"""IMD API settings.
 
-Set IMD_EMAIL, IMD_PASSWORD and IMD_API_KEY on the server (Render: Environment tab) or in the
-shell that starts ASTRA. IMD also checks the caller's IP address, so this works only from an
-approved connection. To refresh by hand from one: run imd_01_get_token.py, then
-imd_02_hit_all_endpoints.py, and copy imd_captures/ to the machine that runs the demo. Without them ASTRA keeps using the saved captures and shows their age.
+Credentials come from DATA/imd_credentials.py when that file exists (it is gitignored, so it
+stays local and never lands in a commit), otherwise from IMD_EMAIL, IMD_PASSWORD and
+IMD_API_KEY in the environment (Render: Environment tab, or the shell that starts ASTRA).
+
+IMD also checks the caller's IP address, so this works only from an approved connection. To
+refresh by hand from one: run imd_01_get_token.py, then imd_02_hit_all_endpoints.py, and copy
+imd_captures/ to the machine that runs the demo. Without credentials ASTRA keeps using the
+saved captures and shows their age.
 """
 import os
 import sys
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 
-IMD_EMAIL = os.environ.get("IMD_EMAIL", "")
-IMD_PASSWORD = os.environ.get("IMD_PASSWORD", "")
-IMD_API_KEY = os.environ.get("IMD_API_KEY", "")
+try:
+    from imd_credentials import IMD_EMAIL as _FILE_EMAIL, IMD_PASSWORD as _FILE_PASSWORD, IMD_API_KEY as _FILE_KEY
+except ImportError:
+    _FILE_EMAIL = _FILE_PASSWORD = _FILE_KEY = ""
+
+IMD_EMAIL = os.environ.get("IMD_EMAIL") or _FILE_EMAIL
+IMD_PASSWORD = os.environ.get("IMD_PASSWORD") or _FILE_PASSWORD
+IMD_API_KEY = os.environ.get("IMD_API_KEY") or _FILE_KEY
 
 BASE_URL = "https://api.imd.gov.in/api/v1"
 TOKEN_URL = "https://api.imd.gov.in/api/oauth/token.php"
@@ -21,6 +30,8 @@ CAPTURE_DIR = os.path.join(_DIR, "imd_captures")
 
 
 def require_credentials():
-    missing = [n for n in ("IMD_EMAIL", "IMD_PASSWORD", "IMD_API_KEY") if not os.environ.get(n)]
-    if missing:
-        sys.exit("Set these environment variables first: " + ", ".join(missing))
+    if not (IMD_EMAIL and IMD_PASSWORD and IMD_API_KEY):
+        sys.exit(
+            "Set IMD_EMAIL, IMD_PASSWORD and IMD_API_KEY: either fill in DATA/imd_credentials.py "
+            "(local use, never committed) or set them as environment variables (Render)."
+        )
