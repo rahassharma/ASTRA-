@@ -21,6 +21,7 @@ import urllib.request
 import threading
 import sys
 import os
+import re
 import difflib
 import struct
 import asyncio
@@ -40,7 +41,7 @@ from typing import Dict, List, Optional, Any, Tuple, Union
 from dataclasses import dataclass, field
 import os
 
-DATAGOV_API_KEY = "579b464db66ec23bdd00000158589532e595473266699abd77989d70"
+DATAGOV_API_KEY = os.environ.get("DATAGOV_API_KEY") or "579b464db66ec23bdd00000158589532e595473266699abd77989d70"
 MANDI_API_URL = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
 IMD_CAPTURES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA", "imd_captures")
 IMD_CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "DATA")
@@ -552,46 +553,113 @@ def fast_crop_score(crop, moisture):
     }
     return scores.get(crop, 30)
 
+# data.gov.in (Agmarknet) spellings differ from the app's crop, state and district
+# names, so every lookup goes through these tables. First alias found wins.
+MANDI_COMMODITY_ALIASES = {
+    "wheat": ["Wheat"],
+    "rice": ["Paddy(Common)", "Paddy(Dhan)(Common)", "Paddy(Fine/Superfine/Grade A)", "Paddy(Basmati)"],
+    "cotton": ["Cotton"],
+    "tomato": ["Tomato"],
+    "sugarcane": ["Sugarcane"],
+    "maize": ["Maize"],
+    "potato": ["Potato"],
+    "mustard": ["Mustard"],
+    "gram": ["Bengal Gram(Gram)(Whole)"],
+    "groundnut": ["Groundnut"],
+    "soybean": ["Soyabean", "Soybean"],
+    "onion": ["Onion"],
+    "garlic": ["Garlic"],
+    "chilli": ["Dry Chillies", "Chili Red", "Red Chilli"],
+    "sunflower": ["Sunflower", "Sunflower Seed"],
+    "bajra": ["Bajra(Pearl Millet/Cumbu)"],
+    "jowar": ["Jowar(Sorghum)"],
+}
+MANDI_STATE_ALIASES = {
+    "Kerala": ["Keralam", "Kerala"],
+    "Delhi": ["NCT of Delhi", "Delhi"],
+    "Puducherry": ["Puducherry", "Pondicherry"],
+    "Chhattisgarh": ["Chhattisgarh", "Chattisgarh"],
+    "Uttarakhand": ["Uttarakhand", "Uttrakhand"],
+}
+MANDI_CACHE_SECONDS = 30 * 60
+_MANDI_CACHE: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+
+
+def find_mandi_price(crop_key: str, mandi_prices: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """Return (data.gov.in commodity name, price record) for an app crop key."""
+    lower = {name.lower(): name for name in (mandi_prices or {})}
+    for alias in MANDI_COMMODITY_ALIASES.get(crop_key, [crop_key]):
+        name = lower.get(alias.lower())
+        if name:
+            return name, mandi_prices[name]
+    return None, None
+
+
+def _district_key(name: str) -> str:
+    return re.sub(r'[^a-z]', '', str(name).split('(')[0].lower())
+
+
+def _fetch_mandi_records(filters: Dict[str, str], limit: int) -> List[Dict[str, Any]]:
+    params = {'api-key': DATAGOV_API_KEY, 'format': 'json', 'limit': limit}
+    params.update({f'filters[{k}]': v for k, v in filters.items()})
+    url = f"{MANDI_API_URL}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={'User-Agent': 'ASTRA/4.0'})
+    # data.gov.in is often slow; one retry covers the occasional dropped request.
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.loads(response.read().decode()).get('records', [])
+        except OSError:
+            if attempt == 2:
+                raise
+    return []
+
+
 def get_all_district_mandi_prices(state: str, district: str) -> Dict[str, Any]:
     """
-    Single API call to fetch ALL commodity prices trading today in the district.
+    ALL commodity prices trading today in the district.
     Returns dict: { commodity_name -> {modal_price, min_price, max_price, market, arrival_date} }
     """
-    result = {}
+    result: Dict[str, Any] = {}
     if not DATAGOV_API_KEY or not state or not district:
         return result
+    cached = _MANDI_CACHE.get((state, district))
+    if cached and time.time() - cached[0] < MANDI_CACHE_SECONDS:
+        return cached[1]
     try:
-        params = {
-            'api-key': DATAGOV_API_KEY,
-            'format': 'json',
-            'filters[state]': state,
-            'filters[district]': district,
-            'limit': 500
-        }
-        url = f"{MANDI_API_URL}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={'User-Agent': 'ASTRA/4.0'})
-        with urllib.request.urlopen(req, timeout=12) as response:
-            data = json.loads(response.read().decode())
-        print(f"[Mandi DEBUG] Raw API response: {data}")
-        for row in data.get('records', []):
+        records: List[Dict[str, Any]] = []
+        for api_state in MANDI_STATE_ALIASES.get(state, [state]):
+            records = _fetch_mandi_records({'state': api_state, 'district': district}, 500)
+            if not records:
+                # District spelt differently there, e.g. "Kozhikode(Calicut)".
+                wanted = _district_key(district)
+                records = [r for r in _fetch_mandi_records({'state': api_state}, 5000)
+                           if _district_key(r.get('district', '')) == wanted]
+            if records:
+                break
+        for row in records:
             commodity = str(row.get('commodity', '')).strip()
             try:
                 modal = float(row.get('modal_price', 0))
-            except:
-                modal = 0.0
-            if commodity and modal > 0:
+                if not commodity or modal <= 0:
+                    continue
                 if commodity not in result or modal > result[commodity]['modal_price']:
                     result[commodity] = {
                         'modal_price': modal,
-                        'min_price': float(row.get('min_price', modal)),
-                        'max_price': float(row.get('max_price', modal)),
+                        'min_price': float(row.get('min_price') or modal),
+                        'max_price': float(row.get('max_price') or modal),
                         'market': str(row.get('market', '')).strip(),
                         'arrival_date': str(row.get('arrival_date', '')),
                         'variety': str(row.get('variety', '')),
                     }
+            except (TypeError, ValueError):
+                continue
         print(f"[Mandi] {len(result)} commodities fetched for {district}, {state}")
+        _MANDI_CACHE[(state, district)] = (time.time(), result)
     except Exception as e:
         print(f"[Mandi] API failed for {district}, {state}: {e}")
+        if cached:
+            return cached[1]
     return result
 
 
@@ -1711,8 +1779,11 @@ class CropPlanningSimplexSolver:
             # STEP 3: Market Demand & Price Forecasting
             # ==========================================
             # True ARIMA Time Series forecasting
+            mandi_commodity, price_info = find_mandi_price(key, mandi_prices)
             if control.get('price_model'):
                 future_price = control['price_model']['value']
+            elif price_info:
+                future_price = price_info['modal_price']
             else:
                 try:
                     price_forecaster = ml_engine.get_price_forecaster(CROP_AGMARKNET_DATABASE, mandi_prices)
@@ -1721,15 +1792,9 @@ class CropPlanningSimplexSolver:
                     print(f"[Solver] ML ARIMA Forecaster failed: {e}. Falling back.")
                     future_price = info['mandi_price']
                 
-            price_info = None
-            for alias in [key, info['name'].split('(')[0].strip(), key.title()]:
-                price_info = mandi_lower.get(alias.lower())
-                if price_info:
-                    break
-            
             if price_info:
                 market_name = price_info.get('market', 'Live Mandi')
-                price_source = 'LIVE + ARIMA'
+                price_source = 'LIVE'
             else:
                 market_name = 'MSP Baseline'
                 price_source = 'MSP + ARIMA'
@@ -1765,6 +1830,7 @@ class CropPlanningSimplexSolver:
                 "mandi_price_rs_qtl": round(projected_price, 0),
                 "price_source": price_source,
                 "market_name": market_name,
+                "mandi_commodity": mandi_commodity,
                 "profit_rs_per_ha": round(profit_ha, 0),
                 "allocable_ha": round(allocable_ha, 2),
                 "total_net_profit_rs": round(total_net_profit, 0),
@@ -3119,7 +3185,8 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
 
         if path in ['/api/status', '/api/v1/system/status']:
             imd_info = _get_imd_status()
-            live_prices_count = 0
+            newest = max(_MANDI_CACHE.values(), key=lambda entry: entry[0], default=None)
+            live_prices_count = len(newest[1]) if newest else 0
             res = {
                 "system": "ASTRA Master Computational Engine",
                 "version": "4.0.0-PROD",
@@ -3128,7 +3195,7 @@ class MasterASTRABackendHandler(BaseHTTPRequestHandler):
                 "languages_supported": len(SCHEDULED_LANGUAGES_MASTER),
                 "mandi_api_configured": bool(DATAGOV_API_KEY and DATAGOV_API_KEY != 'YOUR_API_KEY_HERE'),
                 "mandi_live_prices_loaded": live_prices_count,
-                "mandi_cache_age_seconds": -1,
+                "mandi_cache_age_seconds": int(time.time() - newest[0]) if newest else -1,
                 "imd_token_valid": imd_info['token_valid'],
                 "imd_token_expires_at": imd_info['token_expires_at'],
                 "imd_cache_available": imd_info['cache_available'],
