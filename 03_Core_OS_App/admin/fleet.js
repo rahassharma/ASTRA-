@@ -2528,7 +2528,7 @@ async function loadResearch() {
     <div class="cluster filters"><label>Reported device ID <input data-rd-node placeholder="All reported devices"></label><button class="smallbtn" type="button" data-rd-newest>Newest</button><button class="smallbtn" type="button" data-rd-older disabled>Older</button><button class="smallbtn" type="button" data-rd-export disabled>Export this page</button></div>
     <div data-rd-output aria-live="polite">Load the newest decision page to begin.</div></section>
     <section class="card" id="research-model-data"><div class="label">RESEARCH / 03</div><h2>Yield and price training data</h2>
-    <p>These are <strong>synthetic model-training datasets</strong>, not measured yields or market prices. They must not be presented as real observations or independent model validation.</p>
+    <p><strong>Yield data is generated</strong>, not measured: the yield model is illustrative and must not be presented as validated. <strong>Price data is recorded mandi prices</strong> from data.gov.in, reduced to one all-India weekly figure per crop.</p>
     <div class="cluster filters"><label>Crop <select data-rm-crop>${['wheat','rice','cotton','tomato','sugarcane','maize','potato','mustard','gram','groundnut','soybean','onion','garlic','chilli','sunflower','bajra','jowar'].map(c=>`<option value="${c}">${c}</option>`).join('')}</select></label><label>Dataset <select data-rm-kind><option value="yield">Yield</option><option value="price">Price</option></select></label><button type="button" class="smallbtn" data-rm-run>Inspect dataset</button></div>
     <div data-rm-output aria-live="polite">Choose a crop and dataset.</div></section>`);
   mountDecisionResearch(panel.querySelector('#research-decisions'), signal);
@@ -2653,13 +2653,13 @@ function mountModelResearch(card, signal) {
   const button=card.querySelector('[data-rm-run]'), output=card.querySelector('[data-rm-output]');
   crop.onchange=kind.onchange=()=>{output.textContent='Selection changed; inspect the dataset again.';};
   button.onclick=async()=>{
-    const requestedCrop=crop.value, requestedKind=kind.value; button.disabled=true; output.textContent='Inspecting synthetic dataset…';
+    const requestedCrop=crop.value, requestedKind=kind.value; button.disabled=true; output.textContent='Inspecting dataset…';
     try {
       const result=await fleetCall('synthetic_research',{crop:requestedCrop,kind:requestedKind});
       if(signal.aborted || !card.isConnected || crop.value!==requestedCrop || kind.value!==requestedKind) return;
       if(!result.available) {output.textContent='Dataset not present on the server.';return;}
       const num=v=>v == null ? '—' : Number(v.toFixed(2)).toLocaleString();
-      output.innerHTML=`<p><strong>Synthetic ${esc(result.kind)} · ${esc(result.crop)}</strong> · ${result.valid} numeric rows / ${result.rows} total · ${result.missing} missing</p><p>Mean ${num(result.mean)} · median ${num(result.median)} · min ${num(result.min)} · max ${num(result.max)}</p><p class="meta">${result.first_date ? `Generated dates ${esc(result.first_date)} to ${esc(result.last_date)} · ` : ''}SHA-256 ${esc(result.sha256)}</p>`;
+      output.innerHTML=`<p><strong>${esc(result.kind)} · ${esc(result.crop)}</strong> · ${esc(result.source)} · ${result.valid} numeric rows / ${result.rows} total · ${result.missing} missing</p><p>Mean ${num(result.mean)} · median ${num(result.median)} · min ${num(result.min)} · max ${num(result.max)}</p><p class="meta">${result.first_date ? `Dates ${esc(result.first_date)} to ${esc(result.last_date)} · ` : ''}SHA-256 ${esc(result.sha256)}</p>`;
     } catch(error) {if(!signal.aborted && card.isConnected) output.textContent=error.message || 'Dataset unavailable.';}
     finally {if(card.isConnected)button.disabled=false;}
   };

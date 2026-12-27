@@ -1,0 +1,385 @@
+{
+ "horizon_weeks": 4,
+ "summary": {
+  "crops": 15,
+  "test_mape": {
+   "today": 7.2,
+   "arima": 7.05,
+   "ridge": 7.11
+  },
+  "test_mape_chosen": 7.15,
+  "crops_where_beats_today": {
+   "arima": 7,
+   "ridge": 7
+  },
+  "crops_where_chosen_beats_today": 3,
+  "test_mape_single_markets": {
+   "today": 12.91,
+   "arima": 13.1,
+   "ridge": 13.43
+  },
+  "test_mape_single_markets_chosen": 13.21
+ },
+ "crops": {
+  "wheat": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 2.1,
+    "arima": 2.03,
+    "ridge": 1.79
+   },
+   "test_mape": {
+    "today": 2.38,
+    "arima": 2.31,
+    "ridge": 2.31
+   },
+   "test_mape_chosen": 2.31,
+   "test_mape_single_markets": {
+    "today": 4.04,
+    "arima": 4.05,
+    "ridge": 4.17
+   }
+  },
+  "rice": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "arima",
+   "validation_mape": {
+    "today": 0.75,
+    "arima": 0.75,
+    "ridge": 1.0
+   },
+   "test_mape": {
+    "today": 1.66,
+    "arima": 1.7,
+    "ridge": 2.03
+   },
+   "test_mape_chosen": 1.7,
+   "test_mape_single_markets": {
+    "today": 4.53,
+    "arima": 4.62,
+    "ridge": 4.81
+   }
+  },
+  "cotton": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 2.26,
+    "arima": 2.39,
+    "ridge": 3.31
+   },
+   "test_mape": {
+    "today": 3.18,
+    "arima": 3.17,
+    "ridge": 3.37
+   },
+   "test_mape_chosen": 3.18,
+   "test_mape_single_markets": {
+    "today": 5.9,
+    "arima": 5.9,
+    "ridge": 5.91
+   }
+  },
+  "tomato": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 30.96,
+    "arima": 33.26,
+    "ridge": 27.03
+   },
+   "test_mape": {
+    "today": 23.07,
+    "arima": 21.63,
+    "ridge": 18.32
+   },
+   "test_mape_chosen": 18.32,
+   "test_mape_single_markets": {
+    "today": 41.68,
+    "arima": 42.02,
+    "ridge": 42.42
+   }
+  },
+  "maize": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "arima",
+   "validation_mape": {
+    "today": 2.93,
+    "arima": 2.92,
+    "ridge": 3.04
+   },
+   "test_mape": {
+    "today": 4.39,
+    "arima": 4.49,
+    "ridge": 4.26
+   },
+   "test_mape_chosen": 4.49,
+   "test_mape_single_markets": {
+    "today": 7.53,
+    "arima": 7.66,
+    "ridge": 7.55
+   }
+  },
+  "potato": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 9.9,
+    "arima": 8.97,
+    "ridge": 8.33
+   },
+   "test_mape": {
+    "today": 7.68,
+    "arima": 7.92,
+    "ridge": 8.54
+   },
+   "test_mape_chosen": 8.54,
+   "test_mape_single_markets": {
+    "today": 20.53,
+    "arima": 20.64,
+    "ridge": 21.04
+   }
+  },
+  "mustard": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 2.1,
+    "arima": 2.28,
+    "ridge": 2.24
+   },
+   "test_mape": {
+    "today": 3.41,
+    "arima": 3.4,
+    "ridge": 2.97
+   },
+   "test_mape_chosen": 3.41,
+   "test_mape_single_markets": {
+    "today": 4.36,
+    "arima": 4.41,
+    "ridge": 4.27
+   }
+  },
+  "gram": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 4.23,
+    "arima": 4.24,
+    "ridge": 4.58
+   },
+   "test_mape": {
+    "today": 3.45,
+    "arima": 3.52,
+    "ridge": 3.75
+   },
+   "test_mape_chosen": 3.45,
+   "test_mape_single_markets": {
+    "today": 5.61,
+    "arima": 5.69,
+    "ridge": 5.9
+   }
+  },
+  "groundnut": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 3.27,
+    "arima": 3.27,
+    "ridge": 4.26
+   },
+   "test_mape": {
+    "today": 4.46,
+    "arima": 4.5,
+    "ridge": 4.68
+   },
+   "test_mape_chosen": 4.46,
+   "test_mape_single_markets": {
+    "today": 9.53,
+    "arima": 9.55,
+    "ridge": 9.68
+   }
+  },
+  "soybean": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 3.06,
+    "arima": 3.18,
+    "ridge": 3.2
+   },
+   "test_mape": {
+    "today": 6.53,
+    "arima": 6.65,
+    "ridge": 6.52
+   },
+   "test_mape_chosen": 6.53,
+   "test_mape_single_markets": {
+    "today": 8.65,
+    "arima": 8.76,
+    "ridge": 8.65
+   }
+  },
+  "onion": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 18.61,
+    "arima": 17.32,
+    "ridge": 15.31
+   },
+   "test_mape": {
+    "today": 13.98,
+    "arima": 13.83,
+    "ridge": 16.18
+   },
+   "test_mape_chosen": 16.18,
+   "test_mape_single_markets": {
+    "today": 23.19,
+    "arima": 23.92,
+    "ridge": 25.18
+   }
+  },
+  "garlic": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 16.93,
+    "arima": 17.27,
+    "ridge": 16.05
+   },
+   "test_mape": {
+    "today": 12.76,
+    "arima": 12.82,
+    "ridge": 13.74
+   },
+   "test_mape_chosen": 13.74,
+   "test_mape_single_markets": {
+    "today": 29.3,
+    "arima": 28.86,
+    "ridge": 29.76
+   }
+  },
+  "chilli": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "today",
+   "validation_mape": {
+    "today": 11.86,
+    "arima": 12.2,
+    "ridge": 14.03
+   },
+   "test_mape": {
+    "today": 10.24,
+    "arima": 9.16,
+    "ridge": 9.47
+   },
+   "test_mape_chosen": 10.24,
+   "test_mape_single_markets": {
+    "today": 11.17,
+    "arima": 12.42,
+    "ridge": 14.0
+   }
+  },
+  "bajra": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "ridge",
+   "validation_mape": {
+    "today": 2.61,
+    "arima": 2.67,
+    "ridge": 2.61
+   },
+   "test_mape": {
+    "today": 3.92,
+    "arima": 3.92,
+    "ridge": 4.08
+   },
+   "test_mape_chosen": 4.08,
+   "test_mape_single_markets": {
+    "today": 6.02,
+    "arima": 6.04,
+    "ridge": 6.13
+   }
+  },
+  "jowar": {
+   "weeks": 417,
+   "first_date": "2019-01-02",
+   "last_date": "2026-12-23",
+   "test_from": "2025-01-22",
+   "test_forecasts": 97,
+   "chosen_on_validation": "arima",
+   "validation_mape": {
+    "today": 5.57,
+    "arima": 5.52,
+    "ridge": 6.23
+   },
+   "test_mape": {
+    "today": 6.95,
+    "arima": 6.68,
+    "ridge": 6.48
+   },
+   "test_mape_chosen": 6.68,
+   "test_mape_single_markets": {
+    "today": 11.56,
+    "arima": 11.97,
+    "ridge": 12.03
+   }
+  }
+ }
+}

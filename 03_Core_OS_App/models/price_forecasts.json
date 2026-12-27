@@ -1,0 +1,95 @@
+{
+ "horizon_weeks": 4,
+ "crops": {
+  "wheat": {
+   "forecast": 2747.59,
+   "method": "ridge",
+   "last_price": 2768.0,
+   "as_of": "2026-12-23"
+  },
+  "rice": {
+   "forecast": 2507.56,
+   "method": "arima",
+   "last_price": 2521.48,
+   "as_of": "2026-12-23"
+  },
+  "cotton": {
+   "forecast": 9311.25,
+   "method": "today",
+   "last_price": 9311.25,
+   "as_of": "2026-12-23"
+  },
+  "tomato": {
+   "forecast": 1190.78,
+   "method": "ridge",
+   "last_price": 1425.0,
+   "as_of": "2026-12-23"
+  },
+  "maize": {
+   "forecast": 2698.43,
+   "method": "arima",
+   "last_price": 2700.0,
+   "as_of": "2026-12-23"
+  },
+  "potato": {
+   "forecast": 888.15,
+   "method": "ridge",
+   "last_price": 1020.0,
+   "as_of": "2026-12-23"
+  },
+  "mustard": {
+   "forecast": 8100.0,
+   "method": "today",
+   "last_price": 8100.0,
+   "as_of": "2026-12-23"
+  },
+  "gram": {
+   "forecast": 6926.0,
+   "method": "today",
+   "last_price": 6926.0,
+   "as_of": "2026-12-23"
+  },
+  "groundnut": {
+   "forecast": 6854.34,
+   "method": "today",
+   "last_price": 6854.34,
+   "as_of": "2026-12-23"
+  },
+  "soybean": {
+   "forecast": 7210.0,
+   "method": "today",
+   "last_price": 7210.0,
+   "as_of": "2026-12-23"
+  },
+  "onion": {
+   "forecast": 2659.23,
+   "method": "ridge",
+   "last_price": 3000.0,
+   "as_of": "2026-12-23"
+  },
+  "garlic": {
+   "forecast": 10196.07,
+   "method": "ridge",
+   "last_price": 11000.0,
+   "as_of": "2026-12-23"
+  },
+  "chilli": {
+   "forecast": 22750.0,
+   "method": "today",
+   "last_price": 22750.0,
+   "as_of": "2026-12-23"
+  },
+  "bajra": {
+   "forecast": 2691.25,
+   "method": "ridge",
+   "last_price": 2644.0,
+   "as_of": "2026-12-23"
+  },
+  "jowar": {
+   "forecast": 3949.79,
+   "method": "arima",
+   "last_price": 3820.0,
+   "as_of": "2026-12-23"
+  }
+ }
+}
