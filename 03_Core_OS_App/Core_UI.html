@@ -4433,7 +4433,10 @@ const crops = {
           : `${t('label.not_viable_now', 'Not viable now')} (${t('label.fit_short', 'fit')} ${nf(total)})`;
 
         return `
-          <article class="crop-card ${state.selectedCrop === name ? 'active' : ''}">
+          <article class="crop-card ${state.selectedCrop === name ? 'active' : ''}" role="button" tabindex="0"
+            aria-pressed="${state.selectedCrop === name}" aria-label="${t('btn.select_crop', 'Select Crop')}: ${translatedCropName(name)}"
+            onclick="if(!event.target.closest('.why')) selectCrop('${name}')"
+            onkeydown="if((event.key==='Enter'||event.key===' ')&&!event.target.closest('.why')){event.preventDefault();selectCrop('${name}')}">
             <span class="badge ${notViable ? 'warn' : (total >= 78 ? 'ok' : total >= 66 ? 'blue' : 'warn')}">${notViable ? notViableLabel : `${t('label.suitability_short', 'Suitability')} ${nf(total)}`}</span>
             <h4>${translatedCropName(name)}</h4>
             <p>${outOfSeason ? sowingMessage(name) : apiData?.decision?.status === 'caution' ? nearSeasonText(name) : notViable && apiData?.rejection_reason ? (nearMiss ? nearMissMessage(apiData) : translatedRejectionReason(apiData)) : translatedCropNote(name)}</p>
@@ -4447,7 +4450,6 @@ const crops = {
             </div>
             <div class="meter"><span style="width:${total}%"></span></div>
             ${apiData?.decision ? decisionSummary(apiData.decision) + decisionDetails(apiData.decision) : ''}
-            <button class="${state.selectedCrop === name ? 'btn' : 'ghost-btn'}" type="button" aria-pressed="${state.selectedCrop === name}" onclick="selectCrop('${name}')">${state.selectedCrop === name ? '✓ ' : ''}${t('btn.select_crop', 'Select Crop')}</button>
           </article>
         `;
       }).join(''));
